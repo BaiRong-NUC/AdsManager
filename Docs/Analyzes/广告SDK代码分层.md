@@ -38,7 +38,7 @@ flowchart TD
 
 源码入口见 [AdsManager.cs](../../Backups/Ads/AdsManager.cs)、[AdBase.cs](../../Backups/Ads/AdBase.cs) 和 [AdRewarded.cs](../../Backups/Ads/AdRewarded.cs)。`Backups/` 由 Git 忽略，源码链接用于本地对照。
 
-## 新版建议结构
+## 新版结构定义
 
 展示请求从游戏业务进入**宿主接入层 → C# 核心 → 广告平台适配层 → 广告 SDK**。环境适配层为核心提供调度、计时和存储。层名与目录按职责命名，当前宿主是 Unity，当前广告平台是 AppLovin MAX。`Ads.Core` 可以在普通 .NET 进程运行，业务版位 `Revive`、`GameWin` 等由游戏提供。[需求背景](AppLovin-MAX-广告变现策略总结.md)
 
