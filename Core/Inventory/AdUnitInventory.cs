@@ -5,10 +5,10 @@ namespace LSFramework.Ads.Core.Inventory
     /// <summary>单个全屏广告单元从预加载到被一次展示消耗的库存状态。</summary>
     public enum AdUnitInventoryState
     {
-        Idle,
-        Loading,
-        Ready,
-        Reserved
+        Idle, // 空闲
+        Loading, // 加载中
+        Ready, // 就绪
+        Reserved // 已占用
     }
 
     /// <summary>
