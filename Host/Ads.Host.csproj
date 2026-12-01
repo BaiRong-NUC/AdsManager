@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <RootNamespace>LSFramework.Ads.Host</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Core/Ads.Core.csproj" />
+    <ProjectReference Include="../Adapters/Ads/Ads.Adapters.Ads.csproj" />
+    <ProjectReference Include="../Adapters/Runtime/Ads.Adapters.Runtime.csproj" />
+  </ItemGroup>
+</Project>

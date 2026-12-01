@@ -1,0 +1,8 @@
+<Solution>
+  <Project Path="Core/Ads.Core.csproj" />
+  <Folder Name="/Adapters/">
+    <Project Path="Adapters/Ads/Ads.Adapters.Ads.csproj" />
+    <Project Path="Adapters/Runtime/Ads.Adapters.Runtime.csproj" />
+  </Folder>
+  <Project Path="Host/Ads.Host.csproj" />
+</Solution>
