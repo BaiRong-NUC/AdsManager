@@ -20,7 +20,7 @@
 - `Log/` 存放代码运行日志.
 - `Tool/` 存放常用工具. AI 为本项目编写或引入的工具及辅助脚本统一放在 `Tool/AI.Scripts/` 下.
 - `Backups/` 存放中间版本的测试代码和旧版代码备份. 核对旧版广告管理器的行为时, 从 `Backups/Ads/AdsManager.cs` 入手. Git 已忽略 `Backups/`, 其他检出环境可能缺少这些文件.
-- `Test/` 存放测试代码和测试用例. AI 生成的测试代码、测试用例和测试脚本统一放在 `Test/AI.Test/` 下.
+- 开发者手写的测试放在 `Test/` 下. AI 编写的测试代码、测试用例和测试脚本统一放在 `Test/AI.Test/` 下. AI 测试入口固定为 `Test/AI.Test/TestRunner.cs`, 其余 AI 测试文件按职责放入子目录.
 
 ## 代码规范
 
