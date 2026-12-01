@@ -1,4 +1,4 @@
-# Unity 广告 SDK 代码分层
+# 广告 SDK 代码分层
 
 ## 旧版实际结构
 
@@ -36,53 +36,122 @@ flowchart TD
 | 横幅 | 类名为 `AdmobBanner`，实际调用 `MaxSdk`。备份中的管理器只在去广告时调用 `Hide`，没有调用横幅的 `Load`；该组件的 `Load` 会直接进入展示流程。 |
 | 数据 | `AdPlacement` 表示业务触发位置，`AdFormat` 保留已上线的全屏格式名。`OnAdShow` 在发起尝试时触发；并非每个被拦截的入口都会触发。各组件把展示收益经 `ReportAdRevenue` 转给游戏侧。 |
 
-源码入口见 [AdsManager.cs](../backups/ads/AdsManager.cs)、[AdBase.cs](../backups/ads/AdBase.cs) 和 [AdRewarded.cs](../backups/ads/AdRewarded.cs)。`backups/` 由 Git 忽略，源码链接用于本地对照。
+源码入口见 [AdsManager.cs](../../backups/ads/AdsManager.cs)、[AdBase.cs](../../backups/ads/AdBase.cs) 和 [AdRewarded.cs](../../backups/ads/AdRewarded.cs)。`backups/` 由 Git 忽略，源码链接用于本地对照。
 
 ## 新版建议结构
 
-游戏继续按“复活”“通关”等业务版位调用 `AdsManager`。SDK 内部先决定**允许展示哪种格式**，再为激励或插屏决定**下次预加载哪个单元**。玩家点击时，从实际就绪的库存中确定本次展示对象。首版建议沿用 MAX，横幅和开屏走各自的生命周期，动态底价先用于激励与插屏。[需求背景](AppLovin-MAX-广告变现策略总结.md)
+把广告请求和展示流程做成可在普通 .NET 进程运行的 C# 类库 `Ads.Core`。Unity 把玩家操作和应用生命周期交给核心，MAX 适配器执行广告操作。核心接收格式、版位标识和配置，`Revive`、`GameWin` 等名称由游戏提供。[需求背景](AppLovin-MAX-广告变现策略总结.md)
+
+### 项目分层总图
+
+从上往下读，游戏提出一次广告需求，流程层决定能否展示，策略层决定提前加载哪个单元，库存层记录哪些单元真正可用。**预加载经过策略层；玩家点击后，流程层直接向库存层取已就绪的广告。**
 
 ```mermaid
-flowchart TD
-    Game["Unity 游戏 · 复活、通关、购买、埋点"]
-    API["接入层 · AdsManager<br/>配置、初始化、就绪查询、展示和业务回调"]
-    Flow["流程层 · 广告格式与展示会话<br/>去广告、全屏互斥、冷却、开屏优先、奖励与关闭"]
-    Policy["策略层 · 决定下次加载哪个 Ad Unit<br/>固定单元或动态选档、冷启动、失败降级"]
-    Stock["库存层 · 管理每个 Ad Unit 的加载和就绪状态<br/>目标档与无底价档、去重、退避、展示时占用"]
-    Adapter["MAX 适配层 · 初始化与四种格式的 API<br/>调用 MaxSdk，接收和转换 MaxSdkCallbacks"]
-    MAX["AppLovin MAX Unity SDK"]
-    Data["配置与数据 · 地区和格式档位表、实验组、同格式历史 eCPM"]
-    Events["事件与收益 · 机会、请求、展示、奖励、关闭、ILRD"]
-    Game --> API --> Flow
-    Flow -->|开始下一次预加载| Policy
-    Data -->|选档输入| Policy
-    Policy -->|目标单元和兜底单元| Stock
-    Flow -->|查询、占用就绪单元| Stock
-    Stock -->|加载、就绪检查和全屏展示| Adapter
-    Flow -->|初始化、横幅创建与销毁| Adapter
-    Adapter --> MAX
-    Adapter -.->|加载结果| Stock
-    Stock -.->|无填充或超时| Policy
-    Adapter -.->|标准化回调| Events
-    Flow -.->|业务机会和展示上下文| Events
-    Events -.->|展示、奖励和关闭| Flow
-    Events -.->|有效 ILRD 更新历史值| Data
-    Events -.->|经接入层交付埋点| API
+flowchart TB
+    Game["游戏业务层<br/>关卡预加载 · 复活入口 · 奖励交付"]
+    Host["Unity 接入层 · unityhost/<br/>AdsManager 接收请求，转交游戏回调"]
+    subgraph Core["纯 C# 核心 · Ads.Core"]
+        Flow["流程层 · core/flow/<br/>展示资格、全屏互斥、奖励与关闭"]
+        Route["策略层 · core/routing/<br/>选择目标 Ad Unit、兜底单元与加载顺序"]
+        Stock["库存层 · core/inventory/<br/>合并加载、记录就绪、占用与补货"]
+        Data["配置与收益模块<br/>core/configuration/ · core/revenue/"]
+        Port["平台接口层 · core/contracts/<br/>广告操作与事件、时钟与调度、状态存取"]
+        Flow -->|预加载| Route
+        Data -->|档位表、同格式历史 eCPM| Route
+        Route -->|加载计划| Stock
+        Flow -->|展示时占用就绪单元| Stock
+        Stock -->|加载、查询、展示| Port
+    end
+    MaxAdapter["MAX 适配层 · maxunity/<br/>调用 MaxSdk，转换 MaxSdkCallbacks"]
+    Env["Unity 环境适配 · unityhost/<br/>主线程、计时、本地存储"]
+    Max["AppLovin MAX Unity SDK"]
+    Engine["Unity 引擎与设备存储"]
+    Game --> Host --> Flow
+    Port -.->|广告接口的运行时实现| MaxAdapter
+    Port -.->|环境接口的运行时实现| Env
+    MaxAdapter --> Max
+    Env --> Engine
+    classDef outer fill:#eaf2fa,stroke:#6987a1,color:#183349
+    classDef inner fill:#f2fbf8,stroke:#50867a,color:#163c35
+    classDef bridge fill:#fff4e6,stroke:#af8040,color:#48341a
+    class Game,Host,Engine,Max outer
+    class Flow,Route,Stock,Data,Port inner
+    class MaxAdapter,Env bridge
+    style Core fill:#f8fbfa,stroke:#74a298
 ```
 
-### 根目录模块与旧代码的对应关系
+**编译边界在 `core/contracts/`。** 接口由核心定义，`unityhost/` 在启动时把具体实现传给核心。图下方的虚线表示运行时选用的实现。`core/` 可以单独编译；`MonoBehaviour`、协程和 `MaxSdkBase.AdInfo` 等类型只出现在外层。
 
-| 建议目录 | 承接的旧职责 | 新增或拆出的职责 |
+### 模块与职责
+
+| 建议目录 | 职责与迁移方式 |
+| --- | --- |
+| `core/flow/` | 从 `AdsManager` 和 `AdBase` 提取请求与展示流程。绑定本次版位和实际展示单元，管理全屏互斥、冷却、奖励与关闭。游戏提供去广告权益和格式规则。 |
+| `core/routing/` | 根据地区、格式和历史收益选择下次预加载的 Ad Unit，决定目标档失败后的降级顺序。 |
+| `core/inventory/` | 按单元维护库存，合并重复加载、安排退避、占用就绪广告。核心决定重试时机，由注入的调度器提供到期通知。 |
+| `core/configuration/` | 保存地区与格式对应的档位表、实验分组和策略参数。 |
+| `core/revenue/` | 将收益关联到实际展示，维护同格式历史 eCPM，通过存储接口保存跨启动使用的值。 |
+| `core/contracts/` | 定义加载、就绪查询、展示及其回调，定义时钟、调度和状态存取接口。参数使用普通 C# 类型，收益包含单元、金额、币种、渠道和精度。 |
+| `unityhost/` | 创建核心及其依赖，接收 Unity 前后台事件，提供主线程调度和本地存储。原有静态 `AdsManager` 可作为游戏兼容入口，恢复角色生命、发放金币等玩法仍由游戏执行。 |
+| `maxunity/` | 实现核心定义的广告接口，集中调用 MAX、绑定和解绑 SDK 回调，转换 `MaxSdkBase.AdInfo`，保留横幅创建和销毁等格式差异。 |
+
+### 流程层、策略层与库存层如何分工
+
+| 层 | 接收什么 | 自己管理什么 | 交给下一层或游戏什么 |
+| --- | --- | --- | --- |
+| **流程层** | 预加载时机、展示请求、业务版位，以及展示、奖励、关闭事件 | 一次业务机会与当前全屏展示会话。展示前检查去广告规则、冷却和占用；发起展示前绑定版位、实际单元和回调 | 预加载时向策略层请求计划；展示时向库存层申请占用。向游戏分别交付未就绪、奖励或关闭结果 |
+| **策略层** | 广告格式、地区、档位配置、同格式有效收益和近期失败情况 | 选档规则与降级决策。缺少历史收益时使用配置的冷启动规则；目标档无填充或超时时决定是否启用兜底 | 一份加载计划，指定目标单元、兜底单元和请求顺序。固定单元配置也通过同一入口产生计划 |
+| **库存层** | 加载计划、展示占用请求，以及按格式和 `adUnitId` 分发的加载结果 | 每个单元各自的空闲、加载中、就绪、已占用状态。合并重复请求，占用时复核就绪，防止连续点击取走同一条广告 | 向适配器发出具体单元的加载或展示指令；向流程层返回实际占用的单元，或本次无可用库存 |
+
+**同一次失败在三层中的含义不同。** 目标档返回 No Fill 时，库存层结束该单元的本次加载，策略层决定是否转向无底价单元。只要本次机会仍可使用兜底，流程层就继续等待或展示兜底；只有这次机会最终无法展示时，才向游戏交付未就绪结果。
+
+**SDK 回调按状态归属分发。** `OnAdLoadedEvent` 更新对应单元的库存；`OnAdDisplayedEvent`、`OnAdReceivedRewardEvent` 和 `OnAdHiddenEvent` 推进对应展示会话；`OnAdRevenuePaidEvent` 由收益模块关联到实际展示的单元和业务版位。收益和关闭独立处理。横幅由适配器执行创建、显示和销毁，沿用其视图生命周期；图中的库存占用流程适用于全屏广告。
+
+### 新版代码命名
+
+以 `core/inventory/` 中表示单个广告单元库存的类为例，建议按以下方式命名。[项目命名规范](../../AGENTS.md#命名规范)
+
+| 对象 | 命名方式 | 示例 |
 | --- | --- | --- |
-| `Api/` | `AdsManager` 的游戏接口、配置注入、`AdPlacement` 和 `AdFormat` | 保留入口与业务回调语义。若保留旧收益签名，在兼容入口转交 `MaxSdkBase.AdInfo`。 |
-| `Flow/` | 管理器的初始化放行、格式选择、冷却，以及全屏组件的展示状态与回调 | 持有当前展示会话，绑定业务版位、实际格式和实际单元。全屏展示互斥，激励奖励与关闭分别交付。 |
-| `Routing/` | 旧版直接读取每种格式的固定 ID | 根据配置选择固定单元或动态档位。支持首展参考值、高档失败后的降级和冷却。 |
-| `Inventory/` | 三个全屏组件里的 `Load`、`IsReady`、失败重试和关闭后补货 | 按格式和 Ad Unit 跟踪加载中、就绪及占用。目标档和兜底可独立就绪；同一单元合并重复加载。 |
-| `Max/` | 管理器中的 MAX 初始化、四个组件中的平台 API 和静态回调订阅 | 集中订阅与解绑，按格式和回调中的 `adUnitId` 分发。横幅保留创建、展示、销毁语义。 |
-| `Configuration/` | `AdsConfig` 的 ID、冷却等配置 | 保存地区与格式的档位表、实验分组和策略参数，支持原有单 ID 配置。 |
-| `Revenue/` | `ReportAdRevenue`、`OnAdShow` 等事件出口 | 关联业务机会、单元请求与实际展示，转发收入及精度，按格式保存有效 eCPM，供下次选档读取。 |
+| 类 | 大驼峰 | `AdUnitInventory` |
+| 非私有方法 | 大驼峰 | `LoadAd()` |
+| 私有方法 | 下划线加大驼峰 | `_RetryLoad()` |
+| 属性 | 小驼峰 | `isReady` |
+| 私有字段 | 下划线加小驼峰 | `_retryCount` |
+| 局部变量与参数 | 小驼峰 | `retryCount`、`adUnitId` |
+| 模块目录 | 每一级均为全小写 | `core/inventory/` |
+
+Unity 生命周期方法沿用引擎规定的名称，例如 `Awake()`。实现接口成员或重写基类成员时沿用原声明的名称。旧版结构图和 MAX 回调使用源码中的实际标识符，便于检索。
 
 ### 用一次复活检验分层
+
+下面采用“提前准备兜底”的配置。玩家点击时，目标档仍在加载，无底价单元已经就绪。图中适配层负责转交 MAX 的平台回调，游戏通过 `AdsManager` 收到业务结果。
+
+```mermaid
+sequenceDiagram
+    participant G as 游戏 / AdsManager
+    participant F as 流程层
+    participant R as 策略层
+    participant I as 库存层
+    participant M as MAX 适配层
+    G->>F: 进入关卡，预加载激励
+    F->>R: 请求激励加载计划
+    R-->>F: 返回目标档和兜底档的请求顺序
+    F->>I: 执行加载计划
+    I->>M: 分别请求两个 Ad Unit
+    M-->>I: 兜底单元加载成功
+    G->>F: 点击 Revive
+    F->>I: 检查全屏占用后申请就绪单元
+    I-->>F: 占用兜底单元，返回其 ID
+    F->>I: 绑定 Revive 会话，展示已占用单元
+    I->>M: 展示兜底单元
+    M-->>I: 目标档迟到成功，仅更新目标档库存
+    M-->>F: 兜底单元收到奖励事件
+    F-->>G: 交付一次复活奖励
+    M-->>F: 兜底单元关闭
+    F-->>G: 结束本次展示
+    F->>I: 释放已消耗的单元，安排补货
+```
 
 1. **进入关卡**时，流程层安排激励预加载。策略层读取最近一次有效激励展示的 eCPM，按地区和配置选出目标 Ad Unit。库存层按配置同时或分先后准备无底价单元。
 2. **点击 `Revive`** 时，只记一次业务机会。流程层取得全屏展示权，库存层优先占用已就绪的目标档，再尝试已就绪的兜底档。两者都未就绪时，按配置有限等待或结束本次请求，游戏收到关闭或未就绪反馈。
@@ -90,3 +159,5 @@ flowchart TD
 4. **奖励、收益和关闭各自处理**。奖励事件触发一次业务奖励；收益事件将本次美元收入乘以 1000，更新激励格式的 eCPM；关闭事件释放全屏占用并安排补货。迟到的收益仍需按原展示归属，不能读取下一次展示的版位。
 
 旧版在每个格式组件里保存一份 `_placement`，同格式多个单元又共享 MAX 的静态事件。引入多档时，首先要把**按单元维护的库存**与**按一次展示保存的业务上下文**拆开。底价、倍率和等待时长均作为配置项，具体取值由项目数据与实验决定。
+
+在普通 .NET 测试中，可以注入模拟广告接口和可推进的时钟，依次模拟“兜底就绪、目标档超时、玩家点击、目标档迟到成功”。预期只对兜底单元发出一次展示指令，高档随后进入就绪状态。Unity 主线程和真实 MAX 回调另在 Unity 环境验证。
