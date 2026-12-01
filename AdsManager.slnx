@@ -6,4 +6,5 @@
   </Folder>
   <Project Path="Host/Ads.Host.csproj" />
   <Project Path="Test/Ads.Tests.csproj" />
+  <Project Path="Utils/Ads.Utils.csproj" />
 </Solution>

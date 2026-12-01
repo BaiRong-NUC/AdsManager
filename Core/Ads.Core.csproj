@@ -3,4 +3,7 @@
     <TargetFramework>netstandard2.1</TargetFramework>
     <RootNamespace>LSFramework.Ads</RootNamespace>
   </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Utils/Ads.Utils.csproj" />
+  </ItemGroup>
 </Project>
