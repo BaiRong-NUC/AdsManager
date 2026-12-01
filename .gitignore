@@ -1,6 +1,6 @@
 Backups/
 Log/
-Test/AI.Test/
+# Test/AI.Test/
 Tool/AI.Scripts/
 bin/
 obj/
