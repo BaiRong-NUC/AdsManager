@@ -30,19 +30,30 @@ namespace LSFramework.Ads.Inventory
         /// <returns>有单元从 Ready 转为 Reserved 时返回 true.</returns>
         public bool TryReserveForShow(out string adUnitId)
         {
+            // 只需要 ID 的调用方和完整展示流程共用同一次选档和占用逻辑.
+            var reserved = TryReserveUnitForShow(out var unit);
+            adUnitId = unit?.AdUnitId;
+            return reserved;
+        }
+
+        /// <summary>为展示流程交付实际占用的库存, 供平台回调释放同一实例.</summary>
+        /// <param name="unit">本次占用的单元, 无可用库存时为 null.</param>
+        /// <returns>已取得目标或兜底的展示占用权时返回 true.</returns>
+        internal bool TryReserveUnitForShow(out AdUnitInventory unit)
+        {
             // 按配置顺序短路, 目标已占用成功时无需查询兜底的 SDK 状态.
-            return TryReserveUnit(this._route.TargetAdUnitId, out adUnitId)
-                || TryReserveUnit(this._route.FallbackAdUnitId, out adUnitId);
+            return TryReserveUnit(this._route.TargetAdUnitId, out unit)
+                || TryReserveUnit(this._route.FallbackAdUnitId, out unit);
         }
 
         /// <summary>复核指定单元的平台状态, 仅在库存仍允许占用时交付 ID.</summary>
         /// <param name="candidateId">本次检查的候选单元 ID.</param>
-        /// <param name="adUnitId">成功时为候选 ID, 失败时为 null.</param>
+        /// <param name="reservedUnit">成功时为已占用的库存实例, 失败时为 null.</param>
         /// <returns>取得该单元的展示占用权时返回 true.</returns>
-        private bool TryReserveUnit(string candidateId, out string adUnitId)
+        private bool TryReserveUnit(string candidateId, out AdUnitInventory reservedUnit)
         {
             // 点击只读取已登记的库存. 跳过空闲、在途和已占用的单元, 避免重复点击再查平台.
-            adUnitId = null;
+            reservedUnit = null;
             var format = this._route.Format;
             if (!this._inventory.TryGet(format, candidateId, out var unit) || unit.State != AdUnitInventoryState.Ready)
             {
@@ -70,8 +81,8 @@ namespace LSFramework.Ads.Inventory
                 return false;
             }
 
-            // 占用成功, 返回单元 ID, 上层广告展示
-            adUnitId = unit.AdUnitId;
+            // 占用成功后交付同一库存, 展示时读取其格式和 ID, 结束时释放它.
+            reservedUnit = unit;
             return true;
         }
     }

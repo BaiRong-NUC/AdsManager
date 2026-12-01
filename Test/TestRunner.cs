@@ -1,4 +1,5 @@
 using System;
+using LSFramework.Ads.Tests.AI.Test.Flow;
 using LSFramework.Ads.Tests.AI.Test.Inventory;
 // using LSFramework.Ads.Tests.AI.Test.Preload;
 // using LSFramework.Ads.Tests.AI.Test.Routing;
@@ -8,7 +9,7 @@ namespace LSFramework.Ads.Tests
 {
     internal static class TestRunner
     {
-        /// <summary>依次运行库存、预加载和路由用例. 用例抛出异常时, 测试进程以失败状态退出.</summary>
+        /// <summary>依次运行启用的广告用例. 用例抛出异常时, 测试进程以失败状态退出.</summary>
         public static void Main()
         {
             // Run("库存", AdUnitInventoryTest.LateTargetLoadDoesNotChangeReservedFallback);
@@ -27,6 +28,11 @@ namespace LSFramework.Ads.Tests
             Run("展示占用", AdShowReservationTest.BothReadyPrefersTarget);
             Run("展示占用", AdShowReservationTest.ExpiredTargetUsesFallback);
             Run("展示占用", AdShowReservationTest.FailedReadinessQueryAllowsRetry);
+
+            // 从占用走到平台展示, 验证复活版位、全屏互斥、奖励和各种结束路径.
+            Run("展示流程", AdShowFlowTest.TargetFailureShowsFallbackForRevive);
+            Run("展示流程", AdShowFlowTest.FullScreenBlocksSecondRequestBeforeReservation);
+            Run("展示流程", AdShowFlowTest.ShowExceptionReleasesOnlyItsOwnSession);
         }
 
         /// <summary>执行一个用例, 成功后记录用例名称.</summary>
