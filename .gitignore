@@ -1,1 +1,4 @@
 backups/
+log/
+test/ai.test/
+tool/ai.scripts/
