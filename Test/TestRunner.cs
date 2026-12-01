@@ -3,7 +3,7 @@ using LSFramework.Ads.Tests.AI.Test.Inventory;
 using LSFramework.Ads.Tests.AI.Test.Preload;
 using LSFramework.Ads.Utils.Logging;
 
-namespace LSFramework.Ads.Tests.AI.Test
+namespace LSFramework.Ads.Tests
 {
     internal static class TestRunner
     {

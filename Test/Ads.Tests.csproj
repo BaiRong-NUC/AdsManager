@@ -2,8 +2,7 @@
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <RootNamespace>LSFramework.Ads.Tests</RootNamespace>
-    <!-- AI.Test 下的测试源码仅在本地存在时才提供控制台入口. -->
-    <OutputType Condition="Exists('AI.Test/TestRunner.cs')">Exe</OutputType>
+    <OutputType Condition="Exists('TestRunner.cs')">Exe</OutputType>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Core/Ads.Core.csproj" />
