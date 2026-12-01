@@ -64,10 +64,10 @@ namespace LSFramework.Ads.Flow
                 return;
             }
 
-            // 路由会复用已有库存. 从空库存开始时, 即使刚展示的是兜底, 也先请求目标档.
+            // 告知路由刚用掉的单元, 使目标关闭时即使留有就绪兜底也能补充目标.
             try
             {
-                this._preloadRouter.TryPreload();
+                this._preloadRouter.TryPreload(AdUnitId);
             }
             catch (Exception exception)
             {

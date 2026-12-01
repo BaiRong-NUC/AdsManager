@@ -31,13 +31,14 @@ namespace LSFramework.Ads.Inventory
             return TryPreload(format, adUnitId, null);
         }
 
-        /// <summary>检查指定单元能否开始新一轮预加载, 首次查询时无需登记库存.</summary>
+        /// <summary>读取单元当前的库存状态, 供路由决定是否开始新一轮加载.</summary>
         /// <param name="format">要查询的广告格式.</param>
         /// <param name="adUnitId">要查询的广告单元 ID.</param>
-        /// <returns>库存尚未登记或当前处于空闲状态时返回 true.</returns>
-        internal bool IsUnitIdle(AdFormat format, string adUnitId)
+        /// <returns>已登记单元的状态, 未登记的单元按空闲处理.</returns>
+        internal AdUnitInventoryState GetUnitState(AdFormat format, string adUnitId)
         {
-            return !this._inventory.TryGet(format, adUnitId, out var unit) || unit.State == AdUnitInventoryState.Idle;
+            // 查询只读取库存, 首次实际加载时才登记单元.
+            return this._inventory.TryGet(format, adUnitId, out var unit) ? unit.State : AdUnitInventoryState.Idle;
         }
 
         /// <summary>发起单元预加载, 并为此次实际发出的请求登记失败处理.</summary>

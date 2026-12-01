@@ -43,8 +43,21 @@ namespace LSFramework.Ads.Routing
         /// <returns>发出新的目标请求时返回 true, 已有在途、就绪或占用的库存时返回 false.</returns>
         public bool TryPreload()
         {
-            // 已经切到兜底时, 重复调用应等待或复用兜底, 避免重新启动一轮目标加载.
-            if (!this._preloader.IsUnitIdle(this._route.Format, this._route.FallbackAdUnitId))
+            // 普通预加载没有消耗展示库存, 有兜底可用时直接复用.
+            return TryPreload(null);
+        }
+
+        /// <summary>根据刚结束的展示和当前兜底库存, 决定是否重新请求目标档.</summary>
+        /// <param name="closedAdUnitId">刚刚关闭的广告单元 ID, 普通预加载传 null.</param>
+        /// <returns>发出新的目标请求时返回 true, 复用已有库存或在途请求时返回 false.</returns>
+        internal bool TryPreload(string closedAdUnitId)
+        {
+            // 兜底空闲时照常加载目标. 刚用掉目标且兜底已就绪时也允许补目标, 供下次点击优先选用.
+            var fallbackState = this._preloader.GetUnitState(this._route.Format, this._route.FallbackAdUnitId);
+            
+            // 是否需要补目标
+            var refillTarget = closedAdUnitId == this._route.TargetAdUnitId && fallbackState == AdUnitInventoryState.Ready;
+            if (fallbackState != AdUnitInventoryState.Idle && !refillTarget)
             {
                 return false;
             }

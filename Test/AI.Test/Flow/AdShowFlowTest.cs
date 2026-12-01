@@ -109,12 +109,23 @@ namespace LSFramework.Ads.Tests.AI.Test.Flow
             TestAssert.That(loader.Requests.Count == 1 && loader.Requests[0] == (otherRoute.Format, otherRoute.TargetAdUnitId),
                 "插屏关闭后应只补充插屏库存.");
 
-            // 再准备一条激励目标, 此时激励兜底仍就绪. 目标展示关闭后应直接复用兜底.
+            // 再准备一条激励目标. 关闭后应只新增一次激励目标加载, 并保留已有兜底.
             PrepareUnit(inventory, Route.Format, Route.TargetAdUnitId);
             TestAssert.That(flow.TryShow(reservation, Placement), "激励目标应能再次展示.");
-            platform.Requests[2].OnAdClosed();
-            TestAssert.That(loader.Requests.Count == 1 && fallback.State == AdUnitInventoryState.Ready,
-                "仍有就绪兜底时关闭目标不能重复加载.");
+            var targetShow = platform.Requests[2];
+            TestAssert.That(targetShow.AdUnitId == Route.TargetAdUnitId, "两档就绪时应优先展示激励目标.");
+            targetShow.OnAdClosed();
+            TestAssert.That(loader.Requests.Count == 2 && loader.Requests[1] == (Route.Format, Route.TargetAdUnitId),
+                "目标关闭后平台应只收到一次新的激励目标加载.");
+            TestAssert.That(target.State == AdUnitInventoryState.Loading && fallback.State == AdUnitInventoryState.Ready,
+                "目标补货期间兜底应保持就绪.");
+
+            // 等目标补货失败后再重复投递旧关闭. 此时目标已可重新加载, 能检出旧关闭触发的额外请求.
+            preloader.OnAdLoadFailed(Route.Format, Route.TargetAdUnitId);
+            targetShow.OnAdClosed();
+            TestAssert.That(loader.Requests.Count == 2, "目标失败和重复关闭都不应再发起加载.");
+            TestAssert.That(flow.TryShow(reservation, Placement) && platform.Requests[3].AdUnitId == Route.FallbackAdUnitId,
+                "目标补货失败后下一次点击应能直接展示原有兜底.");
         }
 
         /// <summary>平台调用抛错后可复用同一单元, 旧会话的异常清理和迟到回调不能结束新展示.</summary>
