@@ -1,6 +1,6 @@
 <Project>
   <PropertyGroup>
-    <!-- 按工程隔离编译产物，点号目录可避免 Unity 将本地生成的 DLL 和 C# 文件作为资源导入。 -->
+    <!-- 按工程隔离编译产物, 点号目录可避免 Unity 将本地生成的 DLL 和 C# 文件作为资源导入. -->
     <BaseOutputPath>$(MSBuildThisFileDirectory)TMP/.dotnet/bin/$(MSBuildProjectName)/</BaseOutputPath>
     <BaseIntermediateOutputPath>$(MSBuildThisFileDirectory)TMP/.dotnet/obj/$(MSBuildProjectName)/</BaseIntermediateOutputPath>
   </PropertyGroup>

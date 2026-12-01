@@ -3,13 +3,13 @@ using System;
 namespace LSFramework.Ads.Utils.Logging
 {
     /// <summary>
-    /// 各模块共用的日志入口。统一添加 [AdsManager] 前缀，便于在宿主的日志中筛选广告相关消息。
+    /// 各模块共用的日志入口. 统一添加 [AdsManager] 前缀, 便于在宿主的日志中筛选广告相关消息.
     /// </summary>
     public static class AdsLog
     {
         private const string Prefix = "[AdsManager] ";
 
-        // 集中绑定各级日志的输出方式。Unity Console 自带级别标记，普通控制台用文本标记警告和错误。
+        // 集中绑定各级日志的输出方式. Unity Console 自带级别标记, 普通控制台用文本标记警告和错误.
 #if UNITY_5_3_OR_NEWER
         private static Action<string> WriteInfo { get; } = message => UnityEngine.Debug.Log(Prefix + message);
         private static Action<string> WriteWarning { get; } = message => UnityEngine.Debug.LogWarning(Prefix + message);
@@ -20,22 +20,22 @@ namespace LSFramework.Ads.Utils.Logging
         private static Action<string> WriteError { get; } = message => Console.Error.WriteLine(Prefix + "[ERROR] " + message);
 #endif
 
-        /// <summary>打印普通运行信息，例如发起加载或收到展示回调。</summary>
-        /// <param name="message">本次操作或状态变化的说明。</param>
+        /// <summary>打印普通运行信息, 例如发起加载或收到展示回调.</summary>
+        /// <param name="message">本次操作或状态变化的说明.</param>
         public static void Info(string message)
         {
             WriteInfo(message);
         }
 
-        /// <summary>打印可恢复的异常情况，例如加载超时后切换兜底单元。</summary>
-        /// <param name="message">发生的问题以及接下来采取的处理。</param>
+        /// <summary>打印可恢复的异常情况, 例如加载超时后切换兜底单元.</summary>
+        /// <param name="message">发生的问题以及接下来采取的处理.</param>
         public static void Warn(string message)
         {
             WriteWarning(message);
         }
 
-        /// <summary>打印导致当前操作失败的错误，例如缺少必需的广告单元配置。</summary>
-        /// <param name="message">失败原因及定位问题所需的上下文。</param>
+        /// <summary>打印导致当前操作失败的错误, 例如缺少必需的广告单元配置.</summary>
+        /// <param name="message">失败原因及定位问题所需的上下文.</param>
         public static void Error(string message)
         {
             WriteError(message);

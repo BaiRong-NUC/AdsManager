@@ -1,0 +1,95 @@
+using System;
+using LSFramework.Ads.Contracts;
+using LSFramework.Ads.Utils.Logging;
+
+namespace LSFramework.Ads.Inventory
+{
+    /// <summary>协调单个广告单元的预加载. 宿主须在同一调度线程上发起请求并转交平台回调.</summary>
+    public sealed class AdPreloader
+    {
+        private readonly AdInventory _inventory;
+        private readonly IAdLoader _loader;
+
+        /// <summary>将预加载流程连接到共享库存和平台加载接口.</summary>
+        /// <param name="inventory">供预加载、展示和平台回调共用的库存.</param>
+        /// <param name="loader">负责发出加载请求的平台适配器.</param>
+        public AdPreloader(AdInventory inventory, IAdLoader loader)
+        {
+            this._inventory = inventory ?? throw new ArgumentNullException(nameof(inventory));
+            this._loader = loader ?? throw new ArgumentNullException(nameof(loader));
+        }
+
+        /// <summary>仅在库存空闲时发起预加载, 避免重复请求正在加载、已就绪或已占用的单元.</summary>
+        /// <param name="format">要预加载的广告格式.</param>
+        /// <param name="adUnitId">要预加载的广告单元 ID.</param>
+        /// <returns>本次已向平台发出请求时返回 true, 库存状态阻止此次请求时返回 false.</returns>
+        public bool TryPreload(AdFormat format, string adUnitId)
+        {
+            var unit = this._inventory.GetOrCreate(format, adUnitId);
+            if (!unit.TryBeginLoad())
+            {
+                return false;
+            }
+
+            try
+            {
+                this._loader.Load(unit.Format, unit.AdUnitId);
+            }
+            catch (Exception exception)
+            {
+                // 请求未能发出, 无平台回调可等待. 恢复库存后交由调用方处理原异常.
+                unit.MarkLoadFailed();
+                AdsLog.Error($"预加载请求未能发出, format={format}, adUnitId={adUnitId}, 库存状态={unit.State}. {exception}");
+                throw;
+            }
+
+            return true;
+        }
+
+        /// <summary>将成功回调交给已登记的单元, 由库存判断是否仍在等待加载结果.</summary>
+        /// <param name="format">平台回传的广告格式.</param>
+        /// <param name="adUnitId">平台回传的广告单元 ID.</param>
+        public void OnAdLoaded(AdFormat format, string adUnitId)
+        {
+            if (TryGetLoadingUnit(format, adUnitId, nameof(OnAdLoaded), out var unit))
+            {
+                unit.MarkLoaded();
+            }
+        }
+
+        /// <summary>平台明确报告加载失败时释放对应的在途请求. 业务等待超时仍需等待平台结果.</summary>
+        /// <param name="format">平台回传的广告格式.</param>
+        /// <param name="adUnitId">平台回传的广告单元 ID.</param>
+        public void OnAdLoadFailed(AdFormat format, string adUnitId)
+        {
+            if (TryGetLoadingUnit(format, adUnitId, nameof(OnAdLoadFailed), out var unit))
+            {
+                unit.MarkLoadFailed();
+                AdsLog.Warn($"平台报告加载失败, format={format}, adUnitId={adUnitId}, 库存已恢复空闲.");
+            }
+        }
+
+        /// <summary>按平台回调查找在途请求, 记录并忽略无法与在途请求对应的回调.</summary>
+        /// <param name="format">回调所属的广告格式.</param>
+        /// <param name="adUnitId">平台回传的广告单元 ID.</param>
+        /// <param name="callbackName">用于日志定位的回调名称.</param>
+        /// <param name="unit">查找到的库存, 仅在返回 true 时可用于处理本次回调.</param>
+        /// <returns>指定单元正在等待加载结果时返回 true.</returns>
+        private bool TryGetLoadingUnit(AdFormat format, string adUnitId, string callbackName, out AdUnitInventory unit)
+        {
+            if (!this._inventory.TryGet(format, adUnitId, out unit))
+            {
+                AdsLog.Warn($"忽略 {callbackName}：未找到库存, format={format}, adUnitId={adUnitId}.");
+                return false;
+            }
+
+            if (unit.State != AdUnitInventoryState.Loading)
+            {
+                AdsLog.Warn($"忽略 {callbackName}：库存状态为 {unit.State}, format={format}, adUnitId={adUnitId}.");
+                return false;
+            }
+
+            return true;
+        }
+    }
+}
