@@ -24,7 +24,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Inventory
             var preloader = new AdPreloader(inventory, loader);
             var router = new AdPreloadRouter(preloader, Route);
             var checks = 0;
-            var reservation = new AdShowReservation(inventory, Route, (format, candidateId) =>
+            var reservation = router.CreateShowReservation((format, candidateId) =>
             {
                 checks++;
                 return format == Format && candidateId == Fallback;
@@ -55,7 +55,8 @@ namespace LSFramework.Ads.Tests.AI.Test.Inventory
             var target = LoadUnit(inventory, Target);
             var fallback = LoadUnit(inventory, Fallback);
             var queries = new List<string>();
-            var reservation = new AdShowReservation(inventory, Route, (format, candidateId) =>
+            var router = new AdPreloadRouter(new AdPreloader(inventory, new RecordingAdLoader()), Route);
+            var reservation = router.CreateShowReservation((format, candidateId) =>
             {
                 queries.Add(candidateId);
                 return format == Format;
@@ -75,14 +76,14 @@ namespace LSFramework.Ads.Tests.AI.Test.Inventory
             var inventory = new AdInventory();
             var target = LoadUnit(inventory, Target);
             var fallback = LoadUnit(inventory, Fallback);
-            var reservation = new AdShowReservation(inventory, Route, (format, candidateId) => format == Format && candidateId == Fallback);
+            var router = new AdPreloadRouter(new AdPreloader(inventory, new RecordingAdLoader()), Route);
+            var reservation = router.CreateShowReservation((format, candidateId) => format == Format && candidateId == Fallback);
 
             // 复核排除过期目标后应返回兜底 ID. 展示后释放兜底, 确认过期目标允许新一轮加载.
             TestAssert.That(reservation.TryReserveForShow(out var id) && id == Fallback, "目标已过期时应取得兜底 ID.");
             TestAssert.That(target.State == AdUnitInventoryState.Idle && fallback.State == AdUnitInventoryState.Reserved,
                 "平台报告目标不可用后只应占用兜底.");
             fallback.ReleaseAfterShow();
-            var router = new AdPreloadRouter(new AdPreloader(inventory, new RecordingAdLoader()), Route);
             TestAssert.That(router.TryPreload(), "已过期的库存应允许目标重新加载.");
         }
 
@@ -93,7 +94,8 @@ namespace LSFramework.Ads.Tests.AI.Test.Inventory
             var inventory = new AdInventory();
             var target = LoadUnit(inventory, Target);
             var checks = 0;
-            var reservation = new AdShowReservation(inventory, Route, (format, candidateId) =>
+            var router = new AdPreloadRouter(new AdPreloader(inventory, new RecordingAdLoader()), Route);
+            var reservation = router.CreateShowReservation((format, candidateId) =>
             {
                 if (++checks == 1)
                 {

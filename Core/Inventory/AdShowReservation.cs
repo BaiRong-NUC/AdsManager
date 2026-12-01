@@ -13,16 +13,24 @@ namespace LSFramework.Ads.Inventory
         // _isReady: 调用方负责广告平台查询就绪状态的回调函数
         private readonly Func<AdFormat, string, bool> _isReady;
 
+        internal AdPreloadRouter PreloadRouter { get; }
+
         /// <summary>为业务入口绑定广告格式、共享库存和平台的实时就绪查询.</summary>
         /// <param name="inventory">预加载器写入加载结果的库存.</param>
         /// <param name="route">与预加载共用的目标和兜底配置.</param>
         /// <param name="isReady">按格式和 ID 查询 SDK 是否持有可展示广告, 仅在库存就绪时调用.</param>
-        public AdShowReservation(AdInventory inventory, AdUnitRoute route, Func<AdFormat, string, bool> isReady)
+        /// <param name="preloadRouter">创建此入口的路由, 广告关闭后由它准备下一轮库存.</param>
+        internal AdShowReservation(
+            AdInventory inventory,
+            AdUnitRoute route,
+            Func<AdFormat, string, bool> isReady,
+            AdPreloadRouter preloadRouter)
         {
             // 在绑定业务入口时检查依赖, 玩家点击时只需申请占用.
             this._inventory = inventory ?? throw new ArgumentNullException(nameof(inventory));
             this._route = route ?? throw new ArgumentNullException(nameof(route));
             this._isReady = isReady ?? throw new ArgumentNullException(nameof(isReady));
+            PreloadRouter = preloadRouter;
         }
 
         /// <summary>玩家点击时优先占用目标, 目标不可用时再尝试兜底.</summary>

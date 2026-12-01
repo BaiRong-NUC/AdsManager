@@ -10,6 +10,15 @@ namespace LSFramework.Ads.Routing
         private readonly AdPreloader _preloader;
         private readonly AdUnitRoute _route;
 
+        /// <summary>为该路由创建展示入口, 展示与关闭后的预加载共用同一份库存和选档配置.</summary>
+        /// <param name="isReady">按格式和单元 ID 查询平台是否仍持有广告.</param>
+        /// <returns>绑定到当前路由的展示占用入口.</returns>
+        public AdShowReservation CreateShowReservation(Func<AdFormat, string, bool> isReady)
+        {
+            // 统一从预加载器取得库存, 避免展示释放的单元与下一轮加载检查的单元不一致.
+            return new AdShowReservation(this._preloader.Inventory, this._route, isReady, this);
+        }
+
         /// <summary>配置一组目标和兜底单元. 宿主在同一调度线程上调用路由并将平台回调交给共享预加载器.</summary>
         /// <param name="preloader">发出请求并接收平台回调的预加载器.</param>
         /// <param name="format">两个单元共同使用的广告格式.</param>

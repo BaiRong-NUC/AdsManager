@@ -10,6 +10,8 @@ namespace LSFramework.Ads.Inventory
         private readonly AdInventory _inventory;
         private readonly IAdLoader _loader;
 
+        internal AdInventory Inventory => this._inventory;
+
         /// <summary>将预加载流程连接到共享库存和平台加载接口.</summary>
         /// <param name="inventory">供预加载、展示和平台回调共用的库存.</param>
         /// <param name="loader">负责发出加载请求的平台适配器.</param>

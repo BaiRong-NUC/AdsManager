@@ -1,6 +1,7 @@
 using System;
 using LSFramework.Ads.Contracts;
 using LSFramework.Ads.Inventory;
+using LSFramework.Ads.Routing;
 using LSFramework.Ads.Utils.Logging;
 
 namespace LSFramework.Ads.Flow
@@ -9,6 +10,7 @@ namespace LSFramework.Ads.Flow
     public sealed class AdShowSession
     {
         private readonly AdUnitInventory _unit;
+        private readonly AdPreloadRouter _preloadRouter;
         private Action _onReward;
 
         public AdFormat Format => this._unit.Format;
@@ -20,10 +22,12 @@ namespace LSFramework.Ads.Flow
         /// <param name="unit">本次实际选中并已占用的单元.</param>
         /// <param name="placement">触发本次展示的业务版位.</param>
         /// <param name="onReward">激励广告收到奖励后执行一次的业务操作, 可为空.</param>
-        internal AdShowSession(AdUnitInventory unit, string placement, Action onReward)
+        /// <param name="preloadRouter">本次展示所属的路由, 关闭后按其选档规则补充库存.</param>
+        internal AdShowSession(AdUnitInventory unit, string placement, Action onReward, AdPreloadRouter preloadRouter)
         {
             // 后续回调始终使用本次绑定的数据, 包括在 Show 内同步到达的回调.
             this._unit = unit;
+            this._preloadRouter = preloadRouter;
             Placement = placement;
             this._onReward = onReward;
         }
@@ -51,11 +55,25 @@ namespace LSFramework.Ads.Flow
             }
         }
 
-        /// <summary>平台报告关闭时结束本次展示并释放单元.</summary>
+        /// <summary>平台首次报告关闭时释放展示占用, 再尝试预加载同格式的下一条广告.</summary>
         public void OnAdClosed()
         {
-            // 关闭只结束展示, 玩家复活由独立的奖励事件触发.
-            Finish();
+            // 先释放库存和全屏权. 已结束会话的迟到关闭不能为下一轮再次请求广告.
+            if (!Finish())
+            {
+                return;
+            }
+
+            // 路由会复用已有库存. 从空库存开始时, 即使刚展示的是兜底, 也先请求目标档.
+            try
+            {
+                this._preloadRouter.TryPreload();
+            }
+            catch (Exception exception)
+            {
+                // 平台加载异常时预加载器已恢复库存, 后续入口仍可重试. 本次关闭已处理完毕.
+                AdsLog.Warn($"关闭后预加载失败, format={Format}, adUnitId={AdUnitId}, placement={Placement}, 展示占用已释放. {exception}");
+            }
         }
 
         /// <summary>平台报告无法展示时记录失败并释放本次占用.</summary>

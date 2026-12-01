@@ -54,8 +54,9 @@ namespace LSFramework.Ads.Flow
                 {
                     return false;
                 }
-                // 有AdUnitInventory 实例
-                session = new AdShowSession(unit, placement, onReward);
+
+                // 锁定实际占用的单元和所属路由, 关闭时用同一条路由准备下一次展示.
+                session = new AdShowSession(unit, placement, onReward, reservation.PreloadRouter);
                 this._currentShow = session;
             }
             finally

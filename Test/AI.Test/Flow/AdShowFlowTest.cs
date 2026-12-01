@@ -13,14 +13,15 @@ namespace LSFramework.Ads.Tests.AI.Test.Flow
         private const string Placement = "level_revive";
         private static readonly AdUnitRoute Route = new(AdFormat.REWARDED, "rewarded-target", "rewarded-fallback");
 
-        /// <summary>从目标加载失败走到兜底展示关闭, 核对平台参数与关闭后的库存、全屏占用.</summary>
+        /// <summary>从目标加载失败走到兜底展示关闭, 核对下一轮加载顺序和重复关闭的处理.</summary>
         internal static void TargetFailureShowsFallbackForRevive()
         {
             // 启动真实的预加载路由, 让目标失败自动触发兜底加载. 此时点击应直接返回无货.
             var inventory = new AdInventory();
-            var preloader = new AdPreloader(inventory, new RecordingAdLoader());
+            var loader = new RecordingAdLoader();
+            var preloader = new AdPreloader(inventory, loader);
             var router = new AdPreloadRouter(preloader, Route);
-            var reservation = new AdShowReservation(inventory, Route, (_, _) => true);
+            var reservation = router.CreateShowReservation((_, _) => true);
             var platform = new RecordingAdPresenter();
             var flow = new AdShowFlow(platform);
             var rewards = 0;
@@ -39,11 +40,25 @@ namespace LSFramework.Ads.Tests.AI.Test.Flow
                 "关闭回调前兜底应保持占用.");
             TestAssert.That(flow.IsFullScreenBusy && rewards == 0, "发起展示应持有全屏权并等待奖励回调.");
 
-            // 玩家提前关闭, 平台没有报告奖励. 即使随后收到旧奖励, 也不能复活玩家.
+            // 记录平台收到新加载时的占用状态, 以便验证释放动作发生在调用 Load 之前.
+            var releasedBeforeLoad = false;
+            loader.OnRequest = (_, _) => releasedBeforeLoad = fallback.State == AdUnitInventoryState.Idle && !flow.IsFullScreenBusy;
+            TestAssert.That(loader.Requests.Count == 2, "关闭前应只有首轮目标和兜底两次加载.");
+
+            // 玩家提前关闭, 平台没有报告奖励. 关闭应准备下一轮目标, 迟到的奖励不能复活玩家.
             show.OnAdClosed();
             show.OnRewardReceived();
-            TestAssert.That(fallback.State == AdUnitInventoryState.Idle && !flow.IsFullScreenBusy, "关闭后应释放兜底和全屏展示权.");
+            TestAssert.That(releasedBeforeLoad, "平台收到关闭后的加载时, 兜底和全屏权都应已释放.");
+            TestAssert.That(loader.Requests.Count == 3 && loader.Requests[2] == (Route.Format, Route.TargetAdUnitId),
+                "兜底关闭后应恰好新增一次激励目标加载.");
             TestAssert.That(rewards == 0, "提前关闭不能补发奖励.");
+
+            // 让新一轮两档都失败再重复投递旧关闭. 两档均空闲时, 能排除库存去重掩盖重复补货的情况.
+            preloader.OnAdLoadFailed(Route.Format, Route.TargetAdUnitId);
+            preloader.OnAdLoadFailed(Route.Format, Route.FallbackAdUnitId);
+            show.OnAdClosed();
+            TestAssert.That(loader.Requests.Count == 4 && loader.Requests[3] == (Route.Format, Route.FallbackAdUnitId),
+                "新一轮应仍能降级到兜底, 旧展示重复关闭不能再启动加载.");
         }
 
         /// <summary>两档均就绪时拦住重入、连续点击和跨格式请求, 激励只在首次奖励回调时交付.</summary>
@@ -54,14 +69,16 @@ namespace LSFramework.Ads.Tests.AI.Test.Flow
             var platform = new RecordingAdPresenter();
             var flow = new AdShowFlow(platform);
 
-            // 插屏请求和激励请求互斥，防止同时展示
+            // 两种格式共用库存和平台加载器, 各自通过对应的路由补货.
+            var loader = new RecordingAdLoader();
+            var preloader = new AdPreloader(inventory, loader);
             var otherRoute = new AdUnitRoute(AdFormat.INTER, "inter-target", "inter-fallback");
-            var other = new AdShowReservation(inventory, otherRoute, (_, _) => true);
+            var other = new AdPreloadRouter(preloader, otherRoute).CreateShowReservation((_, _) => true);
             var target = PrepareUnit(inventory, Route.Format, Route.TargetAdUnitId);
             var fallback = PrepareUnit(inventory, Route.Format, Route.FallbackAdUnitId);
             var inter = PrepareUnit(inventory, otherRoute.Format, otherRoute.TargetAdUnitId);
             var reentered = false;
-            var reservation = new AdShowReservation(inventory, Route, (_, _) =>
+            var reservation = new AdPreloadRouter(preloader, Route).CreateShowReservation((_, _) =>
             {
                 // 此时全屏占用已被占用，再次请求应被拦住
                 reentered = flow.TryShow(other, "level_end");
@@ -85,6 +102,19 @@ namespace LSFramework.Ads.Tests.AI.Test.Flow
             platform.Requests[0].OnAdDisplayFailed();
             TestAssert.That(target.State == AdUnitInventoryState.Idle && !flow.IsFullScreenBusy, "展示失败应释放目标和全屏权.");
             TestAssert.That(flow.TryShow(other, "level_end"), "释放后其他格式应能取得全屏权.");
+
+            // 激励展示失败后补到的关闭不能启动加载. 插屏正常关闭后只补插屏目标.
+            platform.Requests[0].OnAdClosed();
+            platform.Requests[1].OnAdClosed();
+            TestAssert.That(loader.Requests.Count == 1 && loader.Requests[0] == (otherRoute.Format, otherRoute.TargetAdUnitId),
+                "插屏关闭后应只补充插屏库存.");
+
+            // 再准备一条激励目标, 此时激励兜底仍就绪. 目标展示关闭后应直接复用兜底.
+            PrepareUnit(inventory, Route.Format, Route.TargetAdUnitId);
+            TestAssert.That(flow.TryShow(reservation, Placement), "激励目标应能再次展示.");
+            platform.Requests[2].OnAdClosed();
+            TestAssert.That(loader.Requests.Count == 1 && fallback.State == AdUnitInventoryState.Ready,
+                "仍有就绪兜底时关闭目标不能重复加载.");
         }
 
         /// <summary>平台调用抛错后可复用同一单元, 旧会话的异常清理和迟到回调不能结束新展示.</summary>
@@ -93,7 +123,10 @@ namespace LSFramework.Ads.Tests.AI.Test.Flow
             // 第一次平台调用直接抛错, 核对请求结果和两种占用的恢复状态.
             var inventory = new AdInventory();
             var unit = PrepareUnit(inventory, Route.Format, Route.TargetAdUnitId);
-            var reservation = new AdShowReservation(inventory, Route, (_, _) => true);
+            var loader = new RecordingAdLoader();
+            var preloader = new AdPreloader(inventory, loader);
+            var router = new AdPreloadRouter(preloader, Route);
+            var reservation = router.CreateShowReservation((_, _) => true);
             var platform = new RecordingAdPresenter();
             var flow = new AdShowFlow(platform);
             platform.OnShow = _ => throw new InvalidOperationException("模拟 Show 抛错.");
@@ -106,7 +139,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Flow
             platform.OnShow = show =>
             {
                 show.OnAdClosed();
-                PrepareUnit(inventory, Route.Format, Route.TargetAdUnitId);
+                preloader.OnAdLoaded(Route.Format, Route.TargetAdUnitId);
                 platform.OnShow = null;
                 nextStarted = flow.TryShow(reservation, Placement);
                 throw new InvalidOperationException("模拟同步关闭后 Show 抛错.");
@@ -117,8 +150,12 @@ namespace LSFramework.Ads.Tests.AI.Test.Flow
             platform.Requests[0].OnAdClosed();
             platform.Requests[1].OnAdDisplayFailed();
             TestAssert.That(unit.State == AdUnitInventoryState.Reserved && flow.IsFullScreenBusy, "旧会话清理不能释放新占用.");
+            // 第三次展示关闭后模拟平台发不出加载请求, 已释放的展示和库存应允许后续重新预加载.
+            loader.LoadFailure = new InvalidOperationException("模拟关闭后 Load 抛错.");
             platform.Requests[2].OnAdClosed();
             TestAssert.That(unit.State == AdUnitInventoryState.Idle && !flow.IsFullScreenBusy, "当前会话关闭后应释放占用.");
+            loader.LoadFailure = null;
+            TestAssert.That(router.TryPreload(), "关闭后预加载抛错应允许后续重试.");
         }
 
         /// <summary>模拟指定单元完成一轮预加载, 返回原库存供场景跟踪状态.</summary>
