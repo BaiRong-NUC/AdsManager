@@ -15,12 +15,14 @@ namespace LSFramework.Ads.Inventory
         /// <returns>同一格式和 ID 对应的唯一库存实例.</returns>
         public AdUnitInventory GetOrCreate(AdFormat format, string adUnitId)
         {
+            // 同一 ID 可能用于不同格式. 两项都匹配时复用原实例, 让预加载和回调操作同一份状态.
             var key = (format, adUnitId);
             if (this._units.TryGetValue(key, out var inventory))
             {
                 return inventory;
             }
 
+            // 首次预加载才登记空闲库存. 后续 SDK 回调通过 TryGet 找回这个实例.
             inventory = new AdUnitInventory(format, adUnitId);
             this._units.Add(key, inventory);
             return inventory;

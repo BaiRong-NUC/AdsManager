@@ -25,12 +25,14 @@ namespace LSFramework.Ads.Inventory
         /// <returns>本次已向平台发出请求时返回 true, 库存状态阻止此次请求时返回 false.</returns>
         public bool TryPreload(AdFormat format, string adUnitId)
         {
+            // 先在共享库存中取得加载资格. 同一单元再次进入这里时会看到已有状态, 避免多发平台请求.
             var unit = this._inventory.GetOrCreate(format, adUnitId);
             if (!unit.TryBeginLoad())
             {
                 return false;
             }
 
+            // 调用平台前单元已进入 Loading, 即使适配器在 Load 内同步回调, 也能找到这次在途请求.
             try
             {
                 this._loader.Load(unit.Format, unit.AdUnitId);
@@ -77,12 +79,14 @@ namespace LSFramework.Ads.Inventory
         /// <returns>指定单元正在等待加载结果时返回 true.</returns>
         private bool TryGetLoadingUnit(AdFormat format, string adUnitId, string callbackName, out AdUnitInventory unit)
         {
+            // 回调只能更新原请求登记的库存. 格式或 ID 对不上时记录回调信息, 避免为陌生单元创建库存.
             if (!this._inventory.TryGet(format, adUnitId, out unit))
             {
                 AdsLog.Warn($"忽略 {callbackName}：未找到库存, format={format}, adUnitId={adUnitId}.");
                 return false;
             }
 
+            // 单元存在时还要核对状态. 例如库存已经 Ready 时收到失败回调, 不能把可展示的广告释放掉.
             if (unit.State != AdUnitInventoryState.Loading)
             {
                 AdsLog.Warn($"忽略 {callbackName}：库存状态为 {unit.State}, format={format}, adUnitId={adUnitId}.");
