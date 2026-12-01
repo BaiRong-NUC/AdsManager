@@ -40,5 +40,18 @@ namespace LSFramework.Ads.Utils.Logging
         {
             WriteError(message);
         }
+
+        /// <summary>检查预期条件。条件成立时直接返回，失败时记录错误并抛出异常。</summary>
+        /// <param name="condition">调用处需要验证的条件。</param>
+        /// <param name="message">条件失败时写入日志并传递给异常的说明。</param>
+        /// <exception cref="InvalidOperationException">条件为假时抛出。</exception>
+        public static void Assert(bool condition, string message)
+        {
+            if (!condition)
+            {
+                Error($"断言失败：{message}");
+                throw new InvalidOperationException(message);
+            }
+        }
     }
 }
