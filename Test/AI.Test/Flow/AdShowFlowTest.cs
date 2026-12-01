@@ -53,6 +53,8 @@ namespace LSFramework.Ads.Tests.AI.Test.Flow
             var inventory = new AdInventory();
             var platform = new RecordingAdPresenter();
             var flow = new AdShowFlow(platform);
+
+            // 插屏请求和激励请求互斥，防止同时展示
             var otherRoute = new AdUnitRoute(AdFormat.INTER, "inter-target", "inter-fallback");
             var other = new AdShowReservation(inventory, otherRoute, (_, _) => true);
             var target = PrepareUnit(inventory, Route.Format, Route.TargetAdUnitId);
@@ -61,6 +63,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Flow
             var reentered = false;
             var reservation = new AdShowReservation(inventory, Route, (_, _) =>
             {
+                // 此时全屏占用已被占用，再次请求应被拦住
                 reentered = flow.TryShow(other, "level_end");
                 return true;
             });

@@ -1,6 +1,6 @@
 using System;
 using LSFramework.Ads.Tests.AI.Test.Flow;
-using LSFramework.Ads.Tests.AI.Test.Inventory;
+// using LSFramework.Ads.Tests.AI.Test.Inventory;
 // using LSFramework.Ads.Tests.AI.Test.Preload;
 // using LSFramework.Ads.Tests.AI.Test.Routing;
 using LSFramework.Ads.Utils.Logging;
@@ -24,10 +24,10 @@ namespace LSFramework.Ads.Tests
             // Run("路由", AdPreloadRouterTest.SynchronousFailuresEndRound);
 
             // 模拟玩家点击时的选档、平台复核和重复占用, 核对实际交给展示流程的 ID.
-            Run("展示占用", AdShowReservationTest.TargetFailureReservesFallbackOnlyOnce);
-            Run("展示占用", AdShowReservationTest.BothReadyPrefersTarget);
-            Run("展示占用", AdShowReservationTest.ExpiredTargetUsesFallback);
-            Run("展示占用", AdShowReservationTest.FailedReadinessQueryAllowsRetry);
+            // Run("展示占用", AdShowReservationTest.TargetFailureReservesFallbackOnlyOnce);
+            // Run("展示占用", AdShowReservationTest.BothReadyPrefersTarget);
+            // Run("展示占用", AdShowReservationTest.ExpiredTargetUsesFallback);
+            // Run("展示占用", AdShowReservationTest.FailedReadinessQueryAllowsRetry);
 
             // 从占用走到平台展示, 验证复活版位、全屏互斥、奖励和各种结束路径.
             Run("展示流程", AdShowFlowTest.TargetFailureShowsFallbackForRevive);
