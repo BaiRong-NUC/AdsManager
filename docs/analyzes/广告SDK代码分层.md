@@ -40,7 +40,7 @@ flowchart TD
 
 ## 新版建议结构
 
-把广告请求和展示流程做成可在普通 .NET 进程运行的 C# 类库 `Ads.Core`。Unity 把玩家操作和应用生命周期交给核心，MAX 适配器执行广告操作。核心接收格式、版位标识和配置，`Revive`、`GameWin` 等名称由游戏提供。[需求背景](AppLovin-MAX-广告变现策略总结.md)
+展示请求从游戏业务进入**宿主接入层 → C# 核心 → 广告平台适配层 → 广告 SDK**。环境适配层为核心提供调度、计时和存储。层名与目录按职责命名，当前宿主是 Unity，当前广告平台是 AppLovin MAX。`Ads.Core` 可以在普通 .NET 进程运行，业务版位 `Revive`、`GameWin` 等由游戏提供。[需求背景](AppLovin-MAX-广告变现策略总结.md)
 
 ### 项目分层总图
 
@@ -49,7 +49,7 @@ flowchart TD
 ```mermaid
 flowchart TB
     Game["游戏业务层<br/>关卡预加载 · 复活入口 · 奖励交付"]
-    Host["Unity 接入层 · unityhost/<br/>AdsManager 接收请求，转交游戏回调"]
+    Host["宿主接入层 · host/<br/>AdsManager 接收请求，转交游戏回调"]
     subgraph Core["纯 C# 核心 · Ads.Core"]
         Flow["流程层 · core/flow/<br/>展示资格、全屏互斥、奖励与关闭"]
         Route["策略层 · core/routing/<br/>选择目标 Ad Unit、兜底单元与加载顺序"]
@@ -62,25 +62,25 @@ flowchart TB
         Flow -->|展示时占用就绪单元| Stock
         Stock -->|加载、查询、展示| Port
     end
-    MaxAdapter["MAX 适配层 · maxunity/<br/>调用 MaxSdk，转换 MaxSdkCallbacks"]
-    Env["Unity 环境适配 · unityhost/<br/>主线程、计时、本地存储"]
+    AdAdapter["广告平台适配层 · adapters/ads/<br/>执行加载和展示，转换平台回调"]
+    Env["环境适配层 · adapters/runtime/<br/>主线程调度、计时、本地存储"]
     Max["AppLovin MAX Unity SDK"]
     Engine["Unity 引擎与设备存储"]
     Game --> Host --> Flow
-    Port -.->|广告接口的运行时实现| MaxAdapter
+    Port -.->|广告接口的运行时实现| AdAdapter
     Port -.->|环境接口的运行时实现| Env
-    MaxAdapter --> Max
+    AdAdapter --> Max
     Env --> Engine
     classDef outer fill:#eaf2fa,stroke:#6987a1,color:#183349
     classDef inner fill:#f2fbf8,stroke:#50867a,color:#163c35
     classDef bridge fill:#fff4e6,stroke:#af8040,color:#48341a
     class Game,Host,Engine,Max outer
     class Flow,Route,Stock,Data,Port inner
-    class MaxAdapter,Env bridge
+    class AdAdapter,Env bridge
     style Core fill:#f8fbfa,stroke:#74a298
 ```
 
-**编译边界在 `core/contracts/`。** 接口由核心定义，`unityhost/` 在启动时把具体实现传给核心。图下方的虚线表示运行时选用的实现。`core/` 可以单独编译；`MonoBehaviour`、协程和 `MaxSdkBase.AdInfo` 等类型只出现在外层。
+**编译边界在 `core/contracts/`。** 接口由核心定义，`host/` 在启动时将广告平台适配器和环境适配器注入核心。图下方的虚线表示运行时选用的实现。`core/` 可以单独编译，`MonoBehaviour`、协程和 `MaxSdkBase.AdInfo` 等类型只出现在外层。
 
 ### 模块与职责
 
@@ -92,8 +92,22 @@ flowchart TB
 | `core/configuration/` | 保存地区与格式对应的档位表、实验分组和策略参数。 |
 | `core/revenue/` | 将收益关联到实际展示，维护同格式历史 eCPM，通过存储接口保存跨启动使用的值。 |
 | `core/contracts/` | 定义加载、就绪查询、展示及其回调，定义时钟、调度和状态存取接口。参数使用普通 C# 类型，收益包含单元、金额、币种、渠道和精度。 |
-| `unityhost/` | 创建核心及其依赖，接收 Unity 前后台事件，提供主线程调度和本地存储。原有静态 `AdsManager` 可作为游戏兼容入口，恢复角色生命、发放金币等玩法仍由游戏执行。 |
-| `maxunity/` | 实现核心定义的广告接口，集中调用 MAX、绑定和解绑 SDK 回调，转换 `MaxSdkBase.AdInfo`，保留横幅创建和销毁等格式差异。 |
+| `host/` | 宿主接入层。组装核心及其依赖，转交业务请求、应用生命周期事件和业务回调。当前 Unity 游戏可沿用静态 `AdsManager` 入口。 |
+| `adapters/ads/` | 广告平台适配层。实现加载、就绪查询、展示与事件转换。当前实现调用 MAX、订阅与解绑 `MaxSdkCallbacks`、转换 `MaxSdkBase.AdInfo`，并处理横幅创建和销毁。 |
+| `adapters/runtime/` | 环境适配层。实现主线程调度、计时和状态存取接口。当前实现使用 Unity 主线程和本地存储。 |
+
+### 更换宿主时如何复用核心
+
+以同一款 Android 游戏从 Unity 迁到其他宿主、继续使用 AppLovin MAX 为例。新版设计将选档、兜底、库存、冷却和展示会话都放在 `core/`。核心只接收业务请求和普通 C# 事件，例如“激励单元加载成功”。谁把这条事件交给核心，由启动时注入的实现决定。
+
+| 模块 | 迁移到新宿主时的处理 |
+| --- | --- |
+| `core/` | 新宿主支持核心所需的 .NET 目标框架时，可以复用同一套 C# 源码。核心能否复用同一个已编译程序集，取决于新宿主的运行时和打包方式。 |
+| `host/` | 将新宿主的启动、前后台和业务入口接到核心，把奖励和关闭结果送回对应调用方。原 Unity 场景组件由新宿主的生命周期入口接替。 |
+| `adapters/runtime/` | 用新宿主的主线程调度器、计时器和本地存储实现相同的接口。若需保留用户的历史 eCPM，还要能读到原存储或迁移对应数据。 |
+| `adapters/ads/` | 当前设计通过 MAX Unity 插件调用广告。离开 Unity 后，即使仍用 MAX，也要对接目标宿主可用的 SDK 或绑定。例如对接 MAX Android SDK，再将加载、奖励、收益和关闭回调转换为同一组核心事件。 |
+
+**新宿主的运行时决定复用方式。** 支持兼容 .NET 的宿主可以直接接入 `Ads.Core`。若改为纯 Kotlin 的 Android 应用，直接使用这套 C# 实现需要随应用集成兼容的 .NET 运行时，并提供 Kotlin 与 C# 的互调入口；若应用要求完全原生，则需用 Kotlin 实现核心规则，可沿用相同的状态定义和测试场景验证行为。
 
 ### 流程层、策略层与库存层如何分工
 
@@ -125,7 +139,7 @@ Unity 生命周期方法沿用引擎规定的名称，例如 `Awake()`。实现�
 
 ### 用一次复活检验分层
 
-下面采用“提前准备兜底”的配置。玩家点击时，目标档仍在加载，无底价单元已经就绪。图中适配层负责转交 MAX 的平台回调，游戏通过 `AdsManager` 收到业务结果。
+下面采用“提前准备兜底”的配置。玩家点击时，目标档仍在加载，无底价单元已经就绪。广告平台适配层将 MAX 回调转换为核心事件，游戏通过宿主接入层的 `AdsManager` 收到业务结果。
 
 ```mermaid
 sequenceDiagram
@@ -133,7 +147,7 @@ sequenceDiagram
     participant F as 流程层
     participant R as 策略层
     participant I as 库存层
-    participant M as MAX 适配层
+    participant M as 广告平台适配层
     G->>F: 进入关卡，预加载激励
     F->>R: 请求激励加载计划
     R-->>F: 返回目标档和兜底档的请求顺序
