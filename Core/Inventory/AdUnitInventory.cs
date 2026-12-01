@@ -22,6 +22,9 @@ namespace LSFramework.Ads.Inventory
         public string AdUnitId { get; private set; }
         public AdUnitInventoryState State { get; private set; }
 
+        /// <summary>仅属于当前在途请求的失败处理. 单元离开 Loading 时一并清除.</summary>
+        internal Action LoadFailureHandler { get; set; }
+
         /// <summary>为指定广告单元创建一份空闲库存.</summary>
         /// <param name="format">该单元配置的全屏广告格式.</param>
         /// <param name="adUnitId">加载请求和 SDK 回调使用的广告单元 ID.</param>
@@ -78,6 +81,12 @@ namespace LSFramework.Ads.Inventory
             if (State != expected)
             {
                 return false;
+            }
+
+            // 变更状态Loading -> Ready / Loading -> Idle 都要重置兜底回调
+            if (expected == AdUnitInventoryState.Loading)
+            {
+                LoadFailureHandler = null;
             }
 
             State = next;

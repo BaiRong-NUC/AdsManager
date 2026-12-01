@@ -1,19 +1,26 @@
 using System;
 using LSFramework.Ads.Tests.AI.Test.Inventory;
 using LSFramework.Ads.Tests.AI.Test.Preload;
+using LSFramework.Ads.Tests.AI.Test.Routing;
 using LSFramework.Ads.Utils.Logging;
 
 namespace LSFramework.Ads.Tests
 {
     internal static class TestRunner
     {
-        /// <summary>依次运行库存和预加载用例. 用例抛出异常时, 测试进程以失败状态退出.</summary>
+        /// <summary>依次运行库存、预加载和路由用例. 用例抛出异常时, 测试进程以失败状态退出.</summary>
         public static void Main()
         {
             Run("库存", AdUnitInventoryTest.LateTargetLoadDoesNotChangeReservedFallback);
             Run("库存", AdInventoryTest.LoadCallbackFindsFallbackById);
             Run("预加载", AdPreloaderTest.PreloadRetriesOnlyAfterFailure);
             Run("预加载", AdPreloaderTest.LoadExceptionReleasesInventory);
+
+            // 核对目标和兜底的真实调用顺序, 以及单单元直接请求与路由请求之间的回调归属.
+            Run("路由", AdPreloadRouterTest.TargetSuccessIgnoresLateFailure);
+            Run("路由", AdPreloadRouterTest.TargetFailureRequestsFallbackOnce);
+            Run("路由", AdPreloadRouterTest.DirectLoadKeepsItsOwnFailureHandling);
+            Run("路由", AdPreloadRouterTest.SynchronousFailuresEndRound);
         }
 
         /// <summary>执行一个用例, 成功后记录用例名称.</summary>

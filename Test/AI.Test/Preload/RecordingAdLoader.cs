@@ -13,6 +13,9 @@ namespace LSFramework.Ads.Tests.AI.Test.Preload
         /// <summary>测试设置此异常可模拟平台无法发出请求, 清空后可模拟平台恢复.</summary>
         public Exception LoadFailure { private get; set; }
 
+        /// <summary>测试可指定在 Load 返回前回传的结果, 模拟平台同步回调.</summary>
+        public Action<AdFormat, string> OnRequest { private get; set; }
+
         /// <summary>记录一次平台加载调用, 供测试单独模拟结果回调.</summary>
         /// <param name="format">核心指定的广告格式.</param>
         /// <param name="adUnitId">核心指定的广告单元 ID.</param>
@@ -24,8 +27,9 @@ namespace LSFramework.Ads.Tests.AI.Test.Preload
                 throw LoadFailure;
             }
 
-            // 只记录平台接收了指令. 回调时机由用例控制, 可以在回调前模拟重复预加载.
+            // 先记录平台接收了指令, 再按用例选择立即回调或等待手动回调, 使嵌套请求也按实际顺序记录.
             Requests.Add((format, adUnitId));
+            OnRequest?.Invoke(format, adUnitId);
         }
     }
 }
