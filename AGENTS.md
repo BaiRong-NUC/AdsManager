@@ -4,16 +4,16 @@
 
 ## 开发前先读
 
-编写新版广告 SDK 代码前，先阅读 `docs/analyzes/AppLovin-MAX-广告变现策略总结.md`，了解项目的变现策略背景。文中的底价、倍率和超时时间均为实验示例。选用其中的数值作为项目参数时，说明选用依据。
+编写新版广告 SDK 代码前，先阅读 `Docs/Analyzes/AppLovin-MAX-广告变现策略总结.md`，了解项目的变现策略背景。文中的底价、倍率和超时时间均为实验示例。选用其中的数值作为项目参数时，说明选用依据。
 
 ## 项目结构
 
 - `AGENTS.md` 所在目录是项目根目录。新版广告管理器的源码按模块放入根目录下相应的子目录。每个模块使用独立目录，即使只有一个源码文件也遵循此约定。
-- `docs/` 存放项目文档。
-- `log/` 存放代码运行日志。
-- `tool/` 存放常用工具。`tool/ai.scripts/` 存放 AI 在开发过程中生成的辅助脚本。
-- `backups/` 存放中间版本的测试代码和旧版代码备份。核对旧版广告管理器的行为时，从 `backups/ads/AdsManager.cs` 入手。Git 已忽略 `backups/`，其他检出环境可能缺少这些文件。
-- `test/` 存放测试代码和测试用例。`test/ai.test/` 存放 AI 在测试过程中生成的辅助脚本。
+- `Docs/` 存放项目文档。
+- `Log/` 存放代码运行日志。
+- `Tool/` 存放常用工具。`Tool/AI.Scripts/` 存放 AI 在开发过程中生成的辅助脚本。
+- `Backups/` 存放中间版本的测试代码和旧版代码备份。核对旧版广告管理器的行为时，从 `Backups/Ads/AdsManager.cs` 入手。Git 已忽略 `Backups/`，其他检出环境可能缺少这些文件。
+- `Test/` 存放测试代码和测试用例。`Test/AI.Test/` 存放 AI 在测试过程中生成的辅助脚本。
 
 ## 代码规范
 
@@ -27,12 +27,11 @@
 | 对象 | 命名方式 | 示例 |
 | --- | --- | --- |
 | 类 | 大驼峰 | `AdsManager` |
-| 非私有方法 | 大驼峰 | `LoadAd()` |
-| 私有方法 | 下划线加大驼峰 | `_RetryLoad()` |
-| 属性 | 小驼峰 | `isReady` |
+| 方法（含私有方法） | 大驼峰 | `LoadAd()`、`RetryLoad()` |
+| 属性 | 大驼峰 | `IsReady` |
 | 私有字段 | 下划线加小驼峰 | `_retryCount` |
 | 局部变量 | 小驼峰 | `retryCount` |
 | 参数 | 小驼峰 | `adUnitId` |
-| 模块目录 | 全小写 | `rewarded/` |
+| 项目目录（含源码模块和辅助目录） | 大驼峰，保留 `AI` 等缩写的大写写法 | `Core/Inventory/`、`Docs/`、`Tool/AI.Scripts/` |
 
-Unity 生命周期方法保留引擎规定的名称，例如 `private void Awake()`。实现接口成员或重写基类成员时，沿用原声明的名称。
+`MonoBehaviour` 和 `ScriptableObject` 的脚本文件名与对应类名保持一致，例如 `AdsManager.cs` 对应 `AdsManager`。Unity 生命周期方法保留引擎规定的名称，例如 `private void Awake()`。实现接口成员或重写基类成员时，沿用原声明的名称。

@@ -36,7 +36,7 @@ flowchart TD
 | 横幅 | 类名为 `AdmobBanner`，实际调用 `MaxSdk`。备份中的管理器只在去广告时调用 `Hide`，没有调用横幅的 `Load`；该组件的 `Load` 会直接进入展示流程。 |
 | 数据 | `AdPlacement` 表示业务触发位置，`AdFormat` 保留已上线的全屏格式名。`OnAdShow` 在发起尝试时触发；并非每个被拦截的入口都会触发。各组件把展示收益经 `ReportAdRevenue` 转给游戏侧。 |
 
-源码入口见 [AdsManager.cs](../../backups/ads/AdsManager.cs)、[AdBase.cs](../../backups/ads/AdBase.cs) 和 [AdRewarded.cs](../../backups/ads/AdRewarded.cs)。`backups/` 由 Git 忽略，源码链接用于本地对照。
+源码入口见 [AdsManager.cs](../../Backups/Ads/AdsManager.cs)、[AdBase.cs](../../Backups/Ads/AdBase.cs) 和 [AdRewarded.cs](../../Backups/Ads/AdRewarded.cs)。`Backups/` 由 Git 忽略，源码链接用于本地对照。
 
 ## 新版建议结构
 
@@ -49,21 +49,21 @@ flowchart TD
 ```mermaid
 flowchart TB
     Game["游戏业务层<br/>关卡预加载 · 复活入口 · 奖励交付"]
-    Host["宿主接入层 · host/<br/>AdsManager 接收请求，转交游戏回调"]
+    Host["宿主接入层 · Host/<br/>AdsManager 接收请求，转交游戏回调"]
     subgraph Core["纯 C# 核心 · Ads.Core"]
-        Flow["流程层 · core/flow/<br/>展示资格、全屏互斥、奖励与关闭"]
-        Route["策略层 · core/routing/<br/>选择目标 Ad Unit、兜底单元与加载顺序"]
-        Stock["库存层 · core/inventory/<br/>合并加载、记录就绪、占用与补货"]
-        Data["配置与收益模块<br/>core/configuration/ · core/revenue/"]
-        Port["平台接口层 · core/contracts/<br/>广告操作与事件、时钟与调度、状态存取"]
+        Flow["流程层 · Core/Flow/<br/>展示资格、全屏互斥、奖励与关闭"]
+        Route["策略层 · Core/Routing/<br/>选择目标 Ad Unit、兜底单元与加载顺序"]
+        Stock["库存层 · Core/Inventory/<br/>合并加载、记录就绪、占用与补货"]
+        Data["配置与收益模块<br/>Core/Configuration/ · Core/Revenue/"]
+        Port["平台接口层 · Core/Contracts/<br/>广告操作与事件、时钟与调度、状态存取"]
         Flow -->|预加载| Route
         Data -->|档位表、同格式历史 eCPM| Route
         Route -->|加载计划| Stock
         Flow -->|展示时占用就绪单元| Stock
         Stock -->|加载、查询、展示| Port
     end
-    AdAdapter["广告平台适配层 · adapters/ads/<br/>执行加载和展示，转换平台回调"]
-    Env["环境适配层 · adapters/runtime/<br/>主线程调度、计时、本地存储"]
+    AdAdapter["广告平台适配层 · Adapters/Ads/<br/>执行加载和展示，转换平台回调"]
+    Env["环境适配层 · Adapters/Runtime/<br/>主线程调度、计时、本地存储"]
     Max["AppLovin MAX Unity SDK"]
     Engine["Unity 引擎与设备存储"]
     Game --> Host --> Flow
@@ -80,32 +80,32 @@ flowchart TB
     style Core fill:#f8fbfa,stroke:#74a298
 ```
 
-**编译边界在 `core/contracts/`。** 接口由核心定义，`host/` 在启动时将广告平台适配器和环境适配器注入核心。图下方的虚线表示运行时选用的实现。`core/` 可以单独编译，`MonoBehaviour`、协程和 `MaxSdkBase.AdInfo` 等类型只出现在外层。
+**编译边界在 `Core/Contracts/`。** 接口由核心定义，`Host/` 在启动时将广告平台适配器和环境适配器注入核心。图下方的虚线表示运行时选用的实现。`Core/` 可以单独编译，`MonoBehaviour`、协程和 `MaxSdkBase.AdInfo` 等类型只出现在外层。
 
 ### 模块与职责
 
 | 建议目录 | 职责与迁移方式 |
 | --- | --- |
-| `core/flow/` | 从 `AdsManager` 和 `AdBase` 提取请求与展示流程。绑定本次版位和实际展示单元，管理全屏互斥、冷却、奖励与关闭。游戏提供去广告权益和格式规则。 |
-| `core/routing/` | 根据地区、格式和历史收益选择下次预加载的 Ad Unit，决定目标档失败后的降级顺序。 |
-| `core/inventory/` | 按单元维护库存，合并重复加载、安排退避、占用就绪广告。核心决定重试时机，由注入的调度器提供到期通知。 |
-| `core/configuration/` | 保存地区与格式对应的档位表、实验分组和策略参数。 |
-| `core/revenue/` | 将收益关联到实际展示，维护同格式历史 eCPM，通过存储接口保存跨启动使用的值。 |
-| `core/contracts/` | 定义加载、就绪查询、展示及其回调，定义时钟、调度和状态存取接口。参数使用普通 C# 类型，收益包含单元、金额、币种、渠道和精度。 |
-| `host/` | 宿主接入层。组装核心及其依赖，转交业务请求、应用生命周期事件和业务回调。当前 Unity 游戏可沿用静态 `AdsManager` 入口。 |
-| `adapters/ads/` | 广告平台适配层。实现加载、就绪查询、展示与事件转换。当前实现调用 MAX、订阅与解绑 `MaxSdkCallbacks`、转换 `MaxSdkBase.AdInfo`，并处理横幅创建和销毁。 |
-| `adapters/runtime/` | 环境适配层。实现主线程调度、计时和状态存取接口。当前实现使用 Unity 主线程和本地存储。 |
+| `Core/Flow/` | 从 `AdsManager` 和 `AdBase` 提取请求与展示流程。绑定本次版位和实际展示单元，管理全屏互斥、冷却、奖励与关闭。游戏提供去广告权益和格式规则。 |
+| `Core/Routing/` | 根据地区、格式和历史收益选择下次预加载的 Ad Unit，决定目标档失败后的降级顺序。 |
+| `Core/Inventory/` | 按单元维护库存，合并重复加载、安排退避、占用就绪广告。核心决定重试时机，由注入的调度器提供到期通知。 |
+| `Core/Configuration/` | 保存地区与格式对应的档位表、实验分组和策略参数。 |
+| `Core/Revenue/` | 将收益关联到实际展示，维护同格式历史 eCPM，通过存储接口保存跨启动使用的值。 |
+| `Core/Contracts/` | 定义加载、就绪查询、展示及其回调，定义时钟、调度和状态存取接口。参数使用普通 C# 类型，收益包含单元、金额、币种、渠道和精度。 |
+| `Host/` | 宿主接入层。组装核心及其依赖，转交业务请求、应用生命周期事件和业务回调。当前 Unity 游戏可沿用静态 `AdsManager` 入口。 |
+| `Adapters/Ads/` | 广告平台适配层。实现加载、就绪查询、展示与事件转换。当前实现调用 MAX、订阅与解绑 `MaxSdkCallbacks`、转换 `MaxSdkBase.AdInfo`，并处理横幅创建和销毁。 |
+| `Adapters/Runtime/` | 环境适配层。实现主线程调度、计时和状态存取接口。当前实现使用 Unity 主线程和本地存储。 |
 
 ### 更换宿主时如何复用核心
 
-以同一款 Android 游戏从 Unity 迁到其他宿主、继续使用 AppLovin MAX 为例。新版设计将选档、兜底、库存、冷却和展示会话都放在 `core/`。核心只接收业务请求和普通 C# 事件，例如“激励单元加载成功”。谁把这条事件交给核心，由启动时注入的实现决定。
+以同一款 Android 游戏从 Unity 迁到其他宿主、继续使用 AppLovin MAX 为例。新版设计将选档、兜底、库存、冷却和展示会话都放在 `Core/`。核心只接收业务请求和普通 C# 事件，例如“激励单元加载成功”。谁把这条事件交给核心，由启动时注入的实现决定。
 
 | 模块 | 迁移到新宿主时的处理 |
 | --- | --- |
-| `core/` | 新宿主支持核心所需的 .NET 目标框架时，可以复用同一套 C# 源码。核心能否复用同一个已编译程序集，取决于新宿主的运行时和打包方式。 |
-| `host/` | 将新宿主的启动、前后台和业务入口接到核心，把奖励和关闭结果送回对应调用方。原 Unity 场景组件由新宿主的生命周期入口接替。 |
-| `adapters/runtime/` | 用新宿主的主线程调度器、计时器和本地存储实现相同的接口。若需保留用户的历史 eCPM，还要能读到原存储或迁移对应数据。 |
-| `adapters/ads/` | 当前设计通过 MAX Unity 插件调用广告。离开 Unity 后，即使仍用 MAX，也要对接目标宿主可用的 SDK 或绑定。例如对接 MAX Android SDK，再将加载、奖励、收益和关闭回调转换为同一组核心事件。 |
+| `Core/` | 新宿主支持核心所需的 .NET 目标框架时，可以复用同一套 C# 源码。核心能否复用同一个已编译程序集，取决于新宿主的运行时和打包方式。 |
+| `Host/` | 将新宿主的启动、前后台和业务入口接到核心，把奖励和关闭结果送回对应调用方。原 Unity 场景组件由新宿主的生命周期入口接替。 |
+| `Adapters/Runtime/` | 用新宿主的主线程调度器、计时器和本地存储实现相同的接口。若需保留用户的历史 eCPM，还要能读到原存储或迁移对应数据。 |
+| `Adapters/Ads/` | 当前设计通过 MAX Unity 插件调用广告。离开 Unity 后，即使仍用 MAX，也要对接目标宿主可用的 SDK 或绑定。例如对接 MAX Android SDK，再将加载、奖励、收益和关闭回调转换为同一组核心事件。 |
 
 **新宿主的运行时决定复用方式。** 支持兼容 .NET 的宿主可以直接接入 `Ads.Core`。若改为纯 Kotlin 的 Android 应用，直接使用这套 C# 实现需要随应用集成兼容的 .NET 运行时，并提供 Kotlin 与 C# 的互调入口；若应用要求完全原生，则需用 Kotlin 实现核心规则，可沿用相同的状态定义和测试场景验证行为。
 
@@ -123,17 +123,16 @@ flowchart TB
 
 ### 新版代码命名
 
-以 `core/inventory/` 中表示单个广告单元库存的类为例，建议按以下方式命名。[项目命名规范](../../AGENTS.md#命名规范)
+以 `Core/Inventory/` 中表示单个广告单元库存的类为例，建议按以下方式命名。[项目命名规范](../../AGENTS.md#命名规范)
 
 | 对象 | 命名方式 | 示例 |
 | --- | --- | --- |
 | 类 | 大驼峰 | `AdUnitInventory` |
-| 非私有方法 | 大驼峰 | `LoadAd()` |
-| 私有方法 | 下划线加大驼峰 | `_RetryLoad()` |
-| 属性 | 小驼峰 | `isReady` |
+| 方法（含私有方法） | 大驼峰 | `LoadAd()`、`RetryLoad()` |
+| 属性 | 大驼峰 | `IsReady` |
 | 私有字段 | 下划线加小驼峰 | `_retryCount` |
 | 局部变量与参数 | 小驼峰 | `retryCount`、`adUnitId` |
-| 模块目录 | 每一级均为全小写 | `core/inventory/` |
+| 新版源码模块目录 | 大驼峰 | `Core/Inventory/` |
 
 Unity 生命周期方法沿用引擎规定的名称，例如 `Awake()`。实现接口成员或重写基类成员时沿用原声明的名称。旧版结构图和 MAX 回调使用源码中的实际标识符，便于检索。
 
