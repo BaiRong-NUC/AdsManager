@@ -5,4 +5,5 @@
     <Project Path="Adapters/Runtime/Ads.Adapters.Runtime.csproj" />
   </Folder>
   <Project Path="Host/Ads.Host.csproj" />
+  <Project Path="Test/Ads.Tests.csproj" />
 </Solution>

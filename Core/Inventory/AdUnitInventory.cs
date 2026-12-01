@@ -1,6 +1,7 @@
 using System;
+using LSFramework.Ads.Contracts;
 
-namespace LSFramework.Ads.Core.Inventory
+namespace LSFramework.Ads.Inventory
 {
     /// <summary>单个全屏广告单元从预加载到被一次展示消耗的库存状态。</summary>
     public enum AdUnitInventoryState
@@ -28,7 +29,7 @@ namespace LSFramework.Ads.Core.Inventory
         {
             if (string.IsNullOrWhiteSpace(adUnitId))
             {
-                throw new ArgumentException("广告单元 ID 不能为空。", "adUnitId");
+                throw new ArgumentException("广告单元 ID 不能为空。", nameof(adUnitId));
             }
 
             Format = format;

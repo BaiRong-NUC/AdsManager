@@ -21,6 +21,12 @@
 - 为每个方法说明用途、各参数及返回值的含义。C# 方法使用 XML 文档注释：`<summary>` 描述用途，每个参数对应一个 `<param>`，有返回值时用 `<returns>` 说明。
 - 保持缩进和换行一致，每条语句独占一行，较长的调用按参数分行。
 - 按职责划分模块和类。新增功能前先检查已有实现，可复用的逻辑集中维护。
+- 异常构造函数需要参数名时，使用 `nameof(adUnitId)` 等表达式。重命名参数时，异常报告的参数名也会同步更新。
+
+## 警告处理
+
+- 新增或修改 C# 代码时，尽量做到编译器和 ReSharper 零新增警告。提交前运行 `dotnet build AdsManager.slnx -c Release` 检查编译器输出，并核对 ReSharper 在本次改动处报告的问题。
+- 优先修正触发警告的代码。若已有对外契约要求保留原写法，在代码旁说明兼容原因，仅对相关成员或最小代码段抑制对应检查。
 
 ## 命名规范
 
@@ -29,9 +35,14 @@
 | 类 | 大驼峰 | `AdsManager` |
 | 方法（含私有方法） | 大驼峰 | `LoadAd()`、`RetryLoad()` |
 | 属性 | 大驼峰 | `IsReady` |
+| 枚举成员 | 默认使用大驼峰 | `Idle`、`Loading`、`Ready`、`Reserved` |
 | 私有字段 | 下划线加小驼峰 | `_retryCount` |
 | 局部变量 | 小驼峰 | `retryCount` |
 | 参数 | 小驼峰 | `adUnitId` |
 | 项目目录（含源码模块和辅助目录） | 大驼峰，保留 `AI` 等缩写的大写写法 | `Core/Inventory/`、`Docs/`、`Tool/AI.Scripts/` |
+
+C# 命名空间由所属 `.csproj` 的 `RootNamespace` 和文件相对工程目录的子目录组成。例如 `Core/Ads.Core.csproj` 的根命名空间是 `LSFramework.Ads`，因此 `Core/Contracts/AdFormat.cs` 使用 `LSFramework.Ads.Contracts`，`Core/Inventory/AdUnitInventory.cs` 使用 `LSFramework.Ads.Inventory`。
+
+已上线的 `ls_ad_show` 埋点直接使用 `AdFormat` 成员名作为 `ad_format` 的值。保留 `INTER`、`REWARDED`、`APPOPEN` 的拼写和数值；这三个成员可局部抑制 ReSharper 的 `InconsistentNaming` 检查。
 
 `MonoBehaviour` 和 `ScriptableObject` 的脚本文件名与对应类名保持一致，例如 `AdsManager.cs` 对应 `AdsManager`。Unity 生命周期方法保留引擎规定的名称，例如 `private void Awake()`。实现接口成员或重写基类成员时，沿用原声明的名称。
