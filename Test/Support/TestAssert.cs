@@ -1,7 +1,7 @@
 using System;
 using LSFramework.Ads.Utils.Logging;
 
-namespace LSFramework.Ads.Tests.AI.Test.Support
+namespace LSFramework.Ads.Tests.Support
 {
     internal static class TestAssert
     {

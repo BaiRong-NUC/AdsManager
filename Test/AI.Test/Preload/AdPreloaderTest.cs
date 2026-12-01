@@ -1,7 +1,7 @@
 using System;
 using LSFramework.Ads.Contracts;
 using LSFramework.Ads.Inventory;
-using LSFramework.Ads.Tests.AI.Test.Support;
+using LSFramework.Ads.Tests.Support;
 
 namespace LSFramework.Ads.Tests.AI.Test.Preload
 {

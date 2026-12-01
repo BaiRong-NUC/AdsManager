@@ -20,7 +20,9 @@
 - `Log/` 存放代码运行日志.
 - `Tool/` 存放常用工具. AI 为本项目编写或引入的工具及辅助脚本统一放在 `Tool/AI.Scripts/` 下.
 - `Backups/` 存放中间版本的测试代码和旧版代码备份. 核对旧版广告管理器的行为时, 从 `Backups/Ads/AdsManager.cs` 入手. Git 已忽略 `Backups/`, 其他检出环境可能缺少这些文件.
-- `Test/TestRunner.cs` 是整个测试工程的公共入口, `Main()` 在此统一调度测试用例. 开发者手写的测试放在 `Test/` 下. AI 编写的测试用例、辅助代码和测试脚本放在 `Test/AI.Test/` 下, 按职责划分子目录.
+- `Test/TestRunner.cs` 是整个测试工程的公共入口, `Main()` 在此统一调度测试用例. 开发者手写的测试放在 `Test/` 下.
+- `Test/Support/` 存放手写测试和 AI 测试都可以使用的公共辅助代码, 例如断言类 `TestAssert`. 该目录的命名空间为 `LSFramework.Ads.Tests.Support`.
+- `Test/AI.Test/` 存放 AI 编写的测试用例、场景专用辅助代码和测试脚本, 按职责划分子目录.
 
 ## 代码规范
 
