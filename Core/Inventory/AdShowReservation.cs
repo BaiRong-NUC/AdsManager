@@ -1,0 +1,78 @@
+using System;
+using LSFramework.Ads.Contracts;
+using LSFramework.Ads.Routing;
+using LSFramework.Ads.Utils.Logging;
+
+namespace LSFramework.Ads.Inventory
+{
+    /// <summary>在预加载和平台回调所在的调度线程上, 为一次展示请求占用同格式的一条可用广告.</summary>
+    public sealed class AdShowReservation
+    {
+        private readonly AdInventory _inventory;
+        private readonly AdUnitRoute _route;
+        // _isReady: 调用方负责广告平台查询就绪状态的回调函数
+        private readonly Func<AdFormat, string, bool> _isReady;
+
+        /// <summary>为业务入口绑定广告格式、共享库存和平台的实时就绪查询.</summary>
+        /// <param name="inventory">预加载器写入加载结果的库存.</param>
+        /// <param name="route">与预加载共用的目标和兜底配置.</param>
+        /// <param name="isReady">按格式和 ID 查询 SDK 是否持有可展示广告, 仅在库存就绪时调用.</param>
+        public AdShowReservation(AdInventory inventory, AdUnitRoute route, Func<AdFormat, string, bool> isReady)
+        {
+            // 在绑定业务入口时检查依赖, 玩家点击时只需申请占用.
+            this._inventory = inventory ?? throw new ArgumentNullException(nameof(inventory));
+            this._route = route ?? throw new ArgumentNullException(nameof(route));
+            this._isReady = isReady ?? throw new ArgumentNullException(nameof(isReady));
+        }
+
+        /// <summary>玩家点击时优先占用目标, 目标不可用时再尝试兜底.</summary>
+        /// <param name="adUnitId">成功时为实际占用的单元 ID, 两档均不可用时为 null.</param>
+        /// <returns>有单元从 Ready 转为 Reserved 时返回 true.</returns>
+        public bool TryReserveForShow(out string adUnitId)
+        {
+            // 按配置顺序短路, 目标已占用成功时无需查询兜底的 SDK 状态.
+            return TryReserveUnit(this._route.TargetAdUnitId, out adUnitId)
+                || TryReserveUnit(this._route.FallbackAdUnitId, out adUnitId);
+        }
+
+        /// <summary>复核指定单元的平台状态, 仅在库存仍允许占用时交付 ID.</summary>
+        /// <param name="candidateId">本次检查的候选单元 ID.</param>
+        /// <param name="adUnitId">成功时为候选 ID, 失败时为 null.</param>
+        /// <returns>取得该单元的展示占用权时返回 true.</returns>
+        private bool TryReserveUnit(string candidateId, out string adUnitId)
+        {
+            // 点击只读取已登记的库存. 跳过空闲、在途和已占用的单元, 避免重复点击再查平台.
+            adUnitId = null;
+            var format = this._route.Format;
+            if (!this._inventory.TryGet(format, candidateId, out var unit) || unit.State != AdUnitInventoryState.Ready)
+            {
+                return false;
+            }
+
+            // 平台明确报告无广告时释放过期库存, 使后续预加载可以补货. 查询异常时保留库存以便下次复核.
+            try
+            {
+                if (!this._isReady(format, candidateId))
+                {
+                    unit.MarkUnavailable();
+                    return false;
+                }
+            }
+            catch (Exception exception)
+            {
+                AdsLog.Warn($"展示前查询平台就绪状态失败, format={format}, adUnitId={candidateId}, 本次跳过该单元. {exception}");
+                return false;
+            }
+
+            // 查询返回后再通过状态机取得占用权, 避免交付已被同步回调占用的单元. Ready->Reserved
+            if (!unit.TryReserve())
+            {
+                return false;
+            }
+
+            // 占用成功, 返回单元 ID, 上层广告展示
+            adUnitId = unit.AdUnitId;
+            return true;
+        }
+    }
+}

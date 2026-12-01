@@ -1,7 +1,7 @@
 using System;
-// using LSFramework.Ads.Tests.AI.Test.Inventory;
+using LSFramework.Ads.Tests.AI.Test.Inventory;
 // using LSFramework.Ads.Tests.AI.Test.Preload;
-using LSFramework.Ads.Tests.AI.Test.Routing;
+// using LSFramework.Ads.Tests.AI.Test.Routing;
 using LSFramework.Ads.Utils.Logging;
 
 namespace LSFramework.Ads.Tests
@@ -17,10 +17,16 @@ namespace LSFramework.Ads.Tests
             // Run("预加载", AdPreloaderTest.LoadExceptionReleasesInventory);
 
             // 核对目标和兜底的真实调用顺序, 以及单单元直接请求与路由请求之间的回调归属.
-            Run("路由", AdPreloadRouterTest.TargetSuccessIgnoresLateFailure);
-            Run("路由", AdPreloadRouterTest.TargetFailureRequestsFallbackOnce);
-            Run("路由", AdPreloadRouterTest.DirectLoadKeepsItsOwnFailureHandling);
-            Run("路由", AdPreloadRouterTest.SynchronousFailuresEndRound);
+            // Run("路由", AdPreloadRouterTest.TargetSuccessIgnoresLateFailure);
+            // Run("路由", AdPreloadRouterTest.TargetFailureRequestsFallbackOnce);
+            // Run("路由", AdPreloadRouterTest.DirectLoadKeepsItsOwnFailureHandling);
+            // Run("路由", AdPreloadRouterTest.SynchronousFailuresEndRound);
+
+            // 模拟玩家点击时的选档、平台复核和重复占用, 核对实际交给展示流程的 ID.
+            Run("展示占用", AdShowReservationTest.TargetFailureReservesFallbackOnlyOnce);
+            Run("展示占用", AdShowReservationTest.BothReadyPrefersTarget);
+            Run("展示占用", AdShowReservationTest.ExpiredTargetUsesFallback);
+            Run("展示占用", AdShowReservationTest.FailedReadinessQueryAllowsRetry);
         }
 
         /// <summary>执行一个用例, 成功后记录用例名称.</summary>

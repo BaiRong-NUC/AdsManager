@@ -59,6 +59,13 @@ namespace LSFramework.Ads.Inventory
             TryTransition(AdUnitInventoryState.Loading, AdUnitInventoryState.Idle);
         }
 
+        /// <summary>用来处理广告已经加载完毕,但是之后广告过期的情况.</summary>
+        internal void MarkUnavailable()
+        {
+            // 仅撤销就绪标记, 保留查询期间可能已被其他展示取得的占用权.
+            TryTransition(AdUnitInventoryState.Ready, AdUnitInventoryState.Idle);
+        }
+
         /// <summary>调用方复核平台就绪后, 为本次展示占用该单元, 防止连续点击重复取用.</summary>
         /// <returns>本次成功占用返回 true, 库存未就绪或已被占用时返回 false.</returns>
         public bool TryReserve()
