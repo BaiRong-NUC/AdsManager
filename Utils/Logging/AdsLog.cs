@@ -54,11 +54,11 @@ namespace LSFramework.Ads.Utils.Logging
         /// <param name="message">调用方传入的日志正文.</param>
         /// <param name="filePath">调用日志入口的源码路径.</param>
         /// <param name="lineNumber">调用日志入口时所在的源码行号.</param>
-        /// <returns>包含毫秒级时间、文件名、行号和正文的日志文本.</returns>
+        /// <returns>包含精确到秒的本地时间、文件名、行号和正文的日志文本.</returns>
         private static string FormatMessage(string message, string filePath, int lineNumber)
         {
             // 固定日期和时间格式, 方便对照同一设备上连续发生的请求和回调.
-            var timestamp = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture);
+            var timestamp = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
 
             // 源码路径来自编译机器. 统一分隔符后取文件名, 使移动端也能正确处理 Windows 构建的路径.
             var fileName = Path.GetFileName(filePath?.Replace('\\', '/'));
