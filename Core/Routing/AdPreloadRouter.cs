@@ -52,7 +52,7 @@ namespace LSFramework.Ads.Routing
         /// <returns>发出新的目标请求时返回 true, 复用已有库存或在途请求时返回 false.</returns>
         internal bool TryPreload(string closedAdUnitId)
         {
-            // 兜底空闲时照常加载目标. 刚用掉目标且兜底已就绪时也允许补目标, 供下次点击优先选用.
+            // 兜底空闲时照常加载目标. 刚用掉目标且兜底已就绪时也允许补目标, 供下次展示优先选用.
             var fallbackState = this._preloader.GetUnitState(this._route.Format, this._route.FallbackAdUnitId);
             
             // 是否需要补目标

@@ -155,7 +155,9 @@ namespace LSFramework.Ads.Tests.AI.Test.Flow
                 nextStarted = flow.TryShow(reservation, Placement);
                 throw new InvalidOperationException("模拟同步关闭后 Show 抛错.");
             };
-            TestAssert.That(!flow.TryShow(reservation, Placement) && nextStarted, "同步关闭应允许下一次展示立即开始.");
+            var closes = 0;
+            TestAssert.That(!flow.TryShow(reservation, Placement, null, () => closes++) && nextStarted, "同步关闭应允许下一次展示立即开始.");
+            TestAssert.That(closes == 1, "同步关闭后 Show 再抛错也只能交付一次关闭.");
 
             // 原会话迟到的终态回调也不能释放正在展示的同一 ID, 只有第三次会话自己的关闭才有效.
             platform.Requests[0].OnAdClosed();

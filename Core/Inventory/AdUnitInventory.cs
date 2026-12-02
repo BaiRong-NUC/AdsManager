@@ -66,7 +66,7 @@ namespace LSFramework.Ads.Inventory
             TryTransition(AdUnitInventoryState.Ready, AdUnitInventoryState.Idle);
         }
 
-        /// <summary>调用方复核平台就绪后, 为本次展示占用该单元, 防止连续点击重复取用.</summary>
+        /// <summary>调用方复核平台就绪后, 为本次展示占用该单元, 防止后续展示请求重复取用.</summary>
         /// <returns>本次成功占用返回 true, 库存未就绪或已被占用时返回 false.</returns>
         public bool TryReserve()
         {

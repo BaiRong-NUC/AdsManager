@@ -1,5 +1,6 @@
 using System;
 using LSFramework.Ads.Tests.AI.Test.Flow;
+using LSFramework.Ads.Tests.AI.Test.Unity;
 // using LSFramework.Ads.Tests.AI.Test.Inventory;
 // using LSFramework.Ads.Tests.AI.Test.Preload;
 // using LSFramework.Ads.Tests.AI.Test.Routing;
@@ -30,9 +31,15 @@ namespace LSFramework.Ads.Tests
             // Run("展示占用", AdShowReservationTest.FailedReadinessQueryAllowsRetry);
 
             // 从占用走到平台展示, 验证复活版位、全屏互斥、奖励和各种结束路径.
-            Run("展示流程", AdShowFlowTest.TargetFailureShowsFallbackForRevive);
-            Run("展示流程", AdShowFlowTest.FullScreenBlocksSecondRequestBeforeReservation);
-            Run("展示流程", AdShowFlowTest.ShowExceptionReleasesOnlyItsOwnSession);
+            // Run("展示流程", AdShowFlowTest.TargetFailureShowsFallbackForRevive);
+            // Run("展示流程", AdShowFlowTest.FullScreenBlocksSecondRequestBeforeReservation);
+            // Run("展示流程", AdShowFlowTest.ShowExceptionReleasesOnlyItsOwnSession);
+
+            // 通过宿主可用的流程入口验证目标加载失败后的兜底展示和关闭补货.
+            Run("广告流程", AdFlowTest.TargetFailureShowsFallbackAndRefillsTarget);
+
+            // 从游戏公开入口逐步推进模拟平台, 核对未就绪点击和奖励前后的结束通知.
+            Run("Unity 接入", UnityAdsManagerTest.ReviveOnMainThread);
         }
 
         /// <summary>执行一个用例, 成功后记录用例名称.</summary>

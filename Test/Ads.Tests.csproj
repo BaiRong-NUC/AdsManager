@@ -6,5 +6,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Core/Ads.Core.csproj" />
+    <ProjectReference Include="../Host/Ads.Host.csproj" />
   </ItemGroup>
 </Project>

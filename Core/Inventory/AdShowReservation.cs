@@ -26,14 +26,14 @@ namespace LSFramework.Ads.Inventory
             Func<AdFormat, string, bool> isReady,
             AdPreloadRouter preloadRouter)
         {
-            // 在绑定业务入口时检查依赖, 玩家点击时只需申请占用.
+            // 在创建展示入口时检查依赖, 收到请求后即可按该配置申请占用.
             this._inventory = inventory ?? throw new ArgumentNullException(nameof(inventory));
             this._route = route ?? throw new ArgumentNullException(nameof(route));
             this._isReady = isReady ?? throw new ArgumentNullException(nameof(isReady));
             PreloadRouter = preloadRouter;
         }
 
-        /// <summary>玩家点击时优先占用目标, 目标不可用时再尝试兜底.</summary>
+        /// <summary>为本次展示优先占用目标单元, 目标不可用时再尝试兜底.</summary>
         /// <param name="adUnitId">成功时为实际占用的单元 ID, 两档均不可用时为 null.</param>
         /// <returns>有单元从 Ready 转为 Reserved 时返回 true.</returns>
         public bool TryReserveForShow(out string adUnitId)
@@ -60,7 +60,7 @@ namespace LSFramework.Ads.Inventory
         /// <returns>取得该单元的展示占用权时返回 true.</returns>
         private bool TryReserveUnit(string candidateId, out AdUnitInventory reservedUnit)
         {
-            // 点击只读取已登记的库存. 跳过空闲、在途和已占用的单元, 避免重复点击再查平台.
+            // 只对已登记且就绪的库存查询平台状态, 跳过空闲、在途和已占用的单元.
             reservedUnit = null;
             var format = this._route.Format;
             if (!this._inventory.TryGet(format, candidateId, out var unit) || unit.State != AdUnitInventoryState.Ready)
