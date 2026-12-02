@@ -8,7 +8,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Flow
     /// <summary>记录平台收到的每次展示, 用例可通过原会话模拟同步或迟到的 SDK 回调.</summary>
     internal sealed class RecordingAdPresenter : IAdPresenter
     {
-        internal List<AdShowSession> Requests { get; } = [];
+        internal List<AdShowSession> Requests { get; } = new();
         internal Action<AdShowSession> OnShow { private get; set; }
 
         /// <summary>记录平台收到的会话后执行该场景指定的同步操作.</summary>

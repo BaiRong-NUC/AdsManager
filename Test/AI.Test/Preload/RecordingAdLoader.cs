@@ -8,7 +8,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Preload
     internal sealed class RecordingAdLoader : IAdLoader
     {
         /// <summary>按调用顺序保存已接收的加载指令. 每条记录对应一次请求, 加载结果由用例另行模拟.</summary>
-        public List<(AdFormat Format, string AdUnitId)> Requests { get; } = [];
+        public List<(AdFormat Format, string AdUnitId)> Requests { get; } = new();
 
         /// <summary>测试设置此异常可模拟平台无法发出请求, 清空后可模拟平台恢复.</summary>
         public Exception LoadFailure { private get; set; }
