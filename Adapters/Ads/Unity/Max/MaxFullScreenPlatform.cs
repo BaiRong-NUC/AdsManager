@@ -1,5 +1,6 @@
 #if UNITY_5_3_OR_NEWER
 using System;
+using System.Collections.Generic;
 using LSFramework.Ads.Contracts;
 using LSFramework.Ads.Flow;
 using LSFramework.Ads.Utils.Logging;
@@ -12,6 +13,19 @@ namespace LSFramework.Ads.Adapters.Ads.Unity.Max
         private AdFlow _flow;
         private Action _onReady;
         private AdShowSession _session;
+        // 收益可能晚于关闭. 用原展示关联, 不将已关闭会话的收益交给下一次展示.
+        private readonly List<RevenueBinding> _awaitingRevenue = new();
+
+        // 限制缺少收益回调时保留的会话数. 超出上限的单元只计数, 直到未归属事件排空.
+        private const int MaxPendingPerUnit = 32;
+        private readonly Dictionary<(AdFormat, string), int> _unmatched = new();
+
+        private sealed class RevenueBinding
+        {
+            internal AdShowSession Session;
+            internal string Creative;
+            internal string Network;
+        }
 
         // MAX 用 MaxSdk 的平台相关基类提供同名静态 API, 须经 MaxSdk 调用才能随构建平台切换实现.
         // ReSharper disable AccessToStaticMemberViaDerivedType
@@ -24,11 +38,15 @@ namespace LSFramework.Ads.Adapters.Ads.Unity.Max
             this._flow = flow;
             this._onReady = onReady;
             MaxSdkCallbacks.OnSdkInitializedEvent += OnInitialized;
+            MaxSdkCallbacks.Rewarded.OnAdDisplayedEvent += OnRewardedDisplayed;
+            MaxSdkCallbacks.Rewarded.OnAdRevenuePaidEvent += OnRewardedRevenue;
             MaxSdkCallbacks.Rewarded.OnAdLoadedEvent += OnLoaded;
             MaxSdkCallbacks.Rewarded.OnAdLoadFailedEvent += OnLoadFailed;
             MaxSdkCallbacks.Rewarded.OnAdReceivedRewardEvent += OnReward;
             MaxSdkCallbacks.Rewarded.OnAdHiddenEvent += OnHidden;
             MaxSdkCallbacks.Rewarded.OnAdDisplayFailedEvent += OnDisplayFailed;
+            MaxSdkCallbacks.Interstitial.OnAdDisplayedEvent += OnInterstitialDisplayed;
+            MaxSdkCallbacks.Interstitial.OnAdRevenuePaidEvent += OnInterstitialRevenue;
             MaxSdkCallbacks.Interstitial.OnAdLoadedEvent += OnInterstitialLoaded;
             MaxSdkCallbacks.Interstitial.OnAdLoadFailedEvent += OnInterstitialLoadFailed;
             MaxSdkCallbacks.Interstitial.OnAdHiddenEvent += OnInterstitialHidden;
@@ -94,6 +112,22 @@ namespace LSFramework.Ads.Adapters.Ads.Unity.Max
         {
             // 先保存会话, 使同步到达的 MAX 事件也能找到本次业务请求.
             this._session = session;
+            var binding = new RevenueBinding { Session = session };
+            var key = (session.Format, session.AdUnitId);
+            if (this._unmatched.TryGetValue(key, out var outstanding))
+            {
+                this._unmatched[key] = outstanding + 1;
+            }
+            else
+            {
+                this._awaitingRevenue.Add(binding);
+                if (this._awaitingRevenue.Count > MaxPendingPerUnit &&
+                    this._awaitingRevenue.FindAll(item => (item.Session.Format, item.Session.AdUnitId) == key).Count > MaxPendingPerUnit)
+                {
+                    this._unmatched[key] = this._awaitingRevenue.RemoveAll(item => (item.Session.Format, item.Session.AdUnitId) == key);
+                    AdsLog.Warn($"待结算会话超过上限, format={session.Format}, id={session.AdUnitId}, 等待该单元收益排空.");
+                }
+            }
             try
             {
                 if (session.Format == AdFormat.INTER)
@@ -115,8 +149,136 @@ namespace LSFramework.Ads.Adapters.Ads.Unity.Max
                     this._session = null;
                 }
 
+                ForgetFailedShow(session);
                 throw;
             }
+        }
+
+        /// <summary>按格式转交 MAX 展示回调.</summary>
+        /// <param name="id">实际广告单元 ID.</param>
+        /// <param name="info">MAX 本次展示信息.</param>
+        private void OnRewardedDisplayed(string id, MaxSdkBase.AdInfo info)
+        {
+            RecordDisplay(AdFormat.REWARDED, id, info);
+        }
+
+        /// <summary>按格式转交 MAX 收益回调.</summary>
+        /// <param name="id">实际广告单元 ID.</param>
+        /// <param name="info">MAX 本次展示信息.</param>
+        private void OnRewardedRevenue(string id, MaxSdkBase.AdInfo info)
+        {
+            RecordRevenue(AdFormat.REWARDED, id, info);
+        }
+
+        /// <summary>按格式转交 MAX 展示回调.</summary>
+        /// <param name="id">实际广告单元 ID.</param>
+        /// <param name="info">MAX 本次展示信息.</param>
+        private void OnInterstitialDisplayed(string id, MaxSdkBase.AdInfo info)
+        {
+            RecordDisplay(AdFormat.INTER, id, info);
+        }
+
+        /// <summary>按格式转交 MAX 收益回调.</summary>
+        /// <param name="id">实际广告单元 ID.</param>
+        /// <param name="info">MAX 本次展示信息.</param>
+        private void OnInterstitialRevenue(string id, MaxSdkBase.AdInfo info)
+        {
+            RecordRevenue(AdFormat.INTER, id, info);
+        }
+
+        /// <summary>记录实际展示和可用于后续收益归属的素材信息.</summary>
+        /// <param name="format">回调格式.</param>
+        /// <param name="id">实际广告单元 ID.</param>
+        /// <param name="info">MAX 展示信息.</param>
+        private void RecordDisplay(AdFormat format, string id, MaxSdkBase.AdInfo info)
+        {
+            if (!MatchesSession(format, id, info))
+            {
+                return;
+            }
+            // 收益也可能先于展示, 因此会话独立记录展示成功.
+            this._session.OnDisplayed();
+            var binding = this._awaitingRevenue.Find(item => item.Session == this._session);
+            if (binding != null)
+            {
+                binding.Creative = info?.CreativeIdentifier;
+                binding.Network = info?.NetworkName;
+            }
+        }
+
+        /// <summary>在未结算展示中匹配收益, MAX 缺少展示流水号时只确认唯一归属.</summary>
+        /// <param name="format">回调格式.</param>
+        /// <param name="id">实际广告单元 ID.</param>
+        /// <param name="info">收入, 渠道, 素材和版位信息.</param>
+        private void RecordRevenue(AdFormat format, string id, MaxSdkBase.AdInfo info)
+        {
+            if (info == null || info.Revenue < 0)
+            {
+                return;
+            }
+            if (ConsumeUnmatched(format, id))
+            {
+                AdsLog.Warn($"收益归属已超出保留范围, format={format}, id={id}, USD={info.Revenue}.");
+                return;
+            }
+            // 先按格式和单元限定范围, 再用平台实际给出的字段区分相邻两次展示.
+            RevenueBinding match = null;
+            foreach (var item in this._awaitingRevenue)
+            {
+                var session = item.Session;
+                if (session.Format != format || session.AdUnitId != id ||
+                    (!string.IsNullOrEmpty(info.Placement) && session.Placement != info.Placement) ||
+                    (!string.IsNullOrEmpty(item.Creative) && !string.IsNullOrEmpty(info.CreativeIdentifier) && item.Creative != info.CreativeIdentifier) ||
+                    (!string.IsNullOrEmpty(item.Network) && !string.IsNullOrEmpty(info.NetworkName) && item.Network != info.NetworkName))
+                {
+                    continue;
+                }
+                if (match != null)
+                {
+                    AdsLog.Warn($"收益归属不唯一, format={format}, id={id}, USD={info.Revenue}, 跳过会话归因.");
+                    return;
+                }
+                match = item;
+            }
+            if (match == null)
+            {
+                AdsLog.Warn($"收益没有对应的待结算展示, format={format}, id={id}.");
+                return;
+            }
+            this._awaitingRevenue.Remove(match);
+            match.Session.OnRevenuePaid(info.Revenue, info.NetworkName, info.RevenuePrecision);
+        }
+
+        /// <summary>未发生展示时释放收益等待记录.</summary>
+        /// <param name="session">与失败回调匹配的原会话.</param>
+        private void ForgetFailedShow(AdShowSession session)
+        {
+            if (session != null && !ConsumeUnmatched(session.Format, session.AdUnitId))
+            {
+                this._awaitingRevenue.RemoveAll(binding => binding.Session == session);
+            }
+        }
+
+        /// <summary>对超出保留范围的单元核销一条结果, 避免迟到收入归给新的展示.</summary>
+        /// <param name="format">广告格式.</param>
+        /// <param name="id">实际广告单元.</param>
+        /// <returns>该单元还有只能计数的未结算展示时返回 true.</returns>
+        private bool ConsumeUnmatched(AdFormat format, string id)
+        {
+            var key = (format, id);
+            if (!this._unmatched.TryGetValue(key, out var outstanding))
+            {
+                return false;
+            }
+            if (outstanding == 1)
+            {
+                this._unmatched.Remove(key);
+            }
+            else
+            {
+                this._unmatched[key] = outstanding - 1;
+            }
+            return true;
         }
 
         /// <summary>按回传单元更新库存.</summary>
@@ -127,13 +289,13 @@ namespace LSFramework.Ads.Adapters.Ads.Unity.Max
             this._flow.OnAdLoaded(AdFormat.REWARDED, id);
         }
 
-        /// <summary>交回失败单元, 由核心决定是否加载兜底.</summary>
+        /// <summary>交回失败单元和原因, 供决策层确认该目标的失败分支.</summary>
         /// <param name="id">失败的单元 ID.</param>
         /// <param name="error">MAX 加载错误.</param>
         private void OnLoadFailed(string id, MaxSdkBase.ErrorInfo error)
         {
             AdsLog.Warn($"MAX 激励加载失败, adUnitId={id}, error={error}.");
-            this._flow.OnAdLoadFailed(AdFormat.REWARDED, id);
+            this._flow.OnAdLoadFailed(AdFormat.REWARDED, id, error?.ToString());
         }
 
         /// <summary>由核心向本次激励会话交付一次奖励.</summary>
@@ -163,7 +325,9 @@ namespace LSFramework.Ads.Adapters.Ads.Unity.Max
         private void OnDisplayFailed(string id, MaxSdkBase.ErrorInfo error, MaxSdkBase.AdInfo info)
         {
             AdsLog.Warn($"MAX 激励展示失败, adUnitId={id}, error={error}.");
-            TakeSession(AdFormat.REWARDED, id, info)?.OnAdDisplayFailed();
+            var session = TakeSession(AdFormat.REWARDED, id, info);
+            ForgetFailedShow(session);
+            session?.OnAdDisplayFailed();
         }
 
         /// <summary>插屏加载成功时更新对应单元库存.</summary>
@@ -174,13 +338,13 @@ namespace LSFramework.Ads.Adapters.Ads.Unity.Max
             this._flow.OnAdLoaded(AdFormat.INTER, id);
         }
 
-        /// <summary>插屏加载失败时由插屏路由决定是否加载兜底.</summary>
+        /// <summary>插屏加载失败时将失败原因交给同格式路由.</summary>
         /// <param name="id">失败的单元 ID.</param>
         /// <param name="error">MAX 加载错误.</param>
         private void OnInterstitialLoadFailed(string id, MaxSdkBase.ErrorInfo error)
         {
             AdsLog.Warn($"MAX 插屏加载失败, adUnitId={id}, error={error}.");
-            this._flow.OnAdLoadFailed(AdFormat.INTER, id);
+            this._flow.OnAdLoadFailed(AdFormat.INTER, id, error?.ToString());
         }
 
         /// <summary>关闭已匹配的插屏会话并由其路由安排补货.</summary>
@@ -198,7 +362,9 @@ namespace LSFramework.Ads.Adapters.Ads.Unity.Max
         private void OnInterstitialDisplayFailed(string id, MaxSdkBase.ErrorInfo error, MaxSdkBase.AdInfo info)
         {
             AdsLog.Warn($"MAX 插屏展示失败, adUnitId={id}, error={error}.");
-            TakeSession(AdFormat.INTER, id, info)?.OnAdDisplayFailed();
+            var session = TakeSession(AdFormat.INTER, id, info);
+            ForgetFailedShow(session);
+            session?.OnAdDisplayFailed();
         }
 
         /// <summary>按格式、单元和平台提供的版位核对当前会话.</summary>
@@ -234,16 +400,22 @@ namespace LSFramework.Ads.Adapters.Ads.Unity.Max
         public void Dispose()
         {
             MaxSdkCallbacks.OnSdkInitializedEvent -= OnInitialized;
+            MaxSdkCallbacks.Rewarded.OnAdDisplayedEvent -= OnRewardedDisplayed;
+            MaxSdkCallbacks.Rewarded.OnAdRevenuePaidEvent -= OnRewardedRevenue;
             MaxSdkCallbacks.Rewarded.OnAdLoadedEvent -= OnLoaded;
             MaxSdkCallbacks.Rewarded.OnAdLoadFailedEvent -= OnLoadFailed;
             MaxSdkCallbacks.Rewarded.OnAdReceivedRewardEvent -= OnReward;
             MaxSdkCallbacks.Rewarded.OnAdHiddenEvent -= OnHidden;
             MaxSdkCallbacks.Rewarded.OnAdDisplayFailedEvent -= OnDisplayFailed;
+            MaxSdkCallbacks.Interstitial.OnAdDisplayedEvent -= OnInterstitialDisplayed;
+            MaxSdkCallbacks.Interstitial.OnAdRevenuePaidEvent -= OnInterstitialRevenue;
             MaxSdkCallbacks.Interstitial.OnAdLoadedEvent -= OnInterstitialLoaded;
             MaxSdkCallbacks.Interstitial.OnAdLoadFailedEvent -= OnInterstitialLoadFailed;
             MaxSdkCallbacks.Interstitial.OnAdHiddenEvent -= OnInterstitialHidden;
             MaxSdkCallbacks.Interstitial.OnAdDisplayFailedEvent -= OnInterstitialDisplayFailed;
             this._onReady = null;
+            this._awaitingRevenue.Clear();
+            this._unmatched.Clear();
             this._session = null;
         }
     }
