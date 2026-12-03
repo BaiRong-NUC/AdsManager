@@ -1,5 +1,6 @@
 using System;
 using LSFramework.Ads.Contracts;
+using LSFramework.Ads.Decision.Data;
 using LSFramework.Ads.Inventory;
 using LSFramework.Ads.Routing;
 using LSFramework.Ads.Utils.Logging;
@@ -13,6 +14,10 @@ namespace LSFramework.Ads.Flow
         private readonly AdPreloadRouter _preloadRouter;
         private Action _onReward;
         private Action _onClose;
+        private bool _displayed;
+        private bool _paid;
+        private readonly AdTier? _selected;
+        private readonly AdTier _actual;
 
         public AdFormat Format => this._unit.Format;
         public string AdUnitId => this._unit.AdUnitId;
@@ -25,15 +30,45 @@ namespace LSFramework.Ads.Flow
         /// <param name="onReward">激励广告收到奖励后执行一次的业务操作, 可为空.</param>
         /// <param name="onClose">取得库存的会话结束时执行的业务操作, 可为空.</param>
         /// <param name="preloadRouter">本次展示所属的路由, 关闭后按其选档规则补充库存.</param>
+        /// <param name="selected">本次占用前已采用的目标, 首轮推理中为 null.</param>
         internal AdShowSession(AdUnitInventory unit, string placement, Action onReward, Action onClose,
-            AdPreloadRouter preloadRouter)
+            AdPreloadRouter preloadRouter, AdTier? selected)
         {
             // 后续回调始终使用本次绑定的数据, 包括在 Show 内同步到达的回调.
             this._unit = unit;
             this._preloadRouter = preloadRouter;
+            this._selected = selected;
+            this._actual = unit.AdUnitId == preloadRouter.BaseId ? AdTier.Base : selected ?? throw new InvalidOperationException("占用非基准单元时缺少决策档位.");
             Placement = placement;
             this._onReward = onReward;
             this._onClose = onClose;
+        }
+
+        /// <summary>记录本次实际展示的单元, 与游戏收到奖励的时间独立.</summary>
+        public void OnDisplayed()
+        {
+            if (this._displayed)
+            {
+                return;
+            }
+            this._displayed = true;
+            this._preloadRouter.Decision.RecordDisplay(this._selected, this._actual);
+            AdsLog.Info($"展示反馈, format={Format}, target={this._selected}, tier={this._actual}, id={AdUnitId}, placement={Placement}.");
+        }
+
+        /// <summary>将收益归到原展示, 关闭前后均只接收一次.</summary>
+        /// <param name="usd">平台回报的单次美元收入.</param>
+        /// <param name="network">胜出渠道.</param>
+        /// <param name="precision">平台收入精度.</param>
+        public void OnRevenuePaid(double usd, string network, string precision)
+        {
+            if (this._paid || usd < 0 || double.IsNaN(usd) || double.IsInfinity(usd))
+            {
+                return;
+            }
+            this._paid = true;
+            this._preloadRouter.Decision.RecordRevenue(this._selected, this._actual, AdUnitId, Placement, usd, network, precision);
+            AdsLog.Info($"展示收益, format={Format}, target={this._selected}, tier={this._actual}, id={AdUnitId}, placement={Placement}, USD={usd}, eCPM={usd * 1000}, network={network}, precision={precision}.");
         }
 
         /// <summary>平台确认本次激励达成后交付一次奖励, 继续持有全屏展示权直到关闭或失败.</summary>
@@ -62,23 +97,8 @@ namespace LSFramework.Ads.Flow
         /// <summary>平台首次报告关闭时释放展示占用, 再尝试预加载同格式的下一条广告.</summary>
         public void OnAdClosed()
         {
-            // 先释放库存和全屏权. 已结束会话的迟到关闭不能为下一轮再次请求广告.
-            if (!Finish())
-            {
-                return;
-            }
-
-            // 告知路由刚用掉的单元, 使目标关闭时即使留有就绪兜底也能补充目标.
-            try
-            {
-                this._preloadRouter.Refill(AdUnitId);
-            }
-            catch (Exception exception)
-            {
-                // 平台加载异常时预加载器已恢复库存, 后续入口仍可重试. 本次关闭已处理完毕.
-                AdsLog.Warn(
-                    $"关闭后预加载失败, format={Format}, adUnitId={AdUnitId}, placement={Placement}, 展示占用已释放. {exception}");
-            }
+            // 在通知游戏之前采用下一轮目标, 使回调中重入的预加载也遵守最新决策.
+            Finish(refill: true);
         }
 
         /// <summary>平台报告无法展示时记录失败并释放本次占用.</summary>
@@ -93,8 +113,9 @@ namespace LSFramework.Ads.Flow
         }
 
         /// <summary>在关闭、展示失败或平台调用抛错时结束会话, 释放全屏展示权供后续请求使用.</summary>
+        /// <param name="refill">正常关闭时按决策补货.</param>
         /// <returns>首次结束并释放本次库存时返回 true.</returns>
-        internal bool Finish()
+        internal bool Finish(bool refill = false)
         {
             // 同一终态可被多次报告, 只允许原会话首次结束时修改库存.
             if (IsFinished)
@@ -109,6 +130,10 @@ namespace LSFramework.Ads.Flow
             // 会话已结束, 此时通知调用方, 允许其在关闭回调中再次申请展示.
             var close = this._onClose;
             this._onClose = null;
+            if (refill)
+            {
+                this._preloadRouter.Refill();
+            }
             NotifyClosed(close, Placement);
             return true;
         }

@@ -52,6 +52,8 @@ namespace LSFramework.Ads.Flow
             }
 
             // 查询 SDK 就绪状态也可能同步重入. 选档期间先拦住其他入口, 两档都不可用时立即放行下次请求.
+            // 将点击时的决策绑定到本次会话. 后续平台查询或占用可能推进下一轮.
+            var selected = reservation.PreloadRouter.Target;
             AdUnitInventory unit;
             this._isReserving = true;
             try
@@ -72,7 +74,7 @@ namespace LSFramework.Ads.Flow
             }
 
             // 在同一调度线程上先绑定实际单元再调用平台, 同步和迟到事件都由原会话处理.
-            var session = new AdShowSession(unit, placement, onReward, onClose, reservation.PreloadRouter);
+            var session = new AdShowSession(unit, placement, onReward, onClose, reservation.PreloadRouter, selected);
             this._currentShow = session;
             try
             {

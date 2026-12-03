@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using LSFramework.Ads.Configuration;
 using LSFramework.Ads.Contracts;
 
 namespace LSFramework.Ads.Routing
@@ -10,24 +9,14 @@ namespace LSFramework.Ads.Routing
     {
         public AdFormat Format { get; }
         public IReadOnlyList<string> AdUnitIds { get; }
-        internal AdStartupPreloadMode StartupMode { get; }
-        internal int HighestLevel => AdUnitIds.Count - 1;
 
-        /// <summary>为启用的格式绑定单元和 SDK 就绪时使用的加载模式.</summary>
+        /// <summary>为启用的格式绑定按档位排列的广告单元.</summary>
         /// <param name="format">各档所属的广告格式.</param>
         /// <param name="adUnitIds">从基准到最高档排列的单元 ID.</param>
-        /// <param name="startupMode">该格式首轮预加载的档位组合.</param>
         public AdUnitRoute(
             AdFormat format,
-            string[] adUnitIds,
-            AdStartupPreloadMode startupMode = AdStartupPreloadMode.HighestOnly)
+            string[] adUnitIds)
         {
-            // 启动前报告配置错误, 避免未知模式产生意外的请求数.
-            if (startupMode != AdStartupPreloadMode.HighestOnly && startupMode != AdStartupPreloadMode.BaseAndHighest)
-            {
-                throw new ArgumentOutOfRangeException(nameof(startupMode), startupMode, $"{format} 的启动预加载模式无效.");
-            }
-
             // 已启用的格式至少需要一个基准单元.
             if (adUnitIds == null || adUnitIds.Length == 0)
             {
@@ -46,7 +35,6 @@ namespace LSFramework.Ads.Routing
 
             // 复制数组以固定配置, 防止调用方改动在途请求的档位.
             Format = format;
-            StartupMode = startupMode;
             AdUnitIds = Array.AsReadOnly((string[])adUnitIds.Clone());
         }
     }

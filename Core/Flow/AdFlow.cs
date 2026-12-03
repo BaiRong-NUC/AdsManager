@@ -1,12 +1,13 @@
 using System;
 using LSFramework.Ads.Contracts;
+using LSFramework.Ads.Decision;
 using LSFramework.Ads.Inventory;
 using LSFramework.Ads.Routing;
 
 namespace LSFramework.Ads.Flow
 {
     /// <summary>宿主的广告流程入口. 展示请求和平台加载回调须在同一调度线程上交付.</summary>
-    public sealed class AdFlow
+    public sealed class AdFlow : IDisposable
     {
         private readonly AdPreloader _preloader;
         private readonly AdPreloadRouter _rewardedRouter;
@@ -20,11 +21,15 @@ namespace LSFramework.Ads.Flow
         /// <param name="loader">按格式和单元 ID 发起加载的平台接口.</param>
         /// <param name="presenter">接收实际展示会话的平台接口.</param>
         /// <param name="isReady">占用库存前复核平台就绪状态的查询.</param>
+        /// <param name="model">两种格式共用的模型实现, 各自持有独立历史.</param>
+        /// <param name="runtime">设备与持久化历史来源.</param>
         public AdFlow(
             AdFlowConfig config,
             IAdLoader loader,
             IAdPresenter presenter,
-            Func<AdFormat, string, bool> isReady)
+            Func<AdFormat, string, bool> isReady,
+            AdTierModel model = null,
+            IAdDecisionRuntime runtime = null)
         {
             // 配置缺失时在接收请求前报告, 防止部分流程使用未配置的单元.
             if (config == null)
@@ -39,13 +44,13 @@ namespace LSFramework.Ads.Flow
             // 各格式独立绑定到共享库存, 仅为启用的格式创建加载和展示入口.
             if (config.RewardedRoute != null)
             {
-                this._rewardedRouter = new AdPreloadRouter(this._preloader, config.RewardedRoute);
+                this._rewardedRouter = new AdPreloadRouter(this._preloader, config.RewardedRoute, model, runtime);
                 this._rewardedReservation = this._rewardedRouter.CreateShowReservation(isReady);
             }
 
             if (config.InterstitialRoute != null)
             {
-                this._interstitialRouter = new AdPreloadRouter(this._preloader, config.InterstitialRoute);
+                this._interstitialRouter = new AdPreloadRouter(this._preloader, config.InterstitialRoute, model, runtime);
                 this._interstitialReservation = this._interstitialRouter.CreateShowReservation(isReady);
             }
         }
@@ -59,19 +64,17 @@ namespace LSFramework.Ads.Flow
         }
 
         /// <summary>请求准备激励广告, 由路由决定本轮是否发起加载及选用哪个单元.</summary>
-        /// <param name="level">目标档位, 省略时使用最高档.</param>
         /// <returns>发出新的目标加载请求时为 true, 复用在途请求或库存时为 false.</returns>
-        public bool TryPreloadRewarded(int? level = null)
+        public bool TryPreloadRewarded()
         {
-            return this._rewardedRouter?.TryPreload(level) == true;
+            return this._rewardedRouter?.TryPreload() == true;
         }
 
         /// <summary>按插屏路由预加载目标或复用已有库存.</summary>
-        /// <param name="level">目标档位, 省略时使用最高档.</param>
         /// <returns>此次实际发起插屏加载时为 true.</returns>
-        public bool TryPreloadInterstitial(int? level = null)
+        public bool TryPreloadInterstitial()
         {
-            return this._interstitialRouter?.TryPreload(level) == true;
+            return this._interstitialRouter?.TryPreload() == true;
         }
 
         /// <summary>申请全屏展示权并展示已就绪的插屏.</summary>
@@ -115,12 +118,20 @@ namespace LSFramework.Ads.Flow
             this._preloader.OnAdLoaded(format, adUnitId);
         }
 
-        /// <summary>将平台加载失败事件交回原请求, 由路由决定是否启动兜底.</summary>
+        /// <summary>将平台加载失败事件交回原请求, 由决策层记录失败并准备对应的后继.</summary>
         /// <param name="format">平台回传的广告格式.</param>
         /// <param name="adUnitId">平台回传的广告单元 ID.</param>
-        public void OnAdLoadFailed(AdFormat format, string adUnitId)
+        /// <param name="reason">平台报告的失败详情.</param>
+        public void OnAdLoadFailed(AdFormat format, string adUnitId, string reason = null)
         {
-            this._preloader.OnAdLoadFailed(format, adUnitId);
+            this._preloader.OnAdLoadFailed(format, adUnitId, reason);
+        }
+
+        /// <summary>停止已退出会话的路由, 使迟到推理无法请求广告.</summary>
+        public void Dispose()
+        {
+            this._rewardedRouter?.Stop();
+            this._interstitialRouter?.Stop();
         }
     }
 }

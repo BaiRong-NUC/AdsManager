@@ -1,4 +1,3 @@
-using LSFramework.Ads.Configuration;
 using LSFramework.Ads.Contracts;
 using LSFramework.Ads.Routing;
 
@@ -13,26 +12,22 @@ namespace LSFramework.Ads.Flow
         /// <summary>至少启用一种格式时才需要启动广告 SDK.</summary>
         public bool HasEnabledFormats => RewardedRoute != null || InterstitialRoute != null;
 
-        /// <summary>分别配置激励和插屏, 省略单元或传入空数组时停用对应格式. 已启用的格式默认仅预加载最高档.</summary>
+        /// <summary>分别配置激励和插屏, 省略单元或传入空数组时停用对应格式.</summary>
         /// <param name="rewardedIds">激励单元, 下标 0 为基准. 空数组或 null 停用.</param>
         /// <param name="interstitialIds">插屏单元, 下标 0 为基准. 空数组或 null 停用.</param>
-        /// <param name="rewardedStartupMode">SDK 就绪时的激励预加载模式.</param>
-        /// <param name="interstitialStartupMode">SDK 就绪时的插屏预加载模式.</param>
         public AdFlowConfig(
             string[] rewardedIds = null,
-            string[] interstitialIds = null,
-            AdStartupPreloadMode rewardedStartupMode = AdStartupPreloadMode.HighestOnly,
-            AdStartupPreloadMode interstitialStartupMode = AdStartupPreloadMode.HighestOnly)
+            string[] interstitialIds = null)
         {
             // 各格式独立启用, 仅校验有单元的数组.
             if (rewardedIds?.Length > 0)
             {
-                RewardedRoute = new AdUnitRoute(AdFormat.REWARDED, rewardedIds, rewardedStartupMode);
+                RewardedRoute = new AdUnitRoute(AdFormat.REWARDED, rewardedIds);
             }
 
             if (interstitialIds?.Length > 0)
             {
-                InterstitialRoute = new AdUnitRoute(AdFormat.INTER, interstitialIds, interstitialStartupMode);
+                InterstitialRoute = new AdUnitRoute(AdFormat.INTER, interstitialIds);
             }
         }
     }
