@@ -13,19 +13,14 @@ namespace LSFramework.Ads.Routing
         internal AdStartupPreloadMode StartupMode { get; }
         internal int HighestLevel => AdUnitIds.Count - 1;
 
-        /// <summary>保存按价格档位从低到高排列的广告单元.</summary>
-        /// <param name="format">各档所属的广告格式.</param>
-        /// <param name="adUnitIds">单元 ID 数组, 下标 0 是基准档.</param>
-        public AdUnitRoute(AdFormat format, string[] adUnitIds)
-            : this(format, adUnitIds, AdStartupPreloadMode.HighestOnly)
-        {
-        }
-
         /// <summary>为启用的格式绑定单元和 SDK 就绪时使用的加载模式.</summary>
         /// <param name="format">各档所属的广告格式.</param>
         /// <param name="adUnitIds">从基准到最高档排列的单元 ID.</param>
         /// <param name="startupMode">该格式首轮预加载的档位组合.</param>
-        internal AdUnitRoute(AdFormat format, string[] adUnitIds, AdStartupPreloadMode startupMode)
+        public AdUnitRoute(
+            AdFormat format,
+            string[] adUnitIds,
+            AdStartupPreloadMode startupMode = AdStartupPreloadMode.HighestOnly)
         {
             // 启动前报告配置错误, 避免未知模式产生意外的请求数.
             if (startupMode != AdStartupPreloadMode.HighestOnly && startupMode != AdStartupPreloadMode.BaseAndHighest)

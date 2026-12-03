@@ -62,8 +62,9 @@ namespace LSFramework.Ads.Tests.AI.Test.Flow
             // SDK 就绪时并发请求基准和最高档, 仅最高档先就绪并被消耗.
             var loader = new RecordingAdLoader();
             var presenter = new RecordingAdPresenter();
-            var config = new AdFlowConfig(new[] { "base", "high" }, null,
-                AdStartupPreloadMode.BaseAndHighest, AdStartupPreloadMode.HighestOnly);
+            var config = new AdFlowConfig(
+                rewardedIds: new[] { "base", "high" },
+                rewardedStartupMode: AdStartupPreloadMode.BaseAndHighest);
             var flow = new AdFlow(config, loader, presenter, (_, _) => true);
             flow.PreloadOnSdkReady();
             flow.OnAdLoaded(AdFormat.REWARDED, "high");
@@ -102,7 +103,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Flow
         /// <summary>关闭回调先发起最高档请求时, 随后的关闭补库应合并到该请求.</summary>
         internal static void HighestCloseReusesInFlightHighest()
         {
-            // 旧双数组入口默认仅加载最高档, 便于在其释放后立刻从业务关闭回调发起普通请求.
+            // 激励默认仅预加载最高档, 便于在其释放后立刻从业务关闭回调发起普通请求.
             var loader = new RecordingAdLoader();
             var presenter = new RecordingAdPresenter();
             var config = new AdFlowConfig(new[] { "base", "high" });
@@ -122,7 +123,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Flow
         /// <summary>关闭回调选中档后, 关闭补库应复用该中档请求.</summary>
         internal static void HighestCloseReusesInFlightMiddle()
         {
-            // 对照旧默认配置与双档启动, 后者在关闭回调内先收到启动基准的失败结果.
+            // 分别验证仅最高档和双档启动, 后者在关闭回调内先收到启动基准的失败结果.
             VerifyPreloadInClose(false, 1, false, "high", "middle");
             VerifyPreloadInClose(true, 1, false, "base", "high", "middle");
         }
@@ -141,8 +142,9 @@ namespace LSFramework.Ads.Tests.AI.Test.Flow
             // 让双档首轮均成功. 首次展示应消耗最高档, 并保留已就绪的启动基准.
             var loader = new RecordingAdLoader();
             var presenter = new RecordingAdPresenter();
-            var config = new AdFlowConfig(new[] { "base", "high" }, null,
-                AdStartupPreloadMode.BaseAndHighest, AdStartupPreloadMode.HighestOnly);
+            var config = new AdFlowConfig(
+                rewardedIds: new[] { "base", "high" },
+                rewardedStartupMode: AdStartupPreloadMode.BaseAndHighest);
             var flow = new AdFlow(config, loader, presenter, (_, _) => true);
             flow.PreloadOnSdkReady();
             flow.OnAdLoaded(AdFormat.REWARDED, "base");
@@ -167,8 +169,9 @@ namespace LSFramework.Ads.Tests.AI.Test.Flow
             // 业务先请求基准, 再收到 SDK 就绪通知. 双档启动实际只发出最高档.
             var loader = new RecordingAdLoader();
             var presenter = new RecordingAdPresenter();
-            var config = new AdFlowConfig(new[] { "base", "high" }, null,
-                AdStartupPreloadMode.BaseAndHighest, AdStartupPreloadMode.HighestOnly);
+            var config = new AdFlowConfig(
+                rewardedIds: new[] { "base", "high" },
+                rewardedStartupMode: AdStartupPreloadMode.BaseAndHighest);
             var flow = new AdFlow(config, loader, presenter, (_, _) => true);
             TestAssert.That(flow.TryPreloadRewarded(0), "业务应先取得基准加载资格.");
             flow.PreloadOnSdkReady();
@@ -190,9 +193,8 @@ namespace LSFramework.Ads.Tests.AI.Test.Flow
         {
             // 从正常 SDK 就绪入口启动三档激励, 只让最高档就绪供本次展示消耗.
             var ids = new[] { "base", "middle", "high" };
-            var config = dualStartup
-                ? new AdFlowConfig(ids, null, AdStartupPreloadMode.BaseAndHighest, AdStartupPreloadMode.HighestOnly)
-                : new AdFlowConfig(ids);
+            var mode = dualStartup ? AdStartupPreloadMode.BaseAndHighest : AdStartupPreloadMode.HighestOnly;
+            var config = new AdFlowConfig(ids, rewardedStartupMode: mode);
             var loader = new RecordingAdLoader();
             var presenter = new RecordingAdPresenter();
             var flow = new AdFlow(config, loader, presenter, (_, _) => true);
@@ -235,9 +237,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Flow
             // 只启用插屏并选择双档策略, 让记录器在 Load 内同步报告失败, 使库存马上恢复空闲.
             var loader = new RecordingAdLoader();
             var config = new AdFlowConfig(
-                rewardedIds: null,
                 interstitialIds: new[] { "only" },
-                rewardedStartupMode: AdStartupPreloadMode.HighestOnly,
                 interstitialStartupMode: AdStartupPreloadMode.BaseAndHighest);
             var flow = new AdFlow(config, loader, new RecordingAdPresenter(), (_, _) => true);
             loader.OnRequest = flow.OnAdLoadFailed;
@@ -347,7 +347,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Flow
                 presenter,
                 (format, id) => format == AdFormat.REWARDED && id == fallback);
 
-            // 旧配置未指定启动模式. SDK 就绪后再发起普通预加载, 平台应只收到一条最高档指令.
+            // 激励采用默认启动模式. SDK 就绪后再发起普通预加载, 平台应只收到一条最高档指令.
             flow.PreloadOnSdkReady();
             TestAssert.That(!flow.TryPreloadRewarded(), "目标在途时应合并重复请求.");
             TestAssert.That(loader.Requests.Count == 1 && loader.Requests[0] == (AdFormat.REWARDED, target),

@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using LSFramework.Ads.Configuration;
-using LSFramework.Ads.Flow;
 using LSFramework.Ads.Host.Unity;
 using LSFramework.Ads.Tests.Support;
 
@@ -10,35 +9,6 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
 {
     internal static class UnityAdsManagerTest
     {
-        /// <summary>核对宿主和核心的旧构造调用写法, 以及反射绑定需要的可选参数元数据.</summary>
-        internal static void LegacyConfigConstructorsKeepOptionalIds()
-        {
-            // 让编译器分别绑定省略参数、单数组、命名插屏和双数组这些已有调用.
-            var ids = new[] { "unit" };
-            _ = new AdsConfig();
-            _ = new AdsConfig(ids);
-            _ = new AdsConfig(interstitialIds: ids);
-            _ = new AdsConfig(ids, ids);
-            TestAssert.That(!new AdFlowConfig().HasEnabledFormats && new AdFlowConfig(ids).HasEnabledFormats &&
-                new AdFlowConfig(interstitialIds: ids).HasEnabledFormats && new AdFlowConfig(ids, ids).HasEnabledFormats,
-                "旧核心构造入口应按传入的数组启用格式.");
-
-            // 绑定原双数组签名并像已有反射调用方一样省略两个实参, 要求二者仍可替换为 null.
-            foreach (var type in new[] { typeof(AdsConfig), typeof(AdFlowConfig) })
-            {
-                var constructor = type.GetConstructor(new[] { typeof(string[]), typeof(string[]) })
-                    ?? throw new InvalidOperationException($"{type.Name} 应保留双数组构造签名.");
-                foreach (var parameter in constructor.GetParameters())
-                {
-                    TestAssert.That(parameter.IsOptional && parameter.HasDefaultValue && parameter.DefaultValue == null,
-                        $"{type.Name} 的 {parameter.Name} 应保留可选的 null 默认值.");
-                }
-
-                var config = constructor.Invoke(new[] { Type.Missing, Type.Missing });
-                TestAssert.That(type.IsInstanceOfType(config), $"{type.Name} 应支持通过 Type.Missing 构造默认配置.");
-            }
-        }
-
         /// <summary>从启动到关闭逐步投递模拟事件, 验证每次点击归属的游戏回调.</summary>
         internal static void ReviveOnMainThread()
         {
@@ -57,8 +27,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
                 UnityAdsManager.Configure(new AdsConfig(
                     rewardedIds: new[] { "test-fallback", "test-target" },
                     interstitialIds: new[] { "inter-base", "inter-target" },
-                    rewardedStartupMode: AdStartupPreloadMode.BaseAndHighest,
-                    interstitialStartupMode: AdStartupPreloadMode.HighestOnly));
+                    rewardedStartupMode: AdStartupPreloadMode.BaseAndHighest));
                 TestAssert.That(UnityAdsManager.Init() && UnityAdsManager.Init(), "重复初始化应复用已启动的宿主.");
                 TestAssert.That(context.PendingCount == 3, "宿主首轮应安排两个激励单元及一个插屏单元.");
                 TestAssert.That(!UnityAdsManager.TryPreloadRewarded(), "首轮在途应合并重复预加载.");

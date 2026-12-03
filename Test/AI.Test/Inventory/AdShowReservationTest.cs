@@ -34,14 +34,14 @@ namespace LSFramework.Ads.Tests.AI.Test.Inventory
             TestAssert.That(router.TryPreload(), "应开始目标预加载.");
             preloader.OnAdLoadFailed(Format, Target);
             TestAssert.That(loader.Requests.Count == 2 && loader.Requests[1] == (Format, Fallback), "目标失败应自动请求兜底.");
-            TestAssert.That(!reservation.TryReserveForShow(out var id) && id == null && checks == 0, "兜底加载中应返回无库存.");
+            TestAssert.That(!reservation.TryReserveForShow(out var unit) && unit == null && checks == 0, "兜底加载中应返回无库存.");
 
-            // 兜底成功后连续点击两次. 第一次交付兜底 ID 并占用, 第二次应观察到 Reserved 并直接返回失败.
+            // 兜底成功后连续点击两次. 第一次交付兜底库存并占用, 第二次应观察到 Reserved 并直接返回失败.
             preloader.OnAdLoaded(Format, Fallback);
-            TestAssert.That(reservation.TryReserveForShow(out id) && id == Fallback, "首次就绪点击应取得兜底 ID.");
-            TestAssert.That(inventory.TryGet(Format, Fallback, out var fallback) && fallback.State == AdUnitInventoryState.Reserved,
-                "交付兜底 ID 时兜底库存应已占用.");
-            TestAssert.That(!reservation.TryReserveForShow(out id) && id == null, "重复点击应失败并清空输出 ID.");
+            TestAssert.That(reservation.TryReserveForShow(out unit), "首次就绪点击应能占用库存.");
+            TestAssert.That(inventory.TryGet(Format, Fallback, out var fallback) && unit == fallback &&
+                unit.State == AdUnitInventoryState.Reserved, "应交付本次占用的兜底库存实例.");
+            TestAssert.That(!reservation.TryReserveForShow(out unit) && unit == null, "重复点击应失败并清空输出库存.");
             TestAssert.That(checks == 1 && loader.Requests.Count == 2, "连续点击只需复核一次且不应发起新加载.");
             TestAssert.That(inventory.TryGet(Format, Target, out var target) && target.State == AdUnitInventoryState.Idle,
                 "目标加载失败后应保持空闲.");
@@ -62,8 +62,8 @@ namespace LSFramework.Ads.Tests.AI.Test.Inventory
                 return format == Format;
             });
 
-            // 目标可用时应立即交付目标 ID. 即使兜底也可展示, 本次点击也只查询和占用目标.
-            TestAssert.That(reservation.TryReserveForShow(out var id) && id == Target, "两档就绪时应交付目标 ID.");
+            // 目标可用时应立即交付目标库存. 即使兜底也可展示, 本次点击也只查询和占用目标.
+            TestAssert.That(reservation.TryReserveForShow(out var unit) && unit == target, "两档就绪时应交付目标库存.");
             TestAssert.That(queries.Count == 1 && queries[0] == Target, "目标可展示时只应复核目标.");
             TestAssert.That(target.State == AdUnitInventoryState.Reserved && fallback.State == AdUnitInventoryState.Ready,
                 "成功取用目标后兜底应保持就绪.");
@@ -79,8 +79,8 @@ namespace LSFramework.Ads.Tests.AI.Test.Inventory
             var router = new AdPreloadRouter(new AdPreloader(inventory, new RecordingAdLoader()), Route);
             var reservation = router.CreateShowReservation((format, candidateId) => format == Format && candidateId == Fallback);
 
-            // 复核排除过期目标后应返回兜底 ID. 展示后释放兜底, 确认过期目标允许新一轮加载.
-            TestAssert.That(reservation.TryReserveForShow(out var id) && id == Fallback, "目标已过期时应取得兜底 ID.");
+            // 复核排除过期目标后应返回兜底库存. 展示后释放兜底, 确认过期目标允许新一轮加载.
+            TestAssert.That(reservation.TryReserveForShow(out var unit) && unit == fallback, "目标已过期时应取得兜底库存.");
             TestAssert.That(target.State == AdUnitInventoryState.Idle && fallback.State == AdUnitInventoryState.Reserved,
                 "平台报告目标不可用后只应占用兜底.");
             fallback.ReleaseAfterShow();
@@ -106,10 +106,10 @@ namespace LSFramework.Ads.Tests.AI.Test.Inventory
             });
 
             // 查询异常无法确定库存过期. 第一次申请失败且不登记兜底, 第二次可以正常取用目标.
-            TestAssert.That(!reservation.TryReserveForShow(out var id) && id == null, "异常且无兜底时应返回失败.");
+            TestAssert.That(!reservation.TryReserveForShow(out var unit) && unit == null, "异常且无兜底时应返回失败.");
             TestAssert.That(target.State == AdUnitInventoryState.Ready && !inventory.TryGet(Format, Fallback, out _),
                 "查询异常应保留目标且不创建兜底库存.");
-            TestAssert.That(reservation.TryReserveForShow(out id) && id == Target, "平台查询恢复后应能取得目标.");
+            TestAssert.That(reservation.TryReserveForShow(out unit) && unit == target, "平台查询恢复后应能取得目标.");
         }
 
         /// <summary>通过预加载和成功回调准备一条就绪库存.</summary>

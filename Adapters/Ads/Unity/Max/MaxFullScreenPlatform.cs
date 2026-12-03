@@ -106,9 +106,6 @@ namespace LSFramework.Ads.Adapters.Ads.Unity.Max
                 }
 
                 // ReSharper restore AccessToStaticMemberViaDerivedType
-#if UNITY_EDITOR && ENABLE_INPUT_SYSTEM && !ENABLE_LEGACY_INPUT_MANAGER
-                ConfigurePreviewInput(session.Format);
-#endif
             }
             catch
             {
@@ -121,22 +118,6 @@ namespace LSFramework.Ads.Adapters.Ads.Unity.Max
                 throw;
             }
         }
-
-#if UNITY_EDITOR && ENABLE_INPUT_SYSTEM && !ENABLE_LEGACY_INPUT_MANAGER
-        /// <summary>MAX 8.7.1 的预览窗口自带旧输入模块, 在仅启用新输入系统的编辑器中接管按钮输入.</summary>
-        /// <param name="format">用于定位 MAX 刚创建的对应格式预览窗口.</param>
-        private static void ConfigurePreviewInput(AdFormat format)
-        {
-            // 只调整 MAX 预览对象. 游戏场景自身的事件系统由调用方管理.
-            var preview = UnityEngine.GameObject.Find(format == AdFormat.INTER ? "Interstitial(Clone)" : "Rewarded(Clone)");
-            var legacy = preview?.GetComponentInChildren<UnityEngine.EventSystems.StandaloneInputModule>();
-            if (legacy != null)
-            {
-                legacy.enabled = false;
-                legacy.gameObject.AddComponent<UnityEngine.InputSystem.UI.InputSystemUIInputModule>();
-            }
-        }
-#endif
 
         /// <summary>按回传单元更新库存.</summary>
         /// <param name="id">实际加载的单元 ID.</param>
