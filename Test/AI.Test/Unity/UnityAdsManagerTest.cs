@@ -23,7 +23,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
                 Action close = () => closes++;
                 Action reward = () => rewards++;
                 TestAssert.That(!UnityAdsManager.TryShowRewarded("revive", reward, close) && closes == 1, "未初始化应结束点击.");
-                UnityAdsManager.Configure(new AdsConfig("test-target", "test-fallback"));
+                UnityAdsManager.Configure(new AdsConfig(rewardedIds: new[] { "test-fallback", "test-target" }));
                 TestAssert.That(UnityAdsManager.Init() && UnityAdsManager.Init(), "重复初始化应复用已启动的宿主.");
                 TestAssert.That(!UnityAdsManager.TryPreloadRewarded(), "首轮在途应合并重复预加载.");
                 TestAssert.That(!UnityAdsManager.TryShowRewarded("revive", reward, close) && closes == 2, "尚未就绪应立即结束点击.");

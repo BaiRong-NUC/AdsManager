@@ -12,6 +12,8 @@ namespace LSFramework.Ads.Tests.AI.Test.Routing
         private const string Target = "rewarded-target";
         private const string Fallback = "rewarded-fallback";
 
+        private static readonly AdUnitRoute Route = new(Format, new[] { Fallback, Target });
+
         /// <summary>目标成功后即使收到迟到失败, 平台也只收到最初的一次目标请求.</summary>
         internal static void TargetSuccessIgnoresLateFailure()
         {
@@ -19,7 +21,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Routing
             var inventory = new AdInventory();
             var loader = new RecordingAdLoader();
             var preloader = new AdPreloader(inventory, loader);
-            var router = new AdPreloadRouter(preloader, Format, Target, Fallback);
+            var router = new AdPreloadRouter(preloader, Route);
             TestAssert.That(router.TryPreload(), "首次预加载应发出目标请求.");
             TestAssert.That(!router.TryPreload(), "重复预加载应复用目标请求.");
             preloader.OnAdLoadFailed(AdFormat.INTER, Target);
@@ -43,7 +45,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Routing
             var inventory = new AdInventory();
             var loader = new RecordingAdLoader();
             var preloader = new AdPreloader(inventory, loader);
-            var router = new AdPreloadRouter(preloader, Format, Target, Fallback);
+            var router = new AdPreloadRouter(preloader, Route);
             router.TryPreload();
             preloader.OnAdLoadFailed(Format, Target);
             TestAssert.That(inventory.TryGet(Format, Target, out var target) && target.State == AdUnitInventoryState.Idle,
@@ -75,7 +77,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Routing
             var inventory = new AdInventory();
             var loader = new RecordingAdLoader();
             var preloader = new AdPreloader(inventory, loader);
-            var router = new AdPreloadRouter(preloader, Format, Target, Fallback);
+            var router = new AdPreloadRouter(preloader, Route);
             router.TryPreload();
             preloader.OnAdLoaded(Format, Target);
             TestAssert.That(inventory.TryGet(Format, Target, out var target) && target.TryReserve(), "应能占用目标广告.");
@@ -97,7 +99,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Routing
             var loader = new RecordingAdLoader();
             var preloader = new AdPreloader(inventory, loader);
             loader.OnRequest = preloader.OnAdLoadFailed;
-            var router = new AdPreloadRouter(preloader, Format, Target, Fallback);
+            var router = new AdPreloadRouter(preloader, Route);
 
             // 业务只调用一次. 当调用返回时, 整轮应已结束, 无需补发回调来释放库存.
             TestAssert.That(router.TryPreload(), "平台同步回调时也应记录已发出的目标请求.");

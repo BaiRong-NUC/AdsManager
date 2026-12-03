@@ -19,16 +19,6 @@ namespace LSFramework.Ads.Routing
             return new AdShowReservation(this._preloader.Inventory, this._route, isReady, this);
         }
 
-        /// <summary>配置一组目标和兜底单元. 宿主在同一调度线程上调用路由并将平台回调交给共享预加载器.</summary>
-        /// <param name="preloader">发出请求并接收平台回调的预加载器.</param>
-        /// <param name="format">两个单元共同使用的广告格式.</param>
-        /// <param name="targetAdUnitId">每轮优先请求的单元 ID.</param>
-        /// <param name="fallbackAdUnitId">目标加载失败后请求的另一个单元 ID.</param>
-        public AdPreloadRouter(AdPreloader preloader, AdFormat format, string targetAdUnitId, string fallbackAdUnitId)
-            : this(preloader, new AdUnitRoute(format, targetAdUnitId, fallbackAdUnitId))
-        {
-        }
-
         /// <summary>使用与展示占用共用的单元配置创建预加载路由.</summary>
         /// <param name="preloader">发出请求并接收回调的预加载器.</param>
         /// <param name="route">本格式的目标和兜底配置.</param>
@@ -39,38 +29,60 @@ namespace LSFramework.Ads.Routing
             this._route = route ?? throw new ArgumentNullException(nameof(route));
         }
 
-        /// <summary>业务触发一次预加载. 两档均空闲时先请求目标, 其余情况复用已有库存.</summary>
-        /// <returns>发出新的目标请求时返回 true, 已有在途、就绪或占用的库存时返回 false.</returns>
-        public bool TryPreload()
+        /// <summary>请求指定档位, 高于基准的目标失败时直接回到基准档.</summary>
+        /// <param name="level">目标档位, null 表示最高档.</param>
+        /// <returns>实际发出加载请求时为 true.</returns>
+        public bool TryPreload(int? level = null)
         {
-            // 普通预加载没有消耗展示库存, 有兜底可用时直接复用.
-            return TryPreload(null);
+            return TryPreload(level, null);
         }
 
-        /// <summary>根据刚结束的展示和当前兜底库存, 决定是否重新请求目标档.</summary>
-        /// <param name="closedAdUnitId">刚刚关闭的广告单元 ID, 普通预加载传 null.</param>
-        /// <returns>发出新的目标请求时返回 true, 复用已有库存或在途请求时返回 false.</returns>
-        internal bool TryPreload(string closedAdUnitId)
+        /// <summary>展示结束后按默认目标档补货.</summary>
+        /// <param name="closedAdUnitId">刚消耗的单元 ID.</param>
+        internal void Refill(string closedAdUnitId)
         {
-            // 兜底空闲时照常加载目标. 刚用掉目标且兜底已就绪时也允许补目标, 供下次展示优先选用.
-            var fallbackState = this._preloader.GetUnitState(this._route.Format, this._route.FallbackAdUnitId);
-            
-            // 是否需要补目标
-            var refillTarget = closedAdUnitId == this._route.TargetAdUnitId && fallbackState == AdUnitInventoryState.Ready;
-            if (fallbackState != AdUnitInventoryState.Idle && !refillTarget)
+            TryPreload(null, closedAdUnitId);
+        }
+
+        /// <summary>复用本格式的库存或在途请求, 否则加载目标档.</summary>
+        /// <param name="level">目标档位, null 表示最高档.</param>
+        /// <param name="closedAdUnitId">刚消耗的单元 ID, 普通请求传 null.</param>
+        /// <returns>发出新的目标请求时为 true.</returns>
+        private bool TryPreload(int? level, string closedAdUnitId)
+        {
+            // 按本格式的档数验证下标. 单档配置的默认目标就是基准档.
+            var ids = this._route.AdUnitIds;
+            var target = level ?? (ids.Count - 1);
+            if (target < 0 || target >= ids.Count)
             {
-                return false;
+                throw new ArgumentOutOfRangeException(nameof(level), level, "目标档位超出配置范围.");
+            }
+    
+            // 普通请求复用任一档的库存. 刚消耗目标时允许保留低档就绪库存并补目标.
+            // 检查的是同一种广告格式下，各档有没有正在加载或可用的广告。目的是避免业务层多次调用预加载时，重复向 SDK 发请求
+            foreach (var id in ids)
+            {
+                var state = this._preloader.GetUnitState(this._route.Format, id);
+                var canRefill = state == AdUnitInventoryState.Ready && closedAdUnitId == ids[target] && id != closedAdUnitId;
+                if (state != AdUnitInventoryState.Idle && !canRefill)
+                {
+                    return false;
+                }
             }
 
-            // 目标单元的去重由库存负责. 只有这次真正发出了目标请求, 后续失败才归本路由处理.
-            return this._preloader.TryPreload(this._route.Format, this._route.TargetAdUnitId, PreloadFallback);
+            // 基准档失败即结束本轮, 不会对同一单元重复请求.
+            if (target == 0)
+            {
+                return this._preloader.TryPreload(this._route.Format, ids[0]);
+            }
+
+            return this._preloader.TryPreload(this._route.Format, ids[target], PreloadBase);
         }
 
-        /// <summary>目标请求明确失败后尝试加载兜底. 兜底沿用单单元预加载, 失败即结束本轮.</summary>
-        private void PreloadFallback()
+        /// <summary>目标加载失败时尝试加载基准档.</summary>
+        private void PreloadBase()
         {
-            // 若其他请求已占用兜底库存, 预加载器会直接复用它. 此处无需再发请求或安排重试.
-            this._preloader.TryPreload(this._route.Format, this._route.FallbackAdUnitId);
+            this._preloader.TryPreload(this._route.Format, this._route.AdUnitIds[0]);
         }
     }
 }

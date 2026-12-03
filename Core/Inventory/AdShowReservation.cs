@@ -33,8 +33,8 @@ namespace LSFramework.Ads.Inventory
             PreloadRouter = preloadRouter;
         }
 
-        /// <summary>为本次展示优先占用目标单元, 目标不可用时再尝试兜底.</summary>
-        /// <param name="adUnitId">成功时为实际占用的单元 ID, 两档均不可用时为 null.</param>
+        /// <summary>为本次展示从高到低占用首个可用单元.</summary>
+        /// <param name="adUnitId">成功时为实际占用的单元 ID, 各档均不可用时为 null.</param>
         /// <returns>有单元从 Ready 转为 Reserved 时返回 true.</returns>
         public bool TryReserveForShow(out string adUnitId)
         {
@@ -49,9 +49,18 @@ namespace LSFramework.Ads.Inventory
         /// <returns>已取得目标或兜底的展示占用权时返回 true.</returns>
         internal bool TryReserveUnitForShow(out AdUnitInventory unit)
         {
-            // 按配置顺序短路, 目标已占用成功时无需查询兜底的 SDK 状态.
-            return TryReserveUnit(this._route.TargetAdUnitId, out unit)
-                || TryReserveUnit(this._route.FallbackAdUnitId, out unit);
+            // 从高档往基准档复核 SDK 库存, 首个可用单元即供本次展示使用.
+            var ids = this._route.AdUnitIds;
+            for (var level = ids.Count - 1; level >= 0; level--)
+            {
+                if (TryReserveUnit(ids[level], out unit))
+                {
+                    return true;
+                }
+            }
+
+            unit = null;
+            return false;
         }
 
         /// <summary>复核指定单元的平台状态, 仅在库存仍允许占用时交付 ID.</summary>

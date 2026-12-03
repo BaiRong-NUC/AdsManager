@@ -11,6 +11,8 @@ namespace LSFramework.Ads.Flow
         private readonly AdPreloader _preloader;
         private readonly AdPreloadRouter _rewardedRouter;
         private readonly AdShowReservation _rewardedReservation;
+        private readonly AdPreloadRouter _interstitialRouter;
+        private readonly AdShowReservation _interstitialReservation;
         private readonly AdShowFlow _showFlow;
 
         /// <summary>为当前宿主建立共享库存, 并将预加载和全屏展示连接到注入的平台.</summary>
@@ -32,16 +34,52 @@ namespace LSFramework.Ads.Flow
 
             // 路由、平台加载回调和展示占用共用同一份库存, 关闭后沿同一路由补货.
             this._preloader = new AdPreloader(new AdInventory(), loader);
-            this._rewardedRouter = new AdPreloadRouter(this._preloader, config.RewardedRoute);
-            this._rewardedReservation = this._rewardedRouter.CreateShowReservation(isReady);
             this._showFlow = new AdShowFlow(presenter);
+
+            // 各格式独立绑定到共享库存, 仅为启用的格式创建加载和展示入口.
+            if (config.RewardedRoute != null)
+            {
+                this._rewardedRouter = new AdPreloadRouter(this._preloader, config.RewardedRoute);
+                this._rewardedReservation = this._rewardedRouter.CreateShowReservation(isReady);
+            }
+
+            if (config.InterstitialRoute != null)
+            {
+                this._interstitialRouter = new AdPreloadRouter(this._preloader, config.InterstitialRoute);
+                this._interstitialReservation = this._interstitialRouter.CreateShowReservation(isReady);
+            }
         }
 
         /// <summary>请求准备激励广告, 由路由决定本轮是否发起加载及选用哪个单元.</summary>
+        /// <param name="level">目标档位, 省略时使用最高档.</param>
         /// <returns>发出新的目标加载请求时为 true, 复用在途请求或库存时为 false.</returns>
-        public bool TryPreloadRewarded()
+        public bool TryPreloadRewarded(int? level = null)
         {
-            return this._rewardedRouter.TryPreload();
+            return this._rewardedRouter?.TryPreload(level) == true;
+        }
+
+        /// <summary>按插屏路由预加载目标或复用已有库存.</summary>
+        /// <param name="level">目标档位, 省略时使用最高档.</param>
+        /// <returns>此次实际发起插屏加载时为 true.</returns>
+        public bool TryPreloadInterstitial(int? level = null)
+        {
+            return this._interstitialRouter?.TryPreload(level) == true;
+        }
+
+        /// <summary>申请全屏展示权并展示已就绪的插屏.</summary>
+        /// <param name="placement">游戏业务版位.</param>
+        /// <param name="onClose">本次点击结束时通知调用方, 可为空.</param>
+        /// <returns>成功发起插屏展示时为 true.</returns>
+        public bool TryShowInterstitial(string placement, Action onClose = null)
+        {
+            // 插屏停用时立即结束本次请求.
+            if (this._interstitialReservation == null)
+            {
+                AdShowSession.NotifyClosed(onClose, placement);
+                return false;
+            }
+
+            return this._showFlow.TryShow(this._interstitialReservation, placement, null, onClose);
         }
 
         /// <summary>从当前激励库存申请展示, 将奖励和结束通知交给本次请求的调用方.</summary>
@@ -51,6 +89,13 @@ namespace LSFramework.Ads.Flow
         /// <returns>平台展示调用正常返回时为 true, 全屏忙、无可用单元或调用失败时为 false.</returns>
         public bool TryShowRewarded(string placement, Action onReward, Action onClose = null)
         {
+            // 激励停用时立即结束本次请求, 奖励只在平台确认后交付.
+            if (this._rewardedReservation == null)
+            {
+                AdShowSession.NotifyClosed(onClose, placement);
+                return false;
+            }
+
             return this._showFlow.TryShow(this._rewardedReservation, placement, onReward, onClose);
         }
 

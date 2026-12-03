@@ -71,7 +71,7 @@ namespace LSFramework.Ads.Flow
             // 告知路由刚用掉的单元, 使目标关闭时即使留有就绪兜底也能补充目标.
             try
             {
-                this._preloadRouter.TryPreload(AdUnitId);
+                this._preloadRouter.Refill(AdUnitId);
             }
             catch (Exception exception)
             {

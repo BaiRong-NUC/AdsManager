@@ -13,7 +13,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Inventory
         private const AdFormat Format = AdFormat.REWARDED;
         private const string Target = "rewarded-target";
         private const string Fallback = "rewarded-fallback";
-        private static readonly AdUnitRoute Route = new(Format, Target, Fallback);
+        private static readonly AdUnitRoute Route = new(Format, new[] { Fallback, Target });
 
         /// <summary>目标加载失败后, 第一次点击取得兜底, 紧接着的第二次点击无法重复取得同一条广告.</summary>
         internal static void TargetFailureReservesFallbackOnlyOnce()

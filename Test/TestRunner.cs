@@ -37,6 +37,8 @@ namespace LSFramework.Ads.Tests
 
             // 通过宿主可用的流程入口验证目标加载失败后的兜底展示和关闭补货.
             Run("广告流程", AdFlowTest.TargetFailureShowsFallbackAndRefillsTarget);
+            Run("插屏与激励", AdFlowTest.InterstitialFailureReleasesRewarded);
+            Run("可选格式与档位", AdFlowTest.OptionalFormatsAndLevels);
 
             // 从游戏公开入口逐步推进模拟平台, 核对未就绪点击和奖励前后的结束通知.
             Run("Unity 接入", UnityAdsManagerTest.ReviveOnMainThread);

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using LSFramework.Ads.Contracts;
 
 namespace LSFramework.Ads.Routing
@@ -7,30 +8,32 @@ namespace LSFramework.Ads.Routing
     public sealed class AdUnitRoute
     {
         public AdFormat Format { get; }
-        public string TargetAdUnitId { get; }
-        public string FallbackAdUnitId { get; }
+        public IReadOnlyList<string> AdUnitIds { get; }
 
-        /// <summary>配置该格式优先使用的单元和兜底单元.</summary>
-        /// <param name="format">两个单元所属的广告格式.</param>
-        /// <param name="targetAdUnitId">优先使用的广告单元 ID.</param>
-        /// <param name="fallbackAdUnitId">目标不可用时使用的广告单元 ID.</param>
-        public AdUnitRoute(AdFormat format, string targetAdUnitId, string fallbackAdUnitId)
+        /// <summary>保存按价格档位从低到高排列的广告单元.</summary>
+        /// <param name="format">各档所属的广告格式.</param>
+        /// <param name="adUnitIds">单元 ID 数组, 下标 0 是基准档.</param>
+        public AdUnitRoute(AdFormat format, string[] adUnitIds)
         {
-            // 两个候选必须能够独立加载和占用, 配置时排除空 ID 和重复 ID.
-            if (string.IsNullOrWhiteSpace(targetAdUnitId))
+            // 已启用的格式至少需要一个基准单元.
+            if (adUnitIds == null || adUnitIds.Length == 0)
             {
-                throw new ArgumentException("目标广告单元 ID 不能为空.", nameof(targetAdUnitId));
+                throw new ArgumentException($"{format} 缺少基准单元.", nameof(adUnitIds));
             }
 
-            if (string.IsNullOrWhiteSpace(fallbackAdUnitId) || fallbackAdUnitId == targetAdUnitId)
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            for (var level = 0; level < adUnitIds.Length; level++)
             {
-                throw new ArgumentException("兜底广告单元 ID 须非空且与目标不同.", nameof(fallbackAdUnitId));
+                var id = adUnitIds[level];
+                if (string.IsNullOrWhiteSpace(id) || !seen.Add(id))
+                {
+                    throw new ArgumentException($"{format} 档位 {level} 的 ID 为空或重复.", nameof(adUnitIds));
+                }
             }
 
-            // 固定候选顺序, 使加载和展示都使用相同的格式与单元 ID.
+            // 复制数组以固定配置, 防止调用方改动在途请求的档位.
             Format = format;
-            TargetAdUnitId = targetAdUnitId;
-            FallbackAdUnitId = fallbackAdUnitId;
+            AdUnitIds = Array.AsReadOnly((string[])adUnitIds.Clone());
         }
     }
 }
