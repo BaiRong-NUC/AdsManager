@@ -1,6 +1,13 @@
+using System;
+using System.IO;
+using System.Linq;
+using LSFramework.Ads.Adapters.Runtime.Decision;
+using System.Threading.Tasks;
 using LSFramework.Ads.Contracts;
-using LSFramework.Ads.Inventory;
-using LSFramework.Ads.Routing;
+using LSFramework.Ads.Decision;
+using LSFramework.Ads.Decision.Data;
+using LSFramework.Ads.Flow;
+using LSFramework.Ads.Tests.AI.Test.Flow;
 using LSFramework.Ads.Tests.AI.Test.Preload;
 using LSFramework.Ads.Tests.Support;
 
@@ -9,106 +16,223 @@ namespace LSFramework.Ads.Tests.AI.Test.Routing
     internal static class AdPreloadRouterTest
     {
         private const AdFormat Format = AdFormat.REWARDED;
-        private const string Target = "rewarded-target";
-        private const string Fallback = "rewarded-fallback";
+        private static readonly AdFlowConfig Config = new(new[] { "base", "middle", "high" });
 
-        private static readonly AdUnitRoute Route = new(Format, new[] { Fallback, Target });
-
-        /// <summary>目标成功后即使收到迟到失败, 平台也只收到最初的一次目标请求.</summary>
-        internal static void TargetSuccessIgnoresLateFailure()
+        /// <summary>首轮推理和目标加载都可能很慢. 基准可以先备货和展示, 真实成功后直接采用预推的中档.</summary>
+        internal static void PendingTargetAndWarmBranch()
         {
-            // 业务连续触发两次预加载. 通过共享预加载器回传错误格式和未知 ID, 原目标仍应等待结果.
-            var inventory = new AdInventory();
+            // 开始模型推理, SDK 就绪后只有基准可发单. 点击不等待未完成的任务.
+            var model = new ControlledModel();
             var loader = new RecordingAdLoader();
-            var preloader = new AdPreloader(inventory, loader);
-            var router = new AdPreloadRouter(preloader, Route);
-            TestAssert.That(router.TryPreload(), "首次预加载应发出目标请求.");
-            TestAssert.That(!router.TryPreload(), "重复预加载应复用目标请求.");
-            preloader.OnAdLoadFailed(AdFormat.INTER, Target);
-            preloader.OnAdLoadFailed(Format, "unknown");
-            TestAssert.That(inventory.TryGet(Format, Target, out var target) && target.State == AdUnitInventoryState.Loading,
-                "无关回调应保留目标的在途状态.");
+            var presenter = new RecordingAdPresenter();
+            using var flow = new AdFlow(Config, loader, presenter, (_, _) => true, model);
+            flow.PreloadOnSdkReady();
+            flow.PreloadOnSdkReady();
+            TestAssert.That(loader.Requests.Count == 1 && loader.Requests[0].AdUnitId == "base", "推理未结束时只加载基准一次.");
+            model.First.SetResult(AdTier.Middle);
+            TestAssert.That(model.Calls == 3 && loader.Requests.Count == 2 && loader.Requests[1].AdUnitId == "middle",
+                "当前目标提交后应预推成败两支, 候选不能请求广告.");
 
-            // 先成功再失败, 检查迟到的失败没有释放广告, 重复业务调用也没有额外请求.
-            preloader.OnAdLoaded(Format, Target);
-            preloader.OnAdLoadFailed(Format, Target);
-            TestAssert.That(target.State == AdUnitInventoryState.Ready, "迟到失败应保留已就绪的目标.");
-            TestAssert.That(!router.TryPreload(), "目标就绪后应复用库存.");
-            TestAssert.That(loader.Requests.Count == 1 && loader.Requests[0] == (Format, Target),
-                "目标成功时平台应只收到一次目标请求.");
+            // 中档仍在途, 玩家先使用已就绪的基准. 关闭后只补基准, 不提前确认中档结果.
+            flow.OnAdLoaded(Format, "base");
+            TestAssert.That(flow.TryShowRewarded("first", null) && presenter.Requests[0].AdUnitId == "base", "目标在途应可用基准.");
+            presenter.Requests[0].OnAdClosed();
+            TestAssert.That(model.Calls == 3 && loader.Requests.Count == 3 && loader.Requests[2].AdUnitId == "base",
+                "关闭只补基准, 不应猜测原目标失败.");
+
+            // 迟到中档成功命中之前的预测. 中档已有缓存, 即使基准仍在途也可立即展示.
+            flow.OnAdLoaded(Format, "middle");
+            TestAssert.That(model.Calls == 7 && loader.Requests.Count == 3, "只展开命中的后继, 复用中档缓存.");
+            TestAssert.That(flow.TryShowRewarded("next", null) && presenter.Requests[1].AdUnitId == "middle", "应优先使用缓存的决策档.");
+            presenter.Requests[1].OnAdClosed();
+            TestAssert.That(loader.Requests.Select(item => item.AdUnitId).SequenceEqual(new[] { "base", "middle", "base", "middle" }),
+                "模型继续选中档时只补中档, 全程不请求高档.");
         }
 
-        /// <summary>目标明确失败后只加载一次兜底. 兜底失败结束本轮, 下一次业务调用才开始新一轮.</summary>
-        internal static void TargetFailureRequestsFallbackOnce()
+        /// <summary>确认真实失败档、展示档和迟到收益的归属, 旧输入下的慢候选不能覆盖新结果.</summary>
+        internal static void FailureRevenueAndStaleDecision()
         {
-            // 从两档均空闲开始. 模拟目标失败, 检查状态转换和实际平台请求顺序.
-            var inventory = new AdInventory();
+            // 首轮选中档. 模型已收到设备和上次真实收益, 但后台假设不能写入存储.
+            var model = new ControlledModel { DelayFailure = true };
+            var history = new MemoryRuntime();
             var loader = new RecordingAdLoader();
-            var preloader = new AdPreloader(inventory, loader);
-            var router = new AdPreloadRouter(preloader, Route);
-            router.TryPreload();
-            preloader.OnAdLoadFailed(Format, Target);
-            TestAssert.That(inventory.TryGet(Format, Target, out var target) && target.State == AdUnitInventoryState.Idle,
-                "目标失败后应恢复空闲.");
-            TestAssert.That(inventory.TryGet(Format, Fallback, out var fallback) && fallback.State == AdUnitInventoryState.Loading,
-                "目标失败后兜底应正在加载.");
-            TestAssert.That(loader.Requests.Count == 2 && loader.Requests[0] == (Format, Target) && loader.Requests[1] == (Format, Fallback),
-                "目标失败时应先后收到目标和兜底请求.");
+            var presenter = new RecordingAdPresenter();
+            using var flow = new AdFlow(Config, loader, presenter, (_, _) => true, model, history);
+            var input = model.LastInput;
+            TestAssert.That(input.Format == Format && input.TierCount == 3 && input.Device == "test-device" &&
+                input.PreviousTarget == null && !input.TargetAvailable && input.LastEcpm.Equals(8d) && history.Saves == 0,
+                "首轮输入应包含该格式的档数、设备与真实历史.");
+            model.First.SetResult(AdTier.Middle);
+            flow.PreloadOnSdkReady();
+            flow.OnAdLoadFailed(Format, "middle", "no fill");
+            flow.OnAdLoaded(Format, "base");
+            TestAssert.That(history.History.LastFailedTier == 2 && history.History.FailureReason == "no fill", "失败须归到实际中档.");
 
-            // 兜底加载中收到重复业务调用和重复目标失败, 再收到兜底自己的失败, 三者都不能发起第三次加载.
-            TestAssert.That(!router.TryPreload(), "兜底在途时应复用本轮请求.");
-            preloader.OnAdLoadFailed(Format, Target);
-            preloader.OnAdLoadFailed(Format, Fallback);
-            TestAssert.That(fallback.State == AdUnitInventoryState.Idle, "兜底失败后应恢复空闲.");
-            TestAssert.That(loader.Requests.Count == 2, "兜底失败应结束本轮, 平台请求数应停在两次.");
+            // 使用基准后关闭, 等候慢失败分支期间可以立即补基准. 收益晚于关闭并且重复投递.
+            TestAssert.That(flow.TryShowRewarded("fallback", null), "基准应可展示.");
+            var show = presenter.Requests[0];
+            show.OnDisplayed();
+            show.OnAdClosed();
+            show.OnRevenuePaid(0.0245, "network", "exact");
+            show.OnRevenuePaid(1, "duplicate", "exact");
+            TestAssert.That(history.History.LastPaidTarget == 2 && history.History.LastPaidTier == 1 &&
+                history.History.LastDisplayedTier == 1 && Math.Abs(history.History.LastEcpm.GetValueOrDefault() - 24.5) < 0.000001 && history.History.LastPaidPlacement == "fallback",
+                "待补货时到达的收益应只记一次, 属于中档决策下的基准展示.");
 
-            // 下一次显式调用才重新从目标开始. 第二轮让兜底成功, 验证之后可以复用就绪的兜底.
-            TestAssert.That(router.TryPreload() && loader.Requests[2] == (Format, Target), "下一轮应重新请求目标.");
-            preloader.OnAdLoadFailed(Format, Target);
-            preloader.OnAdLoaded(Format, Fallback);
-            TestAssert.That(fallback.State == AdUnitInventoryState.Ready, "兜底成功后应就绪.");
-            TestAssert.That(!router.TryPreload() && loader.Requests.Count == 4, "兜底就绪后应复用已有广告.");
+            // 新收益使模型改选基准. 旧推理迟到返回高档, 不能触发高档网络请求.
+            model.Failure.SetResult(AdTier.High);
+            TestAssert.That(loader.Requests.Select(item => item.AdUnitId).SequenceEqual(new[] { "base", "middle", "base" }),
+                "旧分支必须失效, 基准作为两种角色只能发一次请求.");
         }
 
-        /// <summary>直接加载同一目标的失败不能被后来的路由认领, 即使该目标曾通过路由成功加载.</summary>
-        internal static void DirectLoadKeepsItsOwnFailureHandling()
+        /// <summary>退出后已在执行的模型即使返回, 也不能向已释放的平台发请求.</summary>
+        internal static void StoppedPendingInference()
         {
-            // 先通过路由成功加载并消耗一条目标广告. 下一次加载使用同一份库存和同一个平台回调入口.
-            var inventory = new AdInventory();
+            // 延迟首轮模型到会话退出后完成, 只有退出前的基准请求有效.
+            var model = new ControlledModel();
             var loader = new RecordingAdLoader();
-            var preloader = new AdPreloader(inventory, loader);
-            var router = new AdPreloadRouter(preloader, Route);
-            router.TryPreload();
-            preloader.OnAdLoaded(Format, Target);
-            TestAssert.That(inventory.TryGet(Format, Target, out var target) && target.TryReserve(), "应能占用目标广告.");
-            target.ReleaseAfterShow();
-
-            // 直接预加载先取得资格, 路由稍后触发. 平台失败只结束直接请求, 不应执行前一轮或后来路由的兜底.
-            TestAssert.That(preloader.TryPreload(Format, Target), "直接预加载应取得加载资格.");
-            TestAssert.That(!router.TryPreload(), "路由应复用已经发出的目标请求.");
-            preloader.OnAdLoadFailed(Format, Target);
-            TestAssert.That(loader.Requests.Count == 2 && loader.Requests[1] == (Format, Target),
-                "直接预加载失败后平台不应收到兜底请求.");
+            var flow = new AdFlow(Config, loader, new RecordingAdPresenter(), (_, _) => true, model);
+            flow.PreloadOnSdkReady();
+            flow.Dispose();
+            model.First.SetResult(AdTier.High);
+            TestAssert.That(model.Calls == 1 && loader.Requests.Count == 1, "退出后不得展开分支或加载高档.");
         }
 
-        /// <summary>平台在 Load 返回前连续报告两档失败时, 仍应按顺序各加载一次并释放两档库存.</summary>
-        internal static void SynchronousFailuresEndRound()
+        /// <summary>使用真实文件启动两次, 验证各格式历史隔离以及原位覆盖后可以恢复.</summary>
+        internal static void RestoreLocalHistory()
         {
-            // 模拟平台记录每条请求后立即报告失败, 使兜底请求和兜底回调都发生在目标 Load 返回前.
-            var inventory = new AdInventory();
-            var loader = new RecordingAdLoader();
-            var preloader = new AdPreloader(inventory, loader);
-            loader.OnRequest = preloader.OnAdLoadFailed;
-            var router = new AdPreloadRouter(preloader, Route);
+            var directory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+            try
+            {
+                // 首次运行没有历史. 让中档失败后用基准展示, 收益到达后覆盖同一文件.
+                var runtime = new AdDecisionRuntime(directory);
+                var presenter = new RecordingAdPresenter();
+                using (var first = new AdFlow(Config, new RecordingAdLoader(), presenter, (_, _) => true, runtime: runtime))
+                {
+                    first.PreloadOnSdkReady();
+                    first.OnAdLoaded(Format, "base");
+                    first.OnAdLoadFailed(Format, "middle", "no fill");
+                    TestAssert.That(first.TryShowRewarded("fallback", null), "中档失败应可使用基准.");
+                    presenter.Requests[0].OnDisplayed();
+                    presenter.Requests[0].OnRevenuePaid(0.012, "sample", "exact");
+                    presenter.Requests[0].OnAdClosed();
+                }
 
-            // 业务只调用一次. 当调用返回时, 整轮应已结束, 无需补发回调来释放库存.
-            TestAssert.That(router.TryPreload(), "平台同步回调时也应记录已发出的目标请求.");
-            TestAssert.That(loader.Requests.Count == 2 && loader.Requests[0] == (Format, Target) && loader.Requests[1] == (Format, Fallback),
-                "同步失败时平台应依次收到目标和兜底请求.");
-            TestAssert.That(inventory.TryGet(Format, Target, out var target) && target.State == AdUnitInventoryState.Idle,
-                "同步回调结束后目标应空闲.");
-            TestAssert.That(inventory.TryGet(Format, Fallback, out var fallback) && fallback.State == AdUnitInventoryState.Idle,
-                "同步回调结束后兜底应空闲.");
+                // 重新构造环境和模型, 用首轮的真实文件决定新进程的首批请求.
+                var restored = new AdDecisionRuntime(directory);
+                var snapshot = restored.Read(Format);
+                TestAssert.That(snapshot.LastFailedTier == 2 && Math.Abs(snapshot.LastRevenueUsd - 0.012) < 0.000001 && Math.Abs(snapshot.LastEcpm.GetValueOrDefault() - 12) < 0.000001 &&
+                    snapshot.LastPaidTarget == 2 && snapshot.LastPaidTier == 1 && snapshot.LastPaidUnit == "base" &&
+                    snapshot.Network == "sample" && snapshot.Precision == "exact" && restored.Read(AdFormat.INTER) == null,
+                    "文件应保留实际失败、展示收益和归属, 格式间不能串用.");
+                TestAssert.That(snapshot.LastDisplayTarget == 2 && snapshot.LastLoadTarget == 2 &&
+                    snapshot.LastRequestedTier == 2 && !snapshot.LastLoadSucceeded, "历史应能区分失败的中档请求和成功的基准展示.");
+                var loader = new RecordingAdLoader();
+                using var second = new AdFlow(Config, loader, new RecordingAdPresenter(), (_, _) => true, runtime: restored);
+                second.PreloadOnSdkReady();
+                TestAssert.That(loader.Requests.Count == 1 && loader.Requests[0].AdUnitId == "base", "重启后应根据中档失败选基准.");
+            }
+            finally
+            {
+                // 清理本场景写出的单个文件和空目录, 保留其他进程的历史.
+                File.Delete(Path.Combine(directory, Format + ".json"));
+                if (Directory.Exists(directory))
+                {
+                    Directory.Delete(directory);
+                }
+            }
+        }
+
+        /// <summary>基准仍就绪且玩家用掉中档时, 只请求模型选中的中档.</summary>
+        internal static void RefillMiddleWithReadyBase()
+        {
+            // 模型在中档成功后再次选择中档. 先让基准和中档都就绪.
+            var model = new ControlledModel();
+            var loader = new RecordingAdLoader();
+            var presenter = new RecordingAdPresenter();
+            using var flow = new AdFlow(Config, loader, presenter, (_, _) => true, model);
+            model.First.SetResult(AdTier.Middle);
+            flow.PreloadOnSdkReady();
+            flow.OnAdLoaded(Format, "base");
+            flow.OnAdLoaded(Format, "middle");
+            TestAssert.That(flow.TryShowRewarded("reward", null) && presenter.Requests[0].AdUnitId == "middle", "两档就绪应先用中档.");
+
+            // 展示关闭后只缺模型选中的中档. 下次点击可立即取走保留的基准.
+            presenter.Requests[0].OnAdClosed();
+            TestAssert.That(loader.Requests.Select(request => request.AdUnitId).SequenceEqual(new[] { "base", "middle", "middle" }),
+                "基准仍在时只补本轮中档.");
+            TestAssert.That(flow.TryShowRewarded("next", null) && presenter.Requests[1].AdUnitId == "base", "应能复用保留的基准.");
+        }
+
+        /// <summary>中档还有缓存时切到高档, 高档未就绪仍只展示基准, 迟到收益归原会话.</summary>
+        internal static void HighSelectsOnlyHighOrBase()
+        {
+            // 中档在途时先使用基准. 玩家结束本次展示后中档才成功, 模型的成功分支选择高档.
+            var model = new ControlledModel { OnSuccess = AdTier.High };
+            var loader = new RecordingAdLoader();
+            var presenter = new RecordingAdPresenter();
+            var history = new MemoryRuntime();
+            using var flow = new AdFlow(Config, loader, presenter, (_, _) => true, model, history);
+            model.First.SetResult(AdTier.Middle);
+            flow.PreloadOnSdkReady();
+            flow.OnAdLoaded(Format, "base");
+            TestAssert.That(flow.TryShowRewarded("old", null), "中档在途时应可使用基准.");
+            var first = presenter.Requests[0];
+            first.OnAdClosed();
+            flow.OnAdLoaded(Format, "middle");
+            TestAssert.That(loader.Requests[3].AdUnitId == "high", "只有成功分支选高时才应请求高档.");
+
+            // 目前只有中档就绪. 本轮高档和基准均在途, 点击必须立即失败. 基准回调后可立即展示.
+            TestAssert.That(!flow.TryShowRewarded("empty", null), "本轮不应使用遗留的中档.");
+            flow.OnAdLoaded(Format, "base");
+            TestAssert.That(flow.TryShowRewarded("new", null) && presenter.Requests[1].AdUnitId == "base", "高档在途应直接使用基准.");
+            first.OnRevenuePaid(0.009, "network", "exact");
+            TestAssert.That(history.History.LastPaidTarget == 2 && history.History.LastPaidPlacement == "old", "新展示期间迟到收益仍归原展示.");
+        }
+
+        private sealed class ControlledModel : AdTierModel
+        {
+            internal TaskCompletionSource<AdTier> First { get; } = new();
+            internal TaskCompletionSource<AdTier> Failure { get; } = new();
+            internal AdTier OnSuccess { private get; set; } = AdTier.Middle;
+            internal bool DelayFailure { private get; set; }
+            internal int Calls { get; private set; }
+            internal AdTierModelInput LastInput { get; private set; }
+
+            /// <inheritdoc/>
+            public override Task<AdTier> PredictAsync(AdTierModelInput input)
+            {
+                // 首次任务由测试推进. 后续以真实或假设输入生成确定结果, 便于检测错误提交.
+                Calls++;
+                LastInput = input;
+                if (Calls == 1)
+                {
+                    return First.Task;
+                }
+                if (DelayFailure && !input.TargetAvailable && input.LastEcpm.Equals(8d))
+                {
+                    return Failure.Task;
+                }
+                return Task.FromResult(input.TargetAvailable ? OnSuccess : AdTier.Base);
+            }
+        }
+
+        private sealed class MemoryRuntime : IAdDecisionRuntime
+        {
+            public string Device => "test-device";
+            internal AdDecisionHistory History { get; private set; } = new() { LastPaidTier = 1, LastEcpm = 8 };
+            internal int Saves { get; private set; }
+
+            /// <inheritdoc/>
+            public AdDecisionHistory Read(AdFormat format) => History;
+
+            /// <inheritdoc/>
+            public void Save(AdFormat format, AdDecisionHistory history)
+            {
+                // 仅真实事件应保存, 从快照检查目标和实际档位.
+                History = history;
+                Saves++;
+            }
         }
     }
 }
