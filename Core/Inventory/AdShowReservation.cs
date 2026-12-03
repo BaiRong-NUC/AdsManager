@@ -1,5 +1,6 @@
 using System;
 using LSFramework.Ads.Contracts;
+using LSFramework.Ads.Decision.Data;
 using LSFramework.Ads.Routing;
 using LSFramework.Ads.Utils.Logging;
 
@@ -33,34 +34,26 @@ namespace LSFramework.Ads.Inventory
             PreloadRouter = preloadRouter;
         }
 
-        /// <summary>为本次展示从高到低占用首个可用单元.</summary>
-        /// <param name="adUnitId">成功时为实际占用的单元 ID, 各档均不可用时为 null.</param>
-        /// <returns>有单元从 Ready 转为 Reserved 时返回 true.</returns>
-        public bool TryReserveForShow(out string adUnitId)
-        {
-            // 只需要 ID 的调用方和完整展示流程共用同一次选档和占用逻辑.
-            var reserved = TryReserveUnitForShow(out var unit);
-            adUnitId = unit?.AdUnitId;
-            return reserved;
-        }
-
         /// <summary>为展示流程交付实际占用的库存, 供平台回调释放同一实例.</summary>
         /// <param name="unit">本次占用的单元, 无可用库存时为 null.</param>
         /// <returns>已取得目标或兜底的展示占用权时返回 true.</returns>
-        internal bool TryReserveUnitForShow(out AdUnitInventory unit)
+        public bool TryReserveForShow(out AdUnitInventory unit)
         {
-            // 从高档往基准档复核 SDK 库存, 首个可用单元即供本次展示使用.
+            // 只复核已采用的目标. 若未就绪或推理未结束, 立即尝试基准库存.
             var ids = this._route.AdUnitIds;
-            for (var level = ids.Count - 1; level >= 0; level--)
+            var target = PreloadRouter.Target;
+            if (target.HasValue && (int)target.Value > 1 && TryReserveUnit(ids[(int)target.Value - 1], out unit))
             {
-                if (TryReserveUnit(ids[level], out unit))
-                {
-                    return true;
-                }
+                // 直接加载的就绪库存也可命中成功分支, 保留其原加载统计.
+                PreloadRouter.Decision.Resolve(true);
+                return true;
             }
-
-            unit = null;
-            return false;
+            var reserved = TryReserveUnit(ids[0], out unit);
+            if (reserved && target == AdTier.Base)
+            {
+                PreloadRouter.Decision.Resolve(true);
+            }
+            return reserved;
         }
 
         /// <summary>复核指定单元的平台状态, 仅在库存仍允许占用时交付 ID.</summary>

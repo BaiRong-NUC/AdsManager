@@ -62,6 +62,7 @@ namespace LSFramework.Ads.Adapters.Ads.Simulated
             }
 
             // 保留本次会话, 发奖后仍由核心持有全屏权, 下一次调度才模拟关闭.
+            session.OnDisplayed();
             AdsLog.Info($"模拟展示, format={session.Format}, adUnitId={session.AdUnitId}, placement={session.Placement}.");
             Post(() =>
             {

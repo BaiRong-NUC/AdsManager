@@ -21,24 +21,17 @@ namespace LSFramework.Ads.Flow
             this._presenter = presenter ?? throw new ArgumentNullException(nameof(presenter));
         }
 
-        /// <summary>申请全屏展示, 优先占用目标单元, 目标不可用时尝试兜底单元.</summary>
-        /// <param name="reservation">该入口绑定的格式、单元配置和平台就绪查询.</param>
-        /// <param name="placement">调用方提供的广告版位标识, 随本次展示传给平台.</param>
-        /// <param name="onReward">平台确认本次激励奖励后通知调用方的回调, 可为空.</param>
-        /// <returns>平台 Show 正常返回时为 true, 全屏忙、无可用库存或 Show 抛错时为 false.</returns>
-        public bool TryShow(AdShowReservation reservation, string placement, Action onReward = null)
-        {
-            // 只关心奖励的调用方继续使用原入口.
-            return TryShow(reservation, placement, onReward, null);
-        }
-
         /// <summary>绑定一次展示的奖励与结束通知, 再调用平台展示.</summary>
         /// <param name="reservation">该入口使用的单元配置和就绪查询.</param>
         /// <param name="placement">调用方提供的广告版位标识.</param>
         /// <param name="onReward">收到激励奖励时执行一次, 可为空.</param>
         /// <param name="onClose">请求被拦截、广告关闭或展示失败时执行一次, 可为空.</param>
         /// <returns>平台 Show 正常返回时为 true, 被拦截或调用失败时为 false.</returns>
-        public bool TryShow(AdShowReservation reservation, string placement, Action onReward, Action onClose)
+        public bool TryShow(
+            AdShowReservation reservation,
+            string placement,
+            Action onReward = null,
+            Action onClose = null)
         {
             // 各版位和格式共用全屏展示权, 已有请求占用时直接结束本次请求.
             if (IsFullScreenBusy)
@@ -59,11 +52,13 @@ namespace LSFramework.Ads.Flow
             }
 
             // 查询 SDK 就绪状态也可能同步重入. 选档期间先拦住其他入口, 两档都不可用时立即放行下次请求.
+            // 将点击时的决策绑定到本次会话. 后续平台查询或占用可能推进下一轮.
+            var selected = reservation.PreloadRouter.Target;
             AdUnitInventory unit;
             this._isReserving = true;
             try
             {
-                reservation.TryReserveUnitForShow(out unit);
+                reservation.TryReserveForShow(out unit);
             }
             finally
             {
@@ -79,7 +74,7 @@ namespace LSFramework.Ads.Flow
             }
 
             // 在同一调度线程上先绑定实际单元再调用平台, 同步和迟到事件都由原会话处理.
-            var session = new AdShowSession(unit, placement, onReward, onClose, reservation.PreloadRouter);
+            var session = new AdShowSession(unit, placement, onReward, onClose, reservation.PreloadRouter, selected);
             this._currentShow = session;
             try
             {

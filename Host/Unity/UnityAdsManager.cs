@@ -2,10 +2,10 @@ using System;
 using System.Threading;
 #if UNITY_5_3_OR_NEWER
 using LSFramework.Ads.Adapters.Ads.Unity.Max;
+using LSFramework.Ads.Adapters.Runtime.Decision;
 #else
 using LSFramework.Ads.Adapters.Ads.Simulated;
 #endif
-using LSFramework.Ads.Configuration;
 using LSFramework.Ads.Flow;
 using LSFramework.Ads.Utils.Logging;
 
@@ -16,32 +16,15 @@ namespace LSFramework.Ads.Host.Unity
     {
         internal AdFlowConfig FlowConfig { get; }
 
-        /// <summary>按格式设置从基准到高档的单元, 省略的格式停用.</summary>
+        /// <summary>分别配置激励和插屏, 省略单元或传入空数组时停用对应格式.</summary>
         /// <param name="rewardedIds">激励单元数组, 下标 0 为基准.</param>
         /// <param name="interstitialIds">插屏单元数组, 下标 0 为基准.</param>
-        public AdsConfig(string[] rewardedIds = null, string[] interstitialIds = null)
-            : this(rewardedIds, interstitialIds, AdStartupPreloadMode.HighestOnly, AdStartupPreloadMode.HighestOnly)
-        {
-        }
-
-        /// <summary>为已启用的格式分别指定首轮档位组合.</summary>
-        /// <param name="rewardedIds">激励单元数组, 下标 0 为基准.</param>
-        /// <param name="interstitialIds">插屏单元数组, 下标 0 为基准.</param>
-        /// <param name="rewardedStartupMode">激励启动模式.</param>
-        /// <param name="interstitialStartupMode">插屏启动模式.</param>
-        /// <example><code>
-        /// UnityAdsManager.Configure(new AdsConfig(rewardedIds, interstitialIds,
-        ///     rewardedStartupMode: AdStartupPreloadMode.BaseAndHighest,
-        ///     interstitialStartupMode: AdStartupPreloadMode.HighestOnly));
-        /// </code></example>
         public AdsConfig(
-            string[] rewardedIds,
-            string[] interstitialIds,
-            AdStartupPreloadMode rewardedStartupMode,
-            AdStartupPreloadMode interstitialStartupMode)
+            string[] rewardedIds = null,
+            string[] interstitialIds = null)
         {
             // 启用条件和各档 ID 的校验统一由核心配置处理.
-            FlowConfig = new AdFlowConfig(rewardedIds, interstitialIds, rewardedStartupMode, interstitialStartupMode);
+            FlowConfig = new AdFlowConfig(rewardedIds, interstitialIds);
         }
     }
 
@@ -52,6 +35,7 @@ namespace LSFramework.Ads.Host.Unity
         private static AdFlow _flow;
 #if UNITY_5_3_OR_NEWER
         private static MaxFullScreenPlatform _platform;
+        private static AdFlow _pendingFlow;
 #endif
 
         /// <summary>在 Init 前保存游戏配置, 初始化后继续使用该次运行绑定的路由.</summary>
@@ -90,7 +74,8 @@ namespace LSFramework.Ads.Host.Unity
             _platform = new MaxFullScreenPlatform();
             try
             {
-                var flow = new AdFlow(_config.FlowConfig, _platform, _platform, _platform.IsReady);
+                var flow = new AdFlow(_config.FlowConfig, _platform, _platform, _platform.IsReady, runtime: new AdDecisionRuntime());
+                _pendingFlow = flow;
                 UnityEngine.Application.quitting += ResetForPlayMode;
                 // 空配置视为初始化完成, 游戏可正常调用两个入口, 无需启动 MAX.
                 if (!_config.FlowConfig.HasEnabledFormats)
@@ -137,19 +122,17 @@ namespace LSFramework.Ads.Host.Unity
         }
 
         /// <summary>进入关卡时尝试预加载激励, 已在途或就绪时复用原库存.</summary>
-        /// <param name="level">目标档位, 省略时使用最高档.</param>
         /// <returns>此次实际发出新加载请求时为 true.</returns>
-        public static bool TryPreloadRewarded(int? level = null)
+        public static bool TryPreloadRewarded()
         {
-            return _flow != null && _flow.TryPreloadRewarded(level);
+            return _flow != null && _flow.TryPreloadRewarded();
         }
 
         /// <summary>在游戏主线程请求插屏预加载.</summary>
-        /// <param name="level">目标档位, 省略时使用最高档.</param>
         /// <returns>实际发出新加载请求时为 true.</returns>
-        public static bool TryPreloadInterstitial(int? level = null)
+        public static bool TryPreloadInterstitial()
         {
-            return _flow != null && _flow.TryPreloadInterstitial(level);
+            return _flow != null && _flow.TryPreloadInterstitial();
         }
 
         /// <summary>在指定版位申请展示插屏.</summary>
@@ -206,6 +189,8 @@ namespace LSFramework.Ads.Host.Unity
         private static void ReleasePlatform()
         {
             UnityEngine.Application.quitting -= ResetForPlayMode;
+            _pendingFlow?.Dispose();
+            _pendingFlow = null;
             _platform?.Dispose();
             _platform = null;
         }

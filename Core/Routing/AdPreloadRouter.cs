@@ -1,145 +1,150 @@
 using System;
-using LSFramework.Ads.Configuration;
 using LSFramework.Ads.Contracts;
+using LSFramework.Ads.Decision;
+using LSFramework.Ads.Decision.Data;
 using LSFramework.Ads.Inventory;
 using LSFramework.Ads.Utils.Logging;
 
 namespace LSFramework.Ads.Routing
 {
-    /// <summary>为一种广告格式安排启动预加载、业务选档及目标失败后的基准档请求.</summary>
+    /// <summary>按本轮决策和基准分别备货, 候选档位不会进入库存.</summary>
     public sealed class AdPreloadRouter
     {
         private readonly AdPreloader _preloader;
         private readonly AdUnitRoute _route;
-        private bool _startupPreloadStarted;
+        private readonly AdDecision _decision;
+        private bool _ready;
+        private bool _stopped;
+        internal AdTier? Target => this._decision.Target;
+        internal AdDecision Decision => this._decision;
+        internal string BaseId => this._route.AdUnitIds[0];
 
-        /// <summary>为该路由创建展示入口, 展示与关闭后的预加载共用同一份库存和选档配置.</summary>
-        /// <param name="isReady">按格式和单元 ID 查询平台是否仍持有广告.</param>
-        /// <returns>绑定到当前路由的展示占用入口.</returns>
+        /// <summary>初始化同格式的决策, 在平台就绪前只进行推理.</summary>
+        /// <param name="preloader">按单元去重的加载器.</param>
+        /// <param name="route">本格式的单元映射.</param>
+        /// <param name="model">本地或异步模型.</param>
+        /// <param name="runtime">设备与历史来源.</param>
+        public AdPreloadRouter(AdPreloader preloader, AdUnitRoute route, AdTierModel model = null, IAdDecisionRuntime runtime = null)
+        {
+            this._preloader = preloader ?? throw new ArgumentNullException(nameof(preloader));
+            this._route = route ?? throw new ArgumentNullException(nameof(route));
+            this._decision = new AdDecision(route.Format, route.AdUnitIds.Count, model ?? new AdTierModel(), runtime, OnTargetChanged);
+            this._decision.Start();
+        }
+
+        /// <summary>绑定展示入口和平台就绪复核.</summary>
+        /// <param name="isReady">平台按格式与单元判断就绪.</param>
+        /// <returns>只检查本轮目标和基准的展示入口.</returns>
         public AdShowReservation CreateShowReservation(Func<AdFormat, string, bool> isReady)
         {
-            // 统一从预加载器取得库存, 避免展示释放的单元与下一轮加载检查的单元不一致.
             return new AdShowReservation(this._preloader.Inventory, this._route, isReady, this);
         }
 
-        /// <summary>使用与展示占用共用的单元配置创建预加载路由.</summary>
-        /// <param name="preloader">发出请求并接收回调的预加载器.</param>
-        /// <param name="route">本格式的目标和兜底配置.</param>
-        public AdPreloadRouter(AdPreloader preloader, AdUnitRoute route)
-        {
-            // 保存共享配置和预加载入口, 后续目标失败回调使用同一路由中的兜底 ID.
-            this._preloader = preloader ?? throw new ArgumentNullException(nameof(preloader));
-            this._route = route ?? throw new ArgumentNullException(nameof(route));
-        }
-
-        /// <summary>SDK 首次就绪时按配置安排本格式的首轮加载.</summary>
+        /// <summary>SDK 首次就绪时开始补货, 重复通知不重开加载.</summary>
         internal void PreloadOnStartup()
         {
-            // 平台可能同步回调. 先标记已启动, 后续就绪通知不能重开本轮.
-            if (this._startupPreloadStarted)
+            if (!this._ready)
+            {
+                TryPreload();
+            }
+        }
+
+        /// <summary>业务或 SDK 就绪后补齐两个单元. 同一单元只发一次请求.</summary>
+        /// <returns>实际发出了新的广告请求时返回 true.</returns>
+        public bool TryPreload()
+        {
+            if (this._stopped)
+            {
+                return false;
+            }
+            this._ready = true;
+            var target = Target;
+            var requested = Ensure(AdTier.Base);
+            // 基准可能在 Load 内同步回调并切换目标, 此时新目标由采用回调负责.
+            if (target.HasValue && target == Target && target != AdTier.Base)
+            {
+                requested |= Ensure(target.Value);
+            }
+            return requested;
+        }
+
+        /// <summary>展示结束后采用命中分支, 推理尚未完成时只补基准.</summary>
+        internal void Refill()
+        {
+            if (this._stopped)
             {
                 return;
             }
-
-            this._startupPreloadStarted = true;
-
-            // 双档分别按 ID 取得库存, 基准在途时仍可请求最高档. 单档只走下面的最高档请求.
-            var highest = this._route.HighestLevel;
-            if (this._route.StartupMode == AdStartupPreloadMode.BaseAndHighest && highest > 0)
+            this._ready = true;
+            this._decision.Advance();
+            // 已采用的目标由 OnTargetChanged 补货. 等候在途目标时独立检查基准.
+            if (Target == null || this._decision.WaitingForOutcome)
             {
-                PreloadStartupLevel(0);
-            }
-
-            PreloadStartupLevel(highest);
-        }
-
-        /// <summary>独立启动一个档位, 某个单元同步抛错后其余首轮请求仍可继续.</summary>
-        /// <param name="level">已由路由选定的档位下标.</param>
-        private void PreloadStartupLevel(int level)
-        {
-            try
-            {
-                // 只有多档配置才会单独启动基准. 平台同步返回前将此来源交给本次加载.
-                TryPreloadLevel(level, isStartupBaseLoad: level == 0 && this._route.HighestLevel > 0);
-            }
-            catch (Exception exception)
-            {
-                // 预加载器已释放失败单元, 此次启动继续处理其他单元, 之后业务可再次预加载.
-                AdsLog.Warn($"首轮预加载中断, format={this._route.Format}, adUnitId={this._route.AdUnitIds[level]}. {exception}");
+                Ensure(AdTier.Base);
             }
         }
 
-        /// <summary>展示结束后按默认目标档补货.</summary>
-        /// <param name="closedAdUnitId">刚消耗的单元 ID.</param>
-        internal void Refill(string closedAdUnitId)
+        /// <summary>退出宿主后停止投递, 即使模型稍后才返回也不会触发平台加载.</summary>
+        internal void Stop()
         {
-            // 业务关闭回调已执行完毕, 重新检查所有档位以复用它刚发出的请求.
-            TryPreload(null, closedAdUnitId);
+            this._stopped = true;
+            this._decision.Stop();
         }
 
-        /// <summary>复用本格式的库存或在途请求, 否则加载目标档.</summary>
-        /// <param name="level">目标档位, null 表示最高档.</param>
-        /// <returns>发出新的目标请求时为 true.</returns>
-        public bool TryPreload(int? level = null)
+        /// <summary>正式采用新目标后复用已就绪库存, 或者补齐缺少的单元.</summary>
+        private void OnTargetChanged()
         {
-            return TryPreload(level, null);
-        }
-
-        /// <summary>核对同格式库存, 最高档关闭后可保留低档就绪库存或仍在途的启动基准.</summary>
-        /// <param name="level">目标档位, null 表示最高档.</param>
-        /// <param name="closedAdUnitId">刚消耗的单元 ID, 普通请求传 null.</param>
-        /// <returns>实际开始新的目标加载时为 true.</returns>
-        private bool TryPreload(int? level, string closedAdUnitId)
-        {
-            // 按本格式的档数验证下标. 单档配置的默认目标就是基准档.
-            var ids = this._route.AdUnitIds;
-            var target = level ?? this._route.HighestLevel;
-            if (target < 0 || target >= ids.Count)
+            if (!this._ready || this._stopped)
             {
-                throw new ArgumentOutOfRangeException(nameof(level), level, "目标档位超出配置范围.");
+                return;
             }
+            TryPreload();
+        }
 
-            // 未登记或空闲的单元无需复用. 业务预加载与关闭补库都逐档检查同一份库存.
-            foreach (var id in ids)
+        /// <summary>映射档位并登记真实请求的结果回调, 仅向空闲单元发出请求.</summary>
+        /// <param name="tier">本次检查的实际档位.</param>
+        /// <returns>本次发起了新请求时返回 true.</returns>
+        private bool Ensure(AdTier tier)
+        {
+            var id = this._route.AdUnitIds[(int)tier - 1];
+            var format = this._route.Format;
+            if (this._preloader.Inventory.TryGet(format, id, out var unit) && unit.State != AdUnitInventoryState.Idle)
             {
-                if (!this._preloader.Inventory.TryGet(this._route.Format, id, out var unit) || unit.State == AdUnitInventoryState.Idle)
+                // 缓存可用可以确定成功分支, 但不能再记录一次加载成功.
+                if (tier == Target && unit.State == AdUnitInventoryState.Ready)
                 {
-                    continue;
+                    this._decision.Resolve(true);
                 }
-
-                // 刚消耗最高档时保留低档就绪库存. 仍在加载的单元里只有原启动基准享有同样的并行补库规则.
-                if (closedAdUnitId == ids[target] && id != closedAdUnitId &&
-                    (unit.State == AdUnitInventoryState.Ready || unit.IsStartupBaseLoad))
-                {
-                    continue;
-                }
-
                 return false;
             }
 
-            return TryPreloadLevel(target);
-        }
-
-        /// <summary>按具体 ID 请求单元, 只有非基准档才绑定失败后的兜底处理.</summary>
-        /// <param name="target">已验证范围的目标档位.</param>
-        /// <param name="isStartupBaseLoad">是否由双档启动单独请求基准档.</param>
-        /// <returns>实际向平台发出新的请求时为 true.</returns>
-        private bool TryPreloadLevel(int target, bool isStartupBaseLoad = false)
-        {
-            // 基准档失败即结束本次请求. 高档失败时由同一个预加载器复用或加载基准档.
-            var ids = this._route.AdUnitIds;
-            if (target == 0)
+            // 将发单时的决策随请求一起保留, 迟到回调仍归到实际请求的单元.
+            var selected = Target;
+            if (tier == selected)
             {
-                return this._preloader.TryPreload(this._route.Format, ids[0], null, isStartupBaseLoad);
+                this._decision.BeginTargetRetry();
             }
-
-            return this._preloader.TryPreload(this._route.Format, ids[target], PreloadBase);
-        }
-
-        /// <summary>目标加载失败时尝试加载基准档.</summary>
-        private void PreloadBase()
-        {
-            this._preloader.TryPreload(this._route.Format, this._route.AdUnitIds[0]);
+            try
+            {
+                return this._preloader.TryPreload(format, id, (success, reason) =>
+                {
+                    if (this._stopped)
+                    {
+                        return;
+                    }
+                    AdsLog.Info($"加载反馈, format={format}, target={selected}, tier={tier}, id={id}, success={success}, reason={reason}.");
+                    this._decision.RecordLoad(selected, tier, success, reason);
+                    if (tier == Target)
+                    {
+                        this._decision.Resolve(success);
+                    }
+                });
+            }
+            catch (Exception exception)
+            {
+                AdsLog.Warn($"单元发单中断, format={format}, id={id}, 继续检查其他档位. {exception}");
+                return false;
+            }
         }
     }
 }

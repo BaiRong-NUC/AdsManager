@@ -34,10 +34,9 @@ namespace LSFramework.Ads.Inventory
         /// <summary>发起单元预加载, 并为此次实际发出的请求登记失败处理.</summary>
         /// <param name="format">要预加载的广告格式.</param>
         /// <param name="adUnitId">要预加载的广告单元 ID.</param>
-        /// <param name="onLoadFailed">平台明确报告本次请求失败时执行一次, 传 null 表示仅释放库存.</param>
-        /// <param name="isStartupBaseLoad">本次是否为双档启动时与最高档并行的基准请求.</param>
+        /// <param name="completed">结束后报告成功或失败及原因, 仅对本次受理的请求调用.</param>
         /// <returns>本次已向平台发出请求时返回 true, 已有库存阻止请求时返回 false.</returns>
-        internal bool TryPreload(AdFormat format, string adUnitId, Action onLoadFailed, bool isStartupBaseLoad = false)
+        internal bool TryPreload(AdFormat format, string adUnitId, Action<bool, string> completed)
         {
             // 先在共享库存中取得加载资格. 同一单元再次进入这里时会看到已有状态, 避免多发平台请求.
             var unit = this._inventory.GetOrCreate(format, adUnitId);
@@ -47,8 +46,7 @@ namespace LSFramework.Ads.Inventory
             }
 
             // 只为实际取得加载资格的请求登记策略和来源, 且先于平台可能同步返回的结果.
-            unit.LoadFailureHandler = onLoadFailed;
-            unit.IsStartupBaseLoad = isStartupBaseLoad;
+            unit.LoadCompleted = completed;
 
             // 调用平台前单元已进入 Loading, 即使适配器在 Load 内同步回调, 也能找到这次在途请求.
             try
@@ -58,7 +56,11 @@ namespace LSFramework.Ads.Inventory
             catch (Exception exception)
             {
                 // 请求未能发出, 无平台回调可等待. 恢复库存后交由调用方处理原异常.
-                unit.MarkLoadFailed();
+                if (unit.State == AdUnitInventoryState.Loading && unit.LoadCompleted == completed)
+                {
+                    unit.MarkLoadFailed();
+                    completed?.Invoke(false, exception.Message);
+                }
                 AdsLog.Error($"预加载请求未能发出, format={format}, adUnitId={adUnitId}, 库存状态={unit.State}. {exception}");
                 throw;
             }
@@ -74,14 +76,17 @@ namespace LSFramework.Ads.Inventory
             if (TryGetLoadingUnit(format, adUnitId, nameof(OnAdLoaded), out var unit))
             {
                 // 成功后关闭本次请求的失败处理, 此单元后续再次加载时会使用当时的策略.
+                var completed = unit.LoadCompleted;
                 unit.MarkLoaded();
+                completed?.Invoke(true, null);
             }
         }
 
         /// <summary>平台明确报告加载失败时释放对应的在途请求. 业务等待超时仍需等待平台结果.</summary>
         /// <param name="format">平台回传的广告格式.</param>
         /// <param name="adUnitId">平台回传的广告单元 ID.</param>
-        public void OnAdLoadFailed(AdFormat format, string adUnitId)
+        /// <param name="reason">平台回传的失败原因.</param>
+        public void OnAdLoadFailed(AdFormat format, string adUnitId, string reason = null)
         {
             // 迟到或归属不明的失败回调不能释放库存, 也不能触发策略.
             if (!TryGetLoadingUnit(format, adUnitId, nameof(OnAdLoadFailed), out var unit))
@@ -90,10 +95,10 @@ namespace LSFramework.Ads.Inventory
             }
 
             // 取出本次失败处理, 再释放库存并清除其绑定, 这样同步发起下一次加载也不会重复执行旧策略.
-            var onLoadFailed = unit.LoadFailureHandler;
+            var completed = unit.LoadCompleted;
             unit.MarkLoadFailed();
             AdsLog.Warn($"平台报告加载失败, format={format}, adUnitId={adUnitId}, 库存已恢复空闲.");
-            onLoadFailed?.Invoke();
+            completed?.Invoke(false, reason);
         }
 
         /// <summary>按平台回调查找在途请求, 记录并忽略无法与在途请求对应的回调.</summary>
