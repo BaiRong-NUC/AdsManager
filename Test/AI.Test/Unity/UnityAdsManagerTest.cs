@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading;
+using LSFramework.Ads.Configuration;
 using LSFramework.Ads.Host.Unity;
 using LSFramework.Ads.Tests.Support;
 
@@ -23,14 +24,23 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
                 Action close = () => closes++;
                 Action reward = () => rewards++;
                 TestAssert.That(!UnityAdsManager.TryShowRewarded("revive", reward, close) && closes == 1, "未初始化应结束点击.");
-                UnityAdsManager.Configure(new AdsConfig(rewardedIds: new[] { "test-fallback", "test-target" }));
+                UnityAdsManager.Configure(new AdsConfig(
+                    rewardedIds: new[] { "test-fallback", "test-target" },
+                    interstitialIds: new[] { "inter-base", "inter-target" },
+                    rewardedStartupMode: AdStartupPreloadMode.BaseAndHighest,
+                    interstitialStartupMode: AdStartupPreloadMode.HighestOnly));
                 TestAssert.That(UnityAdsManager.Init() && UnityAdsManager.Init(), "重复初始化应复用已启动的宿主.");
+                TestAssert.That(context.PendingCount == 3, "宿主首轮应安排两个激励单元及一个插屏单元.");
                 TestAssert.That(!UnityAdsManager.TryPreloadRewarded(), "首轮在途应合并重复预加载.");
                 TestAssert.That(!UnityAdsManager.TryShowRewarded("revive", reward, close) && closes == 2, "尚未就绪应立即结束点击.");
 
-                // 投递首次加载后发起展示. 奖励先到, 关闭前的再次点击仍需立即结束且不能发奖.
+                // 按入队顺序投递激励基准、激励最高档和插屏最高档的加载结果, 再展示已就绪的激励.
+                context.Advance();
+                context.Advance();
                 context.Advance();
                 TestAssert.That(UnityAdsManager.TryShowRewarded("revive", reward, close) && rewards == 0, "开始展示时应继续等候奖励.");
+
+                // 奖励先到, 关闭前的再次点击仍需立即结束且不能发奖.
                 context.Advance();
                 TestAssert.That(rewards == 1 && closes == 2, "发奖后仍应等待本次展示关闭.");
                 TestAssert.That(!UnityAdsManager.TryShowRewarded("again", reward, close) && closes == 3, "展示中重复点击应独立结束.");
@@ -54,6 +64,9 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
         private sealed class GameContext : SynchronizationContext
         {
             private readonly Queue<Action> _pending = new();
+
+            /// <summary>等待主线程处理的模拟平台事件数.</summary>
+            internal int PendingCount => this._pending.Count;
 
             /// <summary>记录一次异步投递, 等待测试推进主线程.</summary>
             /// <param name="d">要执行的回调.</param>

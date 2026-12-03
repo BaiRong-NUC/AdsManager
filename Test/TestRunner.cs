@@ -40,6 +40,10 @@ namespace LSFramework.Ads.Tests
             Run("插屏与激励", AdFlowTest.InterstitialFailureReleasesRewarded);
             Run("可选格式与档位", AdFlowTest.OptionalFormatsAndLevels);
 
+            // 从 SDK 就绪入口核对分格式档位、失败降级和单档去重.
+            Run("启动预加载", AdFlowTest.StartupModesFollowEachFormat);
+            Run("启动预加载", AdFlowTest.SingleTierStartupIsRequestedOnce);
+
             // 从游戏公开入口逐步推进模拟平台, 核对未就绪点击和奖励前后的结束通知.
             Run("Unity 接入", UnityAdsManagerTest.ReviveOnMainThread);
         }

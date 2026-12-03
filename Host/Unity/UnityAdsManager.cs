@@ -5,6 +5,7 @@ using LSFramework.Ads.Adapters.Ads.Unity.Max;
 #else
 using LSFramework.Ads.Adapters.Ads.Simulated;
 #endif
+using LSFramework.Ads.Configuration;
 using LSFramework.Ads.Flow;
 using LSFramework.Ads.Utils.Logging;
 
@@ -18,10 +19,29 @@ namespace LSFramework.Ads.Host.Unity
         /// <summary>按格式设置从基准到高档的单元, 省略的格式停用.</summary>
         /// <param name="rewardedIds">激励单元数组, 下标 0 为基准.</param>
         /// <param name="interstitialIds">插屏单元数组, 下标 0 为基准.</param>
-        public AdsConfig(string[] rewardedIds = null, string[] interstitialIds = null)
+        public AdsConfig(string[] rewardedIds, string[] interstitialIds)
+            : this(rewardedIds, interstitialIds, rewardedStartupMode: AdStartupPreloadMode.HighestOnly)
+        {
+        }
+
+        /// <summary>为已启用的格式分别选择首轮档位, 省略模式时仅请求最高档.</summary>
+        /// <param name="rewardedIds">激励单元数组, 下标 0 为基准.</param>
+        /// <param name="interstitialIds">插屏单元数组, 下标 0 为基准.</param>
+        /// <param name="rewardedStartupMode">激励启动模式.</param>
+        /// <param name="interstitialStartupMode">插屏启动模式.</param>
+        /// <example><code>
+        /// UnityAdsManager.Configure(new AdsConfig(rewardedIds, interstitialIds,
+        ///     rewardedStartupMode: AdStartupPreloadMode.BaseAndHighest,
+        ///     interstitialStartupMode: AdStartupPreloadMode.HighestOnly));
+        /// </code></example>
+        public AdsConfig(
+            string[] rewardedIds = null,
+            string[] interstitialIds = null,
+            AdStartupPreloadMode rewardedStartupMode = AdStartupPreloadMode.HighestOnly,
+            AdStartupPreloadMode interstitialStartupMode = AdStartupPreloadMode.HighestOnly)
         {
             // 启用条件和各档 ID 的校验统一由核心配置处理.
-            FlowConfig = new AdFlowConfig(rewardedIds, interstitialIds);
+            FlowConfig = new AdFlowConfig(rewardedIds, interstitialIds, rewardedStartupMode, interstitialStartupMode);
         }
     }
 
@@ -113,23 +133,7 @@ namespace LSFramework.Ads.Host.Unity
         {
             // 先发布就绪状态. 某个格式同步加载失败时, 另一个格式仍可独立预加载.
             _flow = flow;
-            try
-            {
-                flow.TryPreloadRewarded();
-            }
-            catch (Exception exception)
-            {
-                AdsLog.Warn($"激励首轮预加载中断, 后续可重试. {exception}");
-            }
-
-            try
-            {
-                flow.TryPreloadInterstitial();
-            }
-            catch (Exception exception)
-            {
-                AdsLog.Warn($"插屏首轮预加载中断, 后续可重试. {exception}");
-            }
+            flow.PreloadOnSdkReady();
         }
 
         /// <summary>进入关卡时尝试预加载激励, 已在途或就绪时复用原库存.</summary>

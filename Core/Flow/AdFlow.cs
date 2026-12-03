@@ -50,6 +50,14 @@ namespace LSFramework.Ads.Flow
             }
         }
 
+        /// <summary>平台 SDK 就绪时, 分别启动已配置格式的首轮预加载. 重复通知只处理一次.</summary>
+        public void PreloadOnSdkReady()
+        {
+            // 仅启用的格式拥有路由, 各路由自行处理本格式的启动档位和加载异常.
+            this._rewardedRouter?.PreloadOnStartup();
+            this._interstitialRouter?.PreloadOnStartup();
+        }
+
         /// <summary>请求准备激励广告, 由路由决定本轮是否发起加载及选用哪个单元.</summary>
         /// <param name="level">目标档位, 省略时使用最高档.</param>
         /// <returns>发出新的目标加载请求时为 true, 复用在途请求或库存时为 false.</returns>

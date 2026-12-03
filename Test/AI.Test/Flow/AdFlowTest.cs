@@ -1,3 +1,4 @@
+using LSFramework.Ads.Configuration;
 using LSFramework.Ads.Contracts;
 using LSFramework.Ads.Flow;
 using LSFramework.Ads.Tests.AI.Test.Preload;
@@ -7,6 +8,62 @@ namespace LSFramework.Ads.Tests.AI.Test.Flow
 {
     internal static class AdFlowTest
     {
+        /// <summary>SDK 就绪时按格式启动, 随后由原有的失败、展示及补货流程接管.</summary>
+        internal static void StartupModesFollowEachFormat()
+        {
+            // 建立三档激励和两档插屏. 先验证构造流程本身不会提前请求广告.
+            var loader = new RecordingAdLoader();
+            var presenter = new RecordingAdPresenter();
+            var config = new AdFlowConfig(
+                new[] { "rv-base", "rv-middle", "rv-high" },
+                new[] { "inter-base", "inter-high" },
+                rewardedStartupMode: AdStartupPreloadMode.BaseAndHighest,
+                interstitialStartupMode: AdStartupPreloadMode.HighestOnly);
+            var flow = new AdFlow(config, loader, presenter, (_, _) => true);
+            TestAssert.That(loader.Requests.Count == 0, "SDK 就绪前不能启动加载.");
+
+            // 就绪后激励同时持有首尾两个请求, 插屏只有最高档. 普通指定档位仍合并到在途库存.
+            flow.PreloadOnSdkReady();
+            TestAssert.That(loader.Requests.Count == 3 &&
+                loader.Requests[0] == (AdFormat.REWARDED, "rv-base") &&
+                loader.Requests[1] == (AdFormat.REWARDED, "rv-high") &&
+                loader.Requests[2] == (AdFormat.INTER, "inter-high"), "首轮应分别使用各格式配置的档位.");
+            TestAssert.That(!flow.TryPreloadRewarded(1), "基准和最高在途时应合并普通请求.");
+
+            // 两种最高档依次失败. 激励复用在途基准, 插屏此时才需要实际加载自己的基准.
+            flow.OnAdLoadFailed(AdFormat.REWARDED, "rv-high");
+            flow.OnAdLoadFailed(AdFormat.INTER, "inter-high");
+            TestAssert.That(loader.Requests.Count == 4 && loader.Requests[3] == (AdFormat.INTER, "inter-base"),
+                "最高档失败后只能新增缺少的插屏基准请求.");
+
+            // 激励基准就绪并展示后关闭. 补货仍只请求最高档, 重复就绪通知也不能重开首轮.
+            flow.OnAdLoaded(AdFormat.REWARDED, "rv-base");
+            TestAssert.That(flow.TryShowRewarded("reward", null) && presenter.Requests[0].AdUnitId == "rv-base",
+                "最高档失败后应能展示已就绪的基准档.");
+            presenter.Requests[0].OnAdClosed();
+            flow.PreloadOnSdkReady();
+            TestAssert.That(loader.Requests.Count == 5 && loader.Requests[4] == (AdFormat.REWARDED, "rv-high"),
+                "关闭补货和重复就绪通知不能再安排启动双档.");
+        }
+
+        /// <summary>单档同步失败时只请求一次, 停用的格式不参与启动.</summary>
+        internal static void SingleTierStartupIsRequestedOnce()
+        {
+            // 只启用插屏并选择双档策略, 让记录器在 Load 内同步报告失败, 使库存马上恢复空闲.
+            var loader = new RecordingAdLoader();
+            var config = new AdFlowConfig(
+                interstitialIds: new[] { "only" },
+                interstitialStartupMode: AdStartupPreloadMode.BaseAndHighest);
+            var flow = new AdFlow(config, loader, new RecordingAdPresenter(), (_, _) => true);
+            loader.OnRequest = flow.OnAdLoadFailed;
+
+            // 基准与最高档重合. 即使首次 Load 返回时已空闲, 同一轮和重复就绪通知都不能重发.
+            flow.PreloadOnSdkReady();
+            flow.PreloadOnSdkReady();
+            TestAssert.That(loader.Requests.Count == 1 && loader.Requests[0] == (AdFormat.INTER, "only"),
+                "单档应仅请求一次, 停用的激励不能请求.");
+        }
+
         /// <summary>未启用的格式立即结束展示, 单独启用的插屏可以按数组下标加载.</summary>
         internal static void OptionalFormatsAndLevels()
         {
@@ -105,8 +162,8 @@ namespace LSFramework.Ads.Tests.AI.Test.Flow
                 presenter,
                 (format, id) => format == AdFormat.REWARDED && id == fallback);
 
-            // 发起首轮加载, 在目标回调前再请求一次, 平台应只收到目标单元的一条指令.
-            TestAssert.That(flow.TryPreloadRewarded(), "首次预加载应发出目标请求.");
+            // 旧配置未指定启动模式. SDK 就绪后再发起普通预加载, 平台应只收到一条最高档指令.
+            flow.PreloadOnSdkReady();
             TestAssert.That(!flow.TryPreloadRewarded(), "目标在途时应合并重复请求.");
             TestAssert.That(loader.Requests.Count == 1 && loader.Requests[0] == (AdFormat.REWARDED, target),
                 "目标失败前只应加载激励目标单元.");
