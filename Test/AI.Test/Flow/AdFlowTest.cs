@@ -46,13 +46,87 @@ namespace LSFramework.Ads.Tests.AI.Test.Flow
                 "关闭补货和重复就绪通知不能再安排启动双档.");
         }
 
+        /// <summary>最高档先展示并关闭时立即补库, 随后到达的基准结果独立归属原请求.</summary>
+        internal static void HighestCloseRefillsWhileBaseIsLoading()
+        {
+            // 分别从相同的双档启动状态推进基准成功和失败, 避免两个结果共享库存.
+            VerifyLateBaseAfterHighestClose(true);
+            VerifyLateBaseAfterHighestClose(false);
+        }
+
+        /// <summary>驱动最高档关闭后的基准回调, 核对后续请求次数和可展示的具体 ID.</summary>
+        /// <param name="baseLoaded">基准档迟到的加载回调是否成功.</param>
+        private static void VerifyLateBaseAfterHighestClose(bool baseLoaded)
+        {
+            // SDK 就绪时并发请求基准和最高档, 仅最高档先就绪并被消耗.
+            var loader = new RecordingAdLoader();
+            var presenter = new RecordingAdPresenter();
+            var config = new AdFlowConfig(new[] { "base", "high" }, null,
+                AdStartupPreloadMode.BaseAndHighest, AdStartupPreloadMode.HighestOnly);
+            var flow = new AdFlow(config, loader, presenter, (_, _) => true);
+            flow.PreloadOnSdkReady();
+            flow.OnAdLoaded(AdFormat.REWARDED, "high");
+            TestAssert.That(flow.TryShowRewarded("first", null) && presenter.Requests[0].AdUnitId == "high",
+                "首展应使用先就绪的最高档.");
+
+            // 关闭时基准仍在途, 应立即再次加载最高档. 普通预加载继续复用在途库存.
+            presenter.Requests[0].OnAdClosed();
+            TestAssert.That(loader.Requests.Count == 3 &&
+                loader.Requests[0] == (AdFormat.REWARDED, "base") &&
+                loader.Requests[1] == (AdFormat.REWARDED, "high") &&
+                loader.Requests[2] == (AdFormat.REWARDED, "high"), "最高档关闭后应发出独立的最高档补库请求.");
+            TestAssert.That(!flow.TryPreloadRewarded(), "普通请求应继续合并到在途库存.");
+
+            if (baseLoaded)
+            {
+                // 基准迟到成功可立即展示. 此时关闭基准应复用仍在途的最高档补库.
+                flow.OnAdLoaded(AdFormat.REWARDED, "base");
+                TestAssert.That(flow.TryShowRewarded("fallback", null) && presenter.Requests[1].AdUnitId == "base",
+                    "最高档补库期间应能展示迟到就绪的基准.");
+                presenter.Requests[1].OnAdClosed();
+            }
+            else
+            {
+                // 基准迟到失败只释放自己的库存, 最高档补库仍能为下次展示供货.
+                flow.OnAdLoadFailed(AdFormat.REWARDED, "base");
+                TestAssert.That(!flow.TryShowRewarded("waiting", null), "最高档补库完成前应暂无库存.");
+            }
+
+            // 两条回调路径中均只发出过一次补库. 最高档就绪后下一次展示应取得它.
+            flow.OnAdLoaded(AdFormat.REWARDED, "high");
+            TestAssert.That(loader.Requests.Count == 3 && flow.TryShowRewarded("next", null) &&
+                presenter.Requests[presenter.Requests.Count - 1].AdUnitId == "high", "最高档补库应独立完成且只请求一次.");
+        }
+
+        /// <summary>关闭回调先发起最高档请求时, 随后的关闭补库应合并到该请求.</summary>
+        internal static void HighestCloseReusesInFlightHighest()
+        {
+            // 旧双数组入口默认仅加载最高档, 便于在其释放后立刻从业务关闭回调发起普通请求.
+            var loader = new RecordingAdLoader();
+            var presenter = new RecordingAdPresenter();
+            var config = new AdFlowConfig(new[] { "base", "high" });
+            var flow = new AdFlow(config, loader, presenter, (_, _) => true);
+            flow.PreloadOnSdkReady();
+            flow.OnAdLoaded(AdFormat.REWARDED, "high");
+            var startedInClose = false;
+            TestAssert.That(flow.TryShowRewarded("first", null, () => startedInClose = flow.TryPreloadRewarded()),
+                "最高档就绪后应可展示.");
+
+            // 业务请求发生在路由补库之前. 平台应该只收到首次最高档和业务发出的最高档两条请求.
+            presenter.Requests[0].OnAdClosed();
+            TestAssert.That(startedInClose && loader.Requests.Count == 2 &&
+                loader.Requests[1] == (AdFormat.REWARDED, "high"), "路由应复用关闭回调已发出的最高档请求.");
+        }
+
         /// <summary>单档同步失败时只请求一次, 停用的格式不参与启动.</summary>
         internal static void SingleTierStartupIsRequestedOnce()
         {
             // 只启用插屏并选择双档策略, 让记录器在 Load 内同步报告失败, 使库存马上恢复空闲.
             var loader = new RecordingAdLoader();
             var config = new AdFlowConfig(
+                rewardedIds: null,
                 interstitialIds: new[] { "only" },
+                rewardedStartupMode: AdStartupPreloadMode.HighestOnly,
                 interstitialStartupMode: AdStartupPreloadMode.BaseAndHighest);
             var flow = new AdFlow(config, loader, new RecordingAdPresenter(), (_, _) => true);
             loader.OnRequest = flow.OnAdLoadFailed;

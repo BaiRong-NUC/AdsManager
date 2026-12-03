@@ -19,12 +19,12 @@ namespace LSFramework.Ads.Host.Unity
         /// <summary>按格式设置从基准到高档的单元, 省略的格式停用.</summary>
         /// <param name="rewardedIds">激励单元数组, 下标 0 为基准.</param>
         /// <param name="interstitialIds">插屏单元数组, 下标 0 为基准.</param>
-        public AdsConfig(string[] rewardedIds, string[] interstitialIds)
-            : this(rewardedIds, interstitialIds, rewardedStartupMode: AdStartupPreloadMode.HighestOnly)
+        public AdsConfig(string[] rewardedIds = null, string[] interstitialIds = null)
+            : this(rewardedIds, interstitialIds, AdStartupPreloadMode.HighestOnly, AdStartupPreloadMode.HighestOnly)
         {
         }
 
-        /// <summary>为已启用的格式分别选择首轮档位, 省略模式时仅请求最高档.</summary>
+        /// <summary>为已启用的格式分别指定首轮档位组合.</summary>
         /// <param name="rewardedIds">激励单元数组, 下标 0 为基准.</param>
         /// <param name="interstitialIds">插屏单元数组, 下标 0 为基准.</param>
         /// <param name="rewardedStartupMode">激励启动模式.</param>
@@ -35,10 +35,10 @@ namespace LSFramework.Ads.Host.Unity
         ///     interstitialStartupMode: AdStartupPreloadMode.HighestOnly));
         /// </code></example>
         public AdsConfig(
-            string[] rewardedIds = null,
-            string[] interstitialIds = null,
-            AdStartupPreloadMode rewardedStartupMode = AdStartupPreloadMode.HighestOnly,
-            AdStartupPreloadMode interstitialStartupMode = AdStartupPreloadMode.HighestOnly)
+            string[] rewardedIds,
+            string[] interstitialIds,
+            AdStartupPreloadMode rewardedStartupMode,
+            AdStartupPreloadMode interstitialStartupMode)
         {
             // 启用条件和各档 ID 的校验统一由核心配置处理.
             FlowConfig = new AdFlowConfig(rewardedIds, interstitialIds, rewardedStartupMode, interstitialStartupMode);

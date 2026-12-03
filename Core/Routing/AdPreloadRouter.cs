@@ -32,14 +32,6 @@ namespace LSFramework.Ads.Routing
             this._route = route ?? throw new ArgumentNullException(nameof(route));
         }
 
-        /// <summary>请求指定档位, 高于基准的目标失败时直接回到基准档.</summary>
-        /// <param name="level">目标档位, null 表示最高档.</param>
-        /// <returns>实际发出加载请求时为 true.</returns>
-        public bool TryPreload(int? level = null)
-        {
-            return TryPreload(level, null);
-        }
-
         /// <summary>SDK 首次就绪时按配置安排本格式的首轮加载.</summary>
         internal void PreloadOnStartup()
         {
@@ -80,14 +72,22 @@ namespace LSFramework.Ads.Routing
         /// <param name="closedAdUnitId">刚消耗的单元 ID.</param>
         internal void Refill(string closedAdUnitId)
         {
-            TryPreload(null, closedAdUnitId);
+            // 最高档刚被消耗时直接按其 ID 补库. 低档仍在加载也可继续, 最高档已有请求则由预加载器合并.
+            var highest = this._route.HighestLevel;
+            if (closedAdUnitId == this._route.AdUnitIds[highest])
+            {
+                TryPreloadLevel(highest);
+                return;
+            }
+
+            // 关闭其他档位时沿用普通路由, 复用任一档的库存或在途请求.
+            TryPreload();
         }
 
         /// <summary>复用本格式的库存或在途请求, 否则加载目标档.</summary>
         /// <param name="level">目标档位, null 表示最高档.</param>
-        /// <param name="closedAdUnitId">刚消耗的单元 ID, 普通请求传 null.</param>
         /// <returns>发出新的目标请求时为 true.</returns>
-        private bool TryPreload(int? level, string closedAdUnitId)
+        public bool TryPreload(int? level = null)
         {
             // 按本格式的档数验证下标. 单档配置的默认目标就是基准档.
             var ids = this._route.AdUnitIds;
@@ -96,14 +96,12 @@ namespace LSFramework.Ads.Routing
             {
                 throw new ArgumentOutOfRangeException(nameof(level), level, "目标档位超出配置范围.");
             }
-    
-            // 普通请求复用任一档的库存. 刚消耗目标时允许保留低档就绪库存并补目标.
-            // 检查的是同一种广告格式下，各档有没有正在加载或可用的广告。目的是避免业务层多次调用预加载时，重复向 SDK 发请求
+
+            // 普通请求复用任一档在途、就绪或已占用的库存, 避免重复向平台请求.
             foreach (var id in ids)
             {
                 var state = this._preloader.GetUnitState(this._route.Format, id);
-                var canRefill = state == AdUnitInventoryState.Ready && closedAdUnitId == ids[target] && id != closedAdUnitId;
-                if (state != AdUnitInventoryState.Idle && !canRefill)
+                if (state != AdUnitInventoryState.Idle)
                 {
                     return false;
                 }
