@@ -59,7 +59,8 @@ namespace LSFramework.Ads.Routing
         {
             try
             {
-                TryPreloadLevel(level);
+                // 只有多档配置才会单独启动基准. 平台同步返回前将此来源交给本次加载.
+                TryPreloadLevel(level, isStartupBaseLoad: level == 0 && this._route.HighestLevel > 0);
             }
             catch (Exception exception)
             {
@@ -72,22 +73,23 @@ namespace LSFramework.Ads.Routing
         /// <param name="closedAdUnitId">刚消耗的单元 ID.</param>
         internal void Refill(string closedAdUnitId)
         {
-            // 最高档刚被消耗时直接按其 ID 补库. 低档仍在加载也可继续, 最高档已有请求则由预加载器合并.
-            var highest = this._route.HighestLevel;
-            if (closedAdUnitId == this._route.AdUnitIds[highest])
-            {
-                TryPreloadLevel(highest);
-                return;
-            }
-
-            // 关闭其他档位时沿用普通路由, 复用任一档的库存或在途请求.
-            TryPreload();
+            // 业务关闭回调已执行完毕, 重新检查所有档位以复用它刚发出的请求.
+            TryPreload(null, closedAdUnitId);
         }
 
         /// <summary>复用本格式的库存或在途请求, 否则加载目标档.</summary>
         /// <param name="level">目标档位, null 表示最高档.</param>
         /// <returns>发出新的目标请求时为 true.</returns>
         public bool TryPreload(int? level = null)
+        {
+            return TryPreload(level, null);
+        }
+
+        /// <summary>核对同格式库存, 最高档关闭后可保留低档就绪库存或仍在途的启动基准.</summary>
+        /// <param name="level">目标档位, null 表示最高档.</param>
+        /// <param name="closedAdUnitId">刚消耗的单元 ID, 普通请求传 null.</param>
+        /// <returns>实际开始新的目标加载时为 true.</returns>
+        private bool TryPreload(int? level, string closedAdUnitId)
         {
             // 按本格式的档数验证下标. 单档配置的默认目标就是基准档.
             var ids = this._route.AdUnitIds;
@@ -97,14 +99,22 @@ namespace LSFramework.Ads.Routing
                 throw new ArgumentOutOfRangeException(nameof(level), level, "目标档位超出配置范围.");
             }
 
-            // 普通请求复用任一档在途、就绪或已占用的库存, 避免重复向平台请求.
+            // 未登记或空闲的单元无需复用. 业务预加载与关闭补库都逐档检查同一份库存.
             foreach (var id in ids)
             {
-                var state = this._preloader.GetUnitState(this._route.Format, id);
-                if (state != AdUnitInventoryState.Idle)
+                if (!this._preloader.Inventory.TryGet(this._route.Format, id, out var unit) || unit.State == AdUnitInventoryState.Idle)
                 {
-                    return false;
+                    continue;
                 }
+
+                // 刚消耗最高档时保留低档就绪库存. 仍在加载的单元里只有原启动基准享有同样的并行补库规则.
+                if (closedAdUnitId == ids[target] && id != closedAdUnitId &&
+                    (unit.State == AdUnitInventoryState.Ready || unit.IsStartupBaseLoad))
+                {
+                    continue;
+                }
+
+                return false;
             }
 
             return TryPreloadLevel(target);
@@ -112,14 +122,15 @@ namespace LSFramework.Ads.Routing
 
         /// <summary>按具体 ID 请求单元, 只有非基准档才绑定失败后的兜底处理.</summary>
         /// <param name="target">已验证范围的目标档位.</param>
+        /// <param name="isStartupBaseLoad">是否由双档启动单独请求基准档.</param>
         /// <returns>实际向平台发出新的请求时为 true.</returns>
-        private bool TryPreloadLevel(int target)
+        private bool TryPreloadLevel(int target, bool isStartupBaseLoad = false)
         {
             // 基准档失败即结束本次请求. 高档失败时由同一个预加载器复用或加载基准档.
             var ids = this._route.AdUnitIds;
             if (target == 0)
             {
-                return this._preloader.TryPreload(this._route.Format, ids[0]);
+                return this._preloader.TryPreload(this._route.Format, ids[0], null, isStartupBaseLoad);
             }
 
             return this._preloader.TryPreload(this._route.Format, ids[target], PreloadBase);

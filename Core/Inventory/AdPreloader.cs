@@ -31,22 +31,13 @@ namespace LSFramework.Ads.Inventory
             return TryPreload(format, adUnitId, null);
         }
 
-        /// <summary>读取单元当前的库存状态, 供路由决定是否开始新一轮加载.</summary>
-        /// <param name="format">要查询的广告格式.</param>
-        /// <param name="adUnitId">要查询的广告单元 ID.</param>
-        /// <returns>已登记单元的状态, 未登记的单元按空闲处理.</returns>
-        internal AdUnitInventoryState GetUnitState(AdFormat format, string adUnitId)
-        {
-            // 查询只读取库存, 首次实际加载时才登记单元.
-            return this._inventory.TryGet(format, adUnitId, out var unit) ? unit.State : AdUnitInventoryState.Idle;
-        }
-
         /// <summary>发起单元预加载, 并为此次实际发出的请求登记失败处理.</summary>
         /// <param name="format">要预加载的广告格式.</param>
         /// <param name="adUnitId">要预加载的广告单元 ID.</param>
         /// <param name="onLoadFailed">平台明确报告本次请求失败时执行一次, 传 null 表示仅释放库存.</param>
+        /// <param name="isStartupBaseLoad">本次是否为双档启动时与最高档并行的基准请求.</param>
         /// <returns>本次已向平台发出请求时返回 true, 已有库存阻止请求时返回 false.</returns>
-        internal bool TryPreload(AdFormat format, string adUnitId, Action onLoadFailed)
+        internal bool TryPreload(AdFormat format, string adUnitId, Action onLoadFailed, bool isStartupBaseLoad = false)
         {
             // 先在共享库存中取得加载资格. 同一单元再次进入这里时会看到已有状态, 避免多发平台请求.
             var unit = this._inventory.GetOrCreate(format, adUnitId);
@@ -55,8 +46,9 @@ namespace LSFramework.Ads.Inventory
                 return false;
             }
 
-            // 取得加载资格后再登记策略, 避免重复预加载替换原请求的失败处理. 登记必须早于平台的同步回调.
+            // 只为实际取得加载资格的请求登记策略和来源, 且先于平台可能同步返回的结果.
             unit.LoadFailureHandler = onLoadFailed;
+            unit.IsStartupBaseLoad = isStartupBaseLoad;
 
             // 调用平台前单元已进入 Loading, 即使适配器在 Load 内同步回调, 也能找到这次在途请求.
             try

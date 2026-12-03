@@ -45,6 +45,10 @@ namespace LSFramework.Ads.Tests
             Run("启动预加载", AdFlowTest.SingleTierStartupIsRequestedOnce);
             Run("关闭补库", AdFlowTest.HighestCloseRefillsWhileBaseIsLoading);
             Run("关闭补库", AdFlowTest.HighestCloseReusesInFlightHighest);
+            Run("关闭补库", AdFlowTest.HighestCloseReusesNewFallback);
+            Run("关闭补库", AdFlowTest.HighestCloseReusesInFlightMiddle);
+            Run("关闭补库", AdFlowTest.HighestCloseChecksCompletedStartupBase);
+            Run("关闭补库", AdFlowTest.StartupKeepsExistingBaseRequestOwner);
 
             // 从游戏公开入口逐步推进模拟平台, 核对未就绪点击和奖励前后的结束通知.
             Run("配置兼容", UnityAdsManagerTest.LegacyConfigConstructorsKeepOptionalIds);

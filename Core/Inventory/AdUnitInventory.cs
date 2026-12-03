@@ -25,6 +25,9 @@ namespace LSFramework.Ads.Inventory
         /// <summary>仅属于当前在途请求的失败处理. 单元离开 Loading 时一并清除.</summary>
         internal Action LoadFailureHandler { get; set; }
 
+        /// <summary>当前在途请求是否为双档启动时独立发出的基准档加载.</summary>
+        internal bool IsStartupBaseLoad { get; set; }
+
         /// <summary>为指定广告单元创建一份空闲库存.</summary>
         /// <param name="format">该单元配置的全屏广告格式.</param>
         /// <param name="adUnitId">加载请求和 SDK 回调使用的广告单元 ID.</param>
@@ -90,10 +93,11 @@ namespace LSFramework.Ads.Inventory
                 return false;
             }
 
-            // 变更状态Loading -> Ready / Loading -> Idle 都要重置兜底回调
+            // 成功、失败或发单异常都会结束原请求, 后续同 ID 加载不能继承它的兜底回调或启动身份.
             if (expected == AdUnitInventoryState.Loading)
             {
                 LoadFailureHandler = null;
+                IsStartupBaseLoad = false;
             }
 
             State = next;
