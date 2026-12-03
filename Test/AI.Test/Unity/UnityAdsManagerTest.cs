@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Threading;
-using LSFramework.Ads.Configuration;
 using LSFramework.Ads.Host.Unity;
 using LSFramework.Ads.Tests.Support;
 
@@ -26,14 +25,13 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
                 TestAssert.That(!UnityAdsManager.TryShowRewarded("revive", reward, close) && closes == 1, "未初始化应结束点击.");
                 UnityAdsManager.Configure(new AdsConfig(
                     rewardedIds: new[] { "test-fallback", "test-target" },
-                    interstitialIds: new[] { "inter-base", "inter-target" },
-                    rewardedStartupMode: AdStartupPreloadMode.BaseAndHighest));
+                    interstitialIds: new[] { "inter-base" }));
                 TestAssert.That(UnityAdsManager.Init() && UnityAdsManager.Init(), "重复初始化应复用已启动的宿主.");
                 TestAssert.That(context.PendingCount == 3, "宿主首轮应安排两个激励单元及一个插屏单元.");
                 TestAssert.That(!UnityAdsManager.TryPreloadRewarded(), "首轮在途应合并重复预加载.");
                 TestAssert.That(!UnityAdsManager.TryShowRewarded("revive", reward, close) && closes == 2, "尚未就绪应立即结束点击.");
 
-                // 按入队顺序投递激励基准、激励最高档和插屏最高档的加载结果, 再展示已就绪的激励.
+                // 按入队顺序投递激励基准、激励最高档和插屏基准档的加载结果, 再展示已就绪的激励.
                 context.Advance();
                 context.Advance();
                 context.Advance();

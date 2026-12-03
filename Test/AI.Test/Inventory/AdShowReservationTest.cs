@@ -30,10 +30,10 @@ namespace LSFramework.Ads.Tests.AI.Test.Inventory
                 return format == Format && candidateId == Fallback;
             });
 
-            // 目标失败自动触发兜底请求. 在兜底回调到来前点击, 两档都不能占用或触发平台复核.
+            // 同时准备目标和兜底, 再让目标先失败. 在兜底回调到来前点击, 两档都不能占用或触发平台复核.
             TestAssert.That(router.TryPreload(), "应开始目标预加载.");
             preloader.OnAdLoadFailed(Format, Target);
-            TestAssert.That(loader.Requests.Count == 2 && loader.Requests[1] == (Format, Fallback), "目标失败应自动请求兜底.");
+            TestAssert.That(loader.Requests.Count == 2 && loader.Requests[0] == (Format, Fallback), "目标失败应复用已在途的兜底.");
             TestAssert.That(!reservation.TryReserveForShow(out var unit) && unit == null && checks == 0, "兜底加载中应返回无库存.");
 
             // 兜底成功后连续点击两次. 第一次交付兜底库存并占用, 第二次应观察到 Reserved 并直接返回失败.
