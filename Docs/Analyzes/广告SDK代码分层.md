@@ -52,23 +52,24 @@ flowchart TB
     Host["宿主接入层 · Host/<br/>AdsManager 接收请求，转交游戏回调"]
     subgraph Core["纯 C# 核心 · Ads.Core"]
         Flow["流程层 · Core/Flow/<br/>展示资格、全屏互斥、奖励与关闭"]
-        Route["策略层 · Core/Routing/<br/>选择目标 Ad Unit、兜底单元与加载顺序"]
-        Stock["库存层 · Core/Inventory/<br/>合并加载、记录就绪、占用与补货"]
-        Data["配置与收益模块<br/>Core/Configuration/ · Core/Revenue/"]
-        Port["平台接口层 · Core/Contracts/<br/>广告操作与事件、时钟与调度、状态存取"]
-        Flow -->|预加载| Route
-        Data -->|档位表、同格式历史 eCPM| Route
-        Route -->|加载计划| Stock
-        Flow -->|展示时占用就绪单元| Stock
+        Route["策略层 · Core/Routing/<br/>将档位映射为 Ad Unit<br/>分别检查目标档与基准档"]
+        Stock["库存层 · Core/Inventory/<br/>复用缓存与在途请求，按单元补货"]
+        Data["决策与收益 · Core/Decision/<br/>初始化按设备与历史收益选档<br/>按目标加载成功、失败分别预推下一轮档位"]
+        Port["平台接口层 · Core/Contracts/<br/>广告操作与事件、设备信息<br/>时钟、调度与历史存取"]
+        Flow -->|初始化、展示后补货| Route
+        Data -->|本轮目标档位| Route
+        Route -->|目标档与基准档各补所缺| Stock
+        Flow -->|优先占用目标档，其次基准档| Stock
         Stock -->|加载、查询、展示| Port
+        Data <-->|读取设备与历史<br/>接收加载结果与展示收益| Port
     end
-    AdAdapter["广告平台适配层 · Adapters/Ads/<br/>执行加载和展示，转换平台回调"]
-    Env["环境适配层 · Adapters/Runtime/<br/>主线程调度、计时、本地存储"]
+    AdAdapter["广告平台适配层 · Adapters/Ads/<br/>执行加载与展示，转交加载结果、展示与收益回调"]
+    Env["环境适配层 · Adapters/Runtime/<br/>设备信息、调度、计时与本地历史存取"]
     Max["AppLovin MAX Unity SDK"]
     Engine["Unity 引擎与设备存储"]
     Game --> Host --> Flow
-    Port -.->|广告接口的运行时实现| AdAdapter
     Port -.->|环境接口的运行时实现| Env
+    Port -.->|广告接口的运行时实现| AdAdapter
     AdAdapter --> Max
     Env --> Engine
     classDef outer fill:#eaf2fa,stroke:#6987a1,color:#183349
