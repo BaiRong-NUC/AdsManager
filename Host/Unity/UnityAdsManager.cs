@@ -74,7 +74,10 @@ namespace LSFramework.Ads.Host.Unity
             _platform = new MaxFullScreenPlatform();
             try
             {
-                var flow = new AdFlow(_config.FlowConfig, _platform, _platform, _platform.IsReady, runtime: new AdDecisionRuntime());
+                // 各广告格式共用本次采集的设备信息, 在启动选档前统一打印一次.
+                var runtime = new AdDecisionRuntime();
+                AdsLog.Info($"初始化设备信息, device={runtime.Device}.");
+                var flow = new AdFlow(_config.FlowConfig, _platform, _platform, _platform.IsReady, runtime: runtime);
                 _pendingFlow = flow;
                 UnityEngine.Application.quitting += ResetForPlayMode;
                 // 空配置视为初始化完成, 游戏可正常调用两个入口, 无需启动 MAX.
