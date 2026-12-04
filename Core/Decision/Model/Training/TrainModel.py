@@ -1,13 +1,13 @@
 """训练插屏和激励展示 eCPM 模型. 在仓库根目录执行:
 
-python Core/Decision/Model/Training/TrainModel.py TMP/FullScreenEcpmSamples.jsonl
+python Core/Decision/Model/Training/TrainModel.py TMP/FullScreenEcpmAudit.jsonl
 首次取数可追加 --fetch, 使用 Google ADC 运行同目录 SQL. 样本仅保存在本机.
-本版复现环境: Python 3.14, numpy 2.5.5, lightgbm 4.7.0, scikit-learn 1.9.1,
-onnx 1.23.2, onnxmltools 1.16.0, onnxruntime 1.32.0. 取数另需 google-cloud-bigquery 3.47.1.
+本版复现环境为 Python 3.14, 依赖版本见同目录 requirements.txt.
 """
 
 import argparse
 from collections import Counter, defaultdict, deque
+from dataclasses import dataclass
 from itertools import groupby
 import json
 from pathlib import Path
@@ -90,18 +90,19 @@ def device_columns(rows, train_mask):
     return columns, np.asarray(matrix, dtype=np.float32)
 
 
-def fit_model(matrix, labels, train_mask, valid_mask):
-    """在训练区间拟合浅层树, 用验证区间的绝对误差选迭代轮数并返回 Booster."""
+def fit_model(matrix, labels, train_mask, valid_mask, depth, curves):
+    """按 depth 拟合树, 在 curves 中记录训练和验证 L1 曲线, 返回最佳轮次的 Booster."""
     # 固定小树的容量, 训练与验证分开建集, 验证集复用训练集的分箱.
     params = dict(objective='regression_l1', metric='l1', learning_rate=0.05,
-                  max_depth=3, num_leaves=7, min_data_in_leaf=15, verbosity=-1,
+                  max_depth=depth, num_leaves=2 ** depth - 1, min_data_in_leaf=15, verbosity=-1,
                   num_threads=1, seed=42, deterministic=True, force_col_wise=True)
     training = lgb.Dataset(matrix[train_mask], label=labels[train_mask])
     validation = lgb.Dataset(matrix[valid_mask], label=labels[valid_mask], reference=training)
 
     # 返回验证误差最佳轮次的模型, 测试标签不参与停止条件.
-    return lgb.train(params, training, num_boost_round=160, valid_sets=[validation],
-                     callbacks=[lgb.early_stopping(15, verbose=False)])
+    callbacks = [lgb.record_evaluation(curves), lgb.early_stopping(15, verbose=False)]
+    return lgb.train(params, training, num_boost_round=160, valid_sets=[training, validation],
+                     valid_names=['train', 'validation'], callbacks=callbacks)
 
 
 def predict_onnx(session, features):
@@ -113,11 +114,31 @@ def predict_onnx(session, features):
     return output[:, 0]
 
 
-def export_model(model, matrix, columns, coverage):
-    """导出含格式列的 matrix 对应模型. coverage 记录各格式训练数, columns 定义设备编码."""
-    # 固定输入为二维 float32 张量. 历史列排在前面, 设备类别定义按列索引写入文件.
-    graph = onnxmltools.convert_lightgbm(model, initial_types=[
-        ('features', FloatTensorType([None, matrix.shape[1]]))], target_opset=15)
+def export_model(candidate, data):
+    """根据验证阶段选定的 candidate 生成 ONNX, 用 data 核对所有格式的输出."""
+    matrix, columns, coverage = data.matrix, data.columns, data.coverage
+    # 树只引用训练时使用的前几列. 所有候选对外共用同一份完整输入契约.
+    if candidate.booster is not None:
+        graph = onnxmltools.convert_lightgbm(candidate.booster, initial_types=[
+            ('features', FloatTensorType([None, matrix.shape[1]]))], target_opset=15)
+    else:
+        # 历史规则也能赢得验证选择. 有历史取指定列, 冷启动取该格式在训练期的中位数.
+        helper = onnx.helper
+        tensor = onnx.TensorProto
+        shape = [None, matrix.shape[1]]
+        nodes = [helper.make_node('Gather', ['features', 'history_col'], ['value'], axis=1),
+                 helper.make_node('Gather', ['features', 'format_col'], ['format_float'], axis=1),
+                 helper.make_node('Cast', ['format_float'], ['format_int'], to=tensor.INT64),
+                 helper.make_node('Gather', ['medians', 'format_int'], ['cold']),
+                 helper.make_node('Less', ['value', 'zero'], ['empty']),
+                 helper.make_node('Where', ['empty', 'cold', 'value'], ['prediction'])]
+        constants = [helper.make_tensor('history_col', tensor.INT64, [1], [candidate.column]),
+                     helper.make_tensor('format_col', tensor.INT64, [1], [len(HISTORY)]),
+                     helper.make_tensor('medians', tensor.FLOAT, [len(FORMATS)], data.medians),
+                     helper.make_tensor('zero', tensor.FLOAT, [], [0])]
+        body = helper.make_graph(nodes, 'HistoricalEcpm', [helper.make_tensor_value_info('features', tensor.FLOAT, shape)],
+                                 [helper.make_tensor_value_info('prediction', tensor.FLOAT, [None, 1])], constants)
+        graph = helper.make_model(body, opset_imports=[helper.make_opsetid('', 15)], ir_version=8)
     # 将训练中缺失格式的回退也写进图, 各端调用同一个 ONNX 即可执行相同逻辑.
     # 输入列依次为历史、格式编码、设备独热. 对缺失格式复用自身上次收益, 无历史返回 -1.
     missing = [code for name, code in FORMATS.items() if coverage[name] == 0]
@@ -145,7 +166,7 @@ def export_model(model, matrix, columns, coverage):
                     target='baseline full-screen paid impression, MAE objective')
     contract_json = json.dumps(contract, ensure_ascii=False)
     onnx.helper.set_model_props(graph, {'input_contract': contract_json,
-                                'version': 'pdf-fullscreen-v1', 'validation_from': VALID_FROM,
+                                'version': 'pdf-fullscreen-v2', 'selected_model': candidate.name, 'validation_from': VALID_FROM,
                                 'test_from': TEST_FROM, 'lightgbm_version': lgb.__version__})
     onnx.checker.check_model(graph)
 
@@ -155,7 +176,7 @@ def export_model(model, matrix, columns, coverage):
         pending = Path(tmp) / MODEL.name
         onnx.save_model(graph, pending, save_as_external_data=False)
         session = ort.InferenceSession(str(pending), providers=['CPUExecutionProvider'])
-        expected = model.predict(matrix)
+        expected = candidate.predict(data, np.ones(len(matrix), dtype=bool))
         if missing:
             # 缺样本格式也可能出现在验证或测试期, 它的参考输出取同格式历史.
             absent = matrix[:, len(HISTORY)] == missing[0]
@@ -172,67 +193,145 @@ def export_model(model, matrix, columns, coverage):
     print(f'ONNX bytes={MODEL.stat().st_size}, max_abs_diff={error:.8f}')
 
 
-def train(path):
-    """从 path 读取 SQL 导出的 JSONL, 比较三种预测并交付含设备特征的模型."""
-    # BigQuery 整数可能以字符串导出. 排序固定后, 再按 GA4 日表日期划分区间.
+def collect_samples(path):
+    """读取 path 中的审计记录, 旧缓存只有已清洗记录, 缺省格式为插屏."""
     with path.open(encoding='utf-8') as source:
-        rows = sorted((json.loads(line) for line in source if line.strip()), key=lambda row: (
-            int(row['event_timestamp']), row['user_key'], int(row['tie_order'])))
+        records = [json.loads(line) for line in source if line.strip()]
+    for row in records:
+        row.setdefault('ad_format', 'INTER')
+    return records
+
+
+def preprocess(records):
+    """从 records 选择 SQL 审计通过的行, 检查标签契约, 返回按真实回调时间排序的样本."""
+    rows = [row for row in records if row.get('disposition', 'valid') == 'valid']
+    for row in rows:
+        label = float(row['ecpm'])
+        if row['ad_format'] not in FORMATS or not row['user_key'] or not np.isfinite(label) or label < 0:
+            raise ValueError('有效样本含未知格式、缺失安装标识或无效收益.')
+    # 来源顺序不保证稳定. 同一安装同时发生的多条收益由 SQL 提供确定的次序.
+    return sorted(rows, key=lambda row: (int(row['event_timestamp']), row['user_key'], int(row['tie_order'])))
+
+
+@dataclass
+class Samples:
+    """三个日期区间共享输入列, 设备词表和冷启动统计只从训练期拟合."""
+    matrix: np.ndarray
+    labels: np.ndarray
+    formats: np.ndarray
+    train: np.ndarray
+    valid: np.ndarray
+    test: np.ndarray
+    columns: list
+    coverage: dict
+    medians: np.ndarray
+
+
+def build_features(rows):
+    """使用有序 rows 计算历史、格式和设备特征, 返回带时间划分的 Samples."""
     dates = np.array([row['event_date'] for row in rows], dtype=str)
-    train_mask = dates < VALID_FROM
-    valid_mask = (dates >= VALID_FROM) & (dates < TEST_FROM)
-    test_mask = dates >= TEST_FROM
-    if not all(mask.any() for mask in (train_mask, valid_mask, test_mask)):
+    train = dates < VALID_FROM
+    valid = (dates >= VALID_FROM) & (dates < TEST_FROM)
+    test = dates >= TEST_FROM
+    if not all(mask.any() for mask in (train, valid, test)):
         raise ValueError('训练、验证和测试区间都需要真实样本.')
 
-    # 旧插屏脚本导出的缓存全部为 INTER. 新文件必须使用项目支持的格式名称.
-    for row in rows:
-        row.setdefault('ad_format', 'INTER')
-        if row['ad_format'] not in FORMATS:
-            raise ValueError(f"未知广告格式: {row['ad_format']}")
+    # 先按安装和格式还原截至本次回调的历史, 再拼接格式编码和训练集设备词表.
     formats = np.array([row['ad_format'] for row in rows])
-    format_codes = np.array([FORMATS[name] for name in formats], dtype=np.float32)
-
-    # 构造两种树模型共用的历史输入. 基线在无历史时使用训练期中位数.
+    codes = np.array([FORMATS[name] for name in formats], dtype=np.float32)
     labels = np.array([float(row['ecpm']) for row in rows])
-    history = history_matrix(rows)
-    columns, devices = device_columns(rows, train_mask)
-    history_and_format = np.column_stack([history, format_codes])
-    matrix = np.column_stack([history_and_format, devices])
-    warm = history[:, 2] > 0
-    naive = history[:, 0].copy()
+    columns, devices = device_columns(rows, train)
+    matrix = np.column_stack([history_matrix(rows), codes, devices])
+
+    # 冷启动缺省值按广告格式独立学习, 无训练标签的格式保留回退标记.
     coverage = {}
-    for name in FORMATS:
-        current = formats == name
-        fitted = current & train_mask
-        coverage[name] = int(fitted.sum())
-        if fitted.any():
-            naive[current & ~warm] = np.median(labels[fitted])
+    medians = np.full(len(FORMATS), -1, dtype=np.float32)
+    for name, code in FORMATS.items():
+        mask = train & (formats == name)
+        coverage[name] = int(mask.sum())
+        if mask.any():
+            medians[code] = np.median(labels[mask])
+    return Samples(matrix, labels, formats, train, valid, test, columns, coverage, medians)
 
-    # 历史树和完整树使用相同时间窗及训练目标, 衡量设备信息带来的增益.
-    history_model = fit_model(history_and_format, labels, train_mask, valid_mask)
-    full_model = fit_model(matrix, labels, train_mask, valid_mask)
-    predictions = [naive, history_model.predict(history_and_format), full_model.predict(matrix)]
-    print(f'train={train_mask.sum()}, valid={valid_mask.sum()}, test={test_mask.sum()}, '
-          f'trees={full_model.num_trees()}, features={matrix.shape[1]}')
 
-    # 所有方法在完全相同的测试样本上按历史覆盖情况计分, 空切片显示缺失.
-    users = np.array([row['user_key'] for row in rows])
-    for name in FORMATS:
-        current = formats == name
-        print(f'{name}: train={coverage[name]}, valid={(current & valid_mask).sum()}, test={(current & test_mask).sum()}')
-        if coverage[name] == 0:
-            # 无训练数据的格式使用与 ONNX 相同的历史回退. 冷启动缺预测不计入 MAE.
-            for pred in predictions:
-                pred[current] = history[current, 0]
-    scored = test_mask & (naive >= 0)
-    slices = [(name, scored & (formats == name)) for name in FORMATS]
-    for name, mask in slices + [('warm', scored & warm), ('cold', scored & ~warm)]:
-        scores = [round(float(np.abs(pred[mask] - labels[mask]).mean()), 3)
-                  if mask.any() else None for pred in predictions]
-        print(f'{name}: rows={mask.sum()}, users={len(set(users[mask]))}, '
-              f'MAE [baseline, history, history+device]={scores}')
-    export_model(full_model, matrix, columns, coverage)
+@dataclass
+class Candidate:
+    """保存可导出的历史估计或已训练树, width 定义树实际使用的输入列数."""
+    name: str
+    column: int = 0
+    booster: lgb.Booster | None = None
+    width: int = 0
+
+    def predict(self, data, mask):
+        """预测 data 中 mask 指定的记录, 缺训练格式执行与 ONNX 相同的回退."""
+        features = data.matrix[mask]
+        codes = features[:, len(HISTORY)].astype(int)
+        if self.booster is None:
+            history = features[:, self.column]
+            values = np.where(history >= 0, history, data.medians[codes])
+        else:
+            values = self.booster.predict(features[:, :self.width])
+            # 单目标回归每行应有一个预测值, 在合并回退结果前核对输出形状.
+            if not isinstance(values, np.ndarray) or values.shape != (len(features),):
+                raise ValueError('LightGBM 必须为每条输入返回一个 eCPM 预测值.')
+        return np.where(data.medians[codes] < 0, features[:, 0], values)
+
+
+def select_model(data):
+    """在 data 的训练区间拟合, 以验证 MAE 选择候选, 返回赢家、分数和学习曲线."""
+    candidates = [Candidate('上次收益'), Candidate('最近三次均值', column=1)]
+    curves = {}
+    known = np.isin(data.formats, [name for name, count in data.coverage.items() if count])
+    if not (data.valid & known).any():
+        raise ValueError('验证期缺少有训练标签的广告格式, 无法比较模型.')
+    # 限定两个特征集和两个树深度, 用同一训练窗和验证窗比较模型容量与设备信息的影响.
+    for group, width in [('历史', len(HISTORY) + 1), ('历史和设备', data.matrix.shape[1])]:
+        for depth in (2, 3):
+            name = f'{group}树 D{depth}'
+            curves[name] = {}
+            booster = fit_model(data.matrix[:, :width], data.labels, data.train, data.valid & known,
+                                depth, curves[name])
+            candidates.append(Candidate(name, booster=booster, width=width))
+
+    # 所有候选共用同一可评分人群. 缺训练格式且无历史的 -1 表示请求回基线 ID.
+    scores: dict[str, float] = {}
+    for candidate in candidates:
+        pred = candidate.predict(data, data.valid)
+        scored = pred >= 0
+        scores[candidate.name] = float(np.mean(np.abs(pred[scored] - data.labels[data.valid][scored])))
+    winner = min(candidates, key=lambda item: scores[item.name])
+    return winner, scores, curves
+
+
+def evaluate(data, winner):
+    """仅在 data 的测试窗口对 winner 与上次收益基线评分, 返回分组覆盖和误差."""
+    mask = data.test
+    warm = data.matrix[mask, 2] > 0
+    labels = data.labels[mask]
+    predicted = winner.predict(data, mask)
+    baseline = Candidate('上次收益').predict(data, mask)
+    slices = {'全部': np.ones(len(labels), dtype=bool), '有历史': warm, '冷启动': ~warm}
+    slices.update({name: data.formats[mask] == name for name in FORMATS})
+    # 分组保留总数与可评分数, 空格式和回退标记不记为零误差.
+    metrics = {}
+    for name, subset in slices.items():
+        scored = subset & (predicted >= 0) & (baseline >= 0)
+        error = predicted[scored] - labels[scored]
+        row: dict[str, int | float] = {'total': int(subset.sum()), 'scored': len(error)}
+        if len(error):
+            row.update(mae=float(np.mean(abs(error))), rmse=float(np.sqrt(np.mean(error ** 2))),
+                       bias=float(np.mean(error)), baseline_mae=float(np.mean(abs(baseline[scored] - labels[scored]))))
+        metrics[name] = row
+    return metrics
+
+
+def train(path):
+    """以 JSONL 路径 path 复现 Notebook 的选模、评估和导出."""
+    data = build_features(preprocess(collect_samples(path)))
+    winner, scores, _ = select_model(data)
+    print('Validation MAE:', scores, 'Selected:', winner.name)
+    print(json.dumps(evaluate(data, winner), ensure_ascii=False, indent=2))
+    export_model(winner, data)
 
 
 if __name__ == '__main__':

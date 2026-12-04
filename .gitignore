@@ -7,3 +7,5 @@ obj/
 TMP/
 .vscode/
 *.meta
+
+Core/Decision/Model/Analysis/*
