@@ -9,3 +9,5 @@ TMP/
 *.meta
 
 Core/Decision/Model/Analysis/*
+
+Docs/Analyzes/Papers/
