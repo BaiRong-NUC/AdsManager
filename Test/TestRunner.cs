@@ -6,6 +6,7 @@ using LSFramework.Ads.Tests.AI.Test.Preload;
 using LSFramework.Ads.Tests.AI.Test.Routing;
 using LSFramework.Ads.Tests.AI.Test.Scheduling;
 using LSFramework.Ads.Tests.AI.Test.Tracking;
+using LSFramework.Ads.Tests.AI.Test.Statistics;
 using LSFramework.Ads.Utils.Logging;
 
 namespace LSFramework.Ads.Tests
@@ -40,6 +41,10 @@ namespace LSFramework.Ads.Tests
             Run("展示机会与迟到收益", AdOpportunityTest.AttributeRevenue);
             Run("本地训练样本反读", AdLocalTrackingTest.ReadBack);
             Run("Firebase 离线映射", FirebaseMappingTest.VerifyExport);
+
+            // 验证本地统计与事件明细独立, 存储不可用时不丢失内存计数.
+            Run("统计分母与跨日", AdStatisticsTest.LoadAndDisplay);
+            Run("统计恢复与异常隔离", AdStatisticsTest.Persistence);
 
             Run("库存", AdUnitInventoryTest.LateTargetLoadDoesNotChangeReservedFallback);
             Run("库存", AdInventoryTest.LoadCallbackFindsFallbackById);

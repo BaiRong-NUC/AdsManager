@@ -1,0 +1,91 @@
+using System;
+using System.Collections.Generic;
+using LSFramework.Ads.Contracts;
+using LSFramework.Ads.Contracts.Statistics;
+using LSFramework.Ads.Statistics.Persistence;
+using LSFramework.Ads.Tracking.Events;
+using LSFramework.Ads.Utils.Logging;
+
+namespace LSFramework.Ads.Statistics
+{
+    /// <summary>与 JSONL 和远程接收器并列的本地增量统计入口.</summary>
+    public sealed class AdStatisticsSink : IAdEventSink, IAdStatisticsReader, IDisposable
+    {
+        private readonly Dictionary<AdFormat, AdStatistics> _formats = new Dictionary<AdFormat, AdStatistics>(); // 分格式统计与快照锁.
+        private readonly AdStatisticsPersistence _persistence; // 不传存储时只维护内存.
+        private readonly Func<long> _utcNow; // 读取今日统计的 UTC 时钟.
+        private bool _disposed; // 退出后拒收事件.
+
+        /// <summary>在广告流程启动前恢复插屏和激励的历史摘要.</summary>
+        /// <param name="store">可选存储, 由宿主提供.</param>
+        /// <param name="utcNow">可选 UTC 毫秒时钟, 便于验证跨日读取.</param>
+        public AdStatisticsSink(IAdStatisticsStore store = null, Func<long> utcNow = null)
+        {
+            this._utcNow = utcNow ?? (() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+            if (store != null)
+                this._persistence = new AdStatisticsPersistence(store, Capture);
+
+            // 使用明确的格式列表, 暂不订阅旧版开屏事件.
+            foreach (var format in new[] { AdFormat.INTER, AdFormat.REWARDED })
+            {
+                var state = this._persistence?.Restore(format) ?? new AdStatisticsSnapshot { Format = format };
+                this._formats.Add(format, new AdStatistics(state));
+            }
+        }
+
+        /// <summary>同步更新统计, 仅在数据变化后安排后台保存.</summary>
+        /// <param name="adEvent">当前运行共享采集器分发的事件.</param>
+        public void Track(AdEvent adEvent)
+        {
+            if (adEvent == null)
+            {
+                AdsLog.Warn("收到空统计事件, 已忽略.");
+                return;
+            }
+            lock (this._formats)
+            {
+                if (this._disposed || !this._formats.TryGetValue(adEvent.Format, out var statistics))
+                    return;
+                if (statistics.Apply(adEvent))
+                    this._persistence?.Schedule(adEvent.Format);
+            }
+        }
+
+        /// <summary>按格式读取当前独立统计.</summary>
+        /// <param name="format">查询格式.</param>
+        /// <returns>无支持格式时返回空摘要.</returns>
+        public AdStatisticsSnapshot Read(AdFormat format)
+        {
+            lock (this._formats)
+            {
+                return this._formats.TryGetValue(format, out var statistics)
+                    ? statistics.Snapshot(this._utcNow(), false)
+                    : new AdStatisticsSnapshot { Format = format };
+            }
+        }
+
+        /// <summary>在短锁内复制供后台写入的完整摘要.</summary>
+        /// <param name="format">已变更格式.</param>
+        /// <returns>包含去重关联的独立副本.</returns>
+        private AdStatisticsSnapshot Capture(AdFormat format)
+        {
+            lock (this._formats)
+                return this._formats[format].Snapshot(this._utcNow(), true);
+        }
+
+        /// <summary>在失焦或主动请求时提交当前变更.</summary>
+        public void Flush() => this._persistence?.Flush();
+
+        /// <summary>先停止接收事件, 再在统计锁外等待保存结束.</summary>
+        public void Dispose()
+        {
+            lock (this._formats)
+            {
+                if (this._disposed)
+                    return;
+                this._disposed = true;
+            }
+            this._persistence?.Dispose();
+        }
+    }
+}
