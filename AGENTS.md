@@ -38,6 +38,7 @@
 - 各模块打印运行日志时, 使用 `LSFramework.Ads.Utils.Logging` 下的 `AdsLog.Info()`、`AdsLog.Warn()` 和 `AdsLog.Error()`. 日志入口统一添加 `[AdsManager]` 前缀, 调用处可补充广告格式、Ad Unit 或操作名称, 方便筛选和定位.
 - 显式处理所有业务分支, 包括查找失败、状态不匹配和调用抛出异常. 预期分支按业务约定返回, 例如重复预加载返回 `false`. 异常情况必须在处理处记录日志：可恢复或可忽略的异常用 `AdsLog.Warn()`, 导致当前操作中断的异常用 `AdsLog.Error()`. 日志应说明操作、相关标识和处理结果；捕获异常时保留异常详情, 重新抛出时使用 `throw;` 保留原始堆栈.
 - 异常构造函数需要参数名时, 使用 `nameof(adUnitId)` 等表达式. 重命名参数时, 异常报告的参数名也会同步更新.
+- 类的成员变量需要在后面标注它的含义
 
 ## 警告处理
 
@@ -46,15 +47,15 @@
 
 ## 命名规范
 
-| 对象 | 命名方式 | 示例 |
-| --- | --- | --- |
-| 类 | 大驼峰 | `AdsManager` |
-| 方法（含私有方法） | 大驼峰 | `LoadAd()`、`RetryLoad()` |
-| 属性 | 大驼峰 | `IsReady` |
-| 枚举成员 | 默认使用大驼峰 | `Idle`、`Loading`、`Ready`、`Reserved` |
-| 私有字段 | 下划线加小驼峰 | `_retryCount` |
-| 局部变量 | 小驼峰 | `retryCount` |
-| 参数 | 小驼峰 | `adUnitId` |
+| 对象                             | 命名方式                           | 示例                                           |
+| -------------------------------- | ---------------------------------- | ---------------------------------------------- |
+| 类                               | 大驼峰                             | `AdsManager`                                   |
+| 方法（含私有方法）               | 大驼峰                             | `LoadAd()`、`RetryLoad()`                      |
+| 属性                             | 大驼峰                             | `IsReady`                                      |
+| 枚举成员                         | 默认使用大驼峰                     | `Idle`、`Loading`、`Ready`、`Reserved`         |
+| 私有字段                         | 下划线加小驼峰                     | `_retryCount`                                  |
+| 局部变量                         | 小驼峰                             | `retryCount`                                   |
+| 参数                             | 小驼峰                             | `adUnitId`                                     |
 | 项目目录（含源码模块和辅助目录） | 大驼峰, 保留 `AI` 等缩写的大写写法 | `Core/Inventory/`、`Docs/`、`Tool/AI.Scripts/` |
 
 C# 命名空间由所属 `.csproj` 的 `RootNamespace` 和文件相对工程目录的子目录组成. 例如 `Core/Ads.Core.csproj` 的根命名空间是 `LSFramework.Ads`, 因此 `Core/Contracts/AdFormat.cs` 使用 `LSFramework.Ads.Contracts`, `Core/Inventory/AdUnitInventory.cs` 使用 `LSFramework.Ads.Inventory`.
