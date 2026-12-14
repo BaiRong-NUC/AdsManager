@@ -5,6 +5,7 @@ using LSFramework.Ads.Tests.AI.Test.Inventory;
 using LSFramework.Ads.Tests.AI.Test.Preload;
 using LSFramework.Ads.Tests.AI.Test.Routing;
 using LSFramework.Ads.Tests.AI.Test.Scheduling;
+using LSFramework.Ads.Tests.AI.Test.Tracking;
 using LSFramework.Ads.Utils.Logging;
 
 namespace LSFramework.Ads.Tests
@@ -18,6 +19,13 @@ namespace LSFramework.Ads.Tests
             Run("模拟计时", SchedulerTest.AdvanceManualClock);
             Run("宿主调度", SchedulerTest.DispatchOnHost);
             Run("调度退出", SchedulerTest.StopPendingTasks);
+
+            // 在接入广告业务前独立验证事件身份、快照和投递隔离.
+            Run("采集标识", AdTrackerTest.UniqueIds);
+            Run("采集快照", AdTrackerTest.Snapshot);
+            Run("采集异常隔离", AdTrackerTest.ReentrantFailure);
+            Run("采集并发顺序", AdTrackerTest.ConcurrentOrder);
+            Run("采集配置", AdTrackerTest.SinkConfiguration);
 
             Run("库存", AdUnitInventoryTest.LateTargetLoadDoesNotChangeReservedFallback);
             Run("库存", AdInventoryTest.LoadCallbackFindsFallbackById);
