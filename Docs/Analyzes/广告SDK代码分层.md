@@ -91,15 +91,28 @@ flowchart TB
 
 | 建议目录 | 职责与迁移方式 |
 | --- | --- |
-| `Core/Flow/` | 从 `AdsManager` 和 `AdBase` 提取请求与展示流程。绑定本次版位和实际展示单元，管理全屏互斥、冷却、奖励与关闭。游戏提供去广告权益和格式规则。 |
-| `Core/Routing/` | 按广告格式将决策档位映射为 Ad Unit，独立检查目标与基准的库存，只补缺少的单元。 |
-| `Core/Inventory/` | 按单元维护库存，合并重复加载。展示时按目标、基准的顺序复核平台就绪状态并占用。 |
+| `Core/Flow/` | 根目录保留 `AdFlow` 入口及配置。`Show/` 管理全屏互斥、展示会话、奖励和关闭。 |
+| `Core/Routing/` | `AdUnitRoute` 提供档位映射。`AdPreloadRouter` 选择基准和目标，提交加载计划，复核延迟请求是否仍有需求，转交实际结果。 |
+| `Core/Inventory/` | `AdInventory` 按格式和单元查找库存，`AdUnitInventory` 维护状态和来源。 |
+| `Core/Inventory/Loading/` | `AdPreloader` 合并在途请求、调用平台、校验回调并统一结算成功、失败和异常。 |
+| `Core/Inventory/Maintenance/` | `AdInventoryMaintenance` 协调复核和异步补货，`AdLoadRetry` 维护单元退避，`AdExpiration` 检查有效性。通过 `IAdInventoryPolicy` 向路由复核需求。 |
+| `Core/Inventory/Reservation/` | `AdShowReservation` 先尝试目标，再尝试基准。仅占用平台确认可用的库存。 |
 | `Core/Decision/` | 根目录按设备与同格式历史输出档位 ID，预推目标加载成功和失败后的下一档。`Data/` 定义档位枚举和历史快照。`Revenue/` 记录加载、展示与收益，计算 eCPM，并通过运行环境读写历史。`Configuration/` 预留给远程配置。 |
-| `Core/Contracts/` | 定义加载、就绪查询、展示及其回调，以及设备信息和状态存取接口。参数使用普通 C# 类型，收益包含单元、金额、币种、渠道和精度。 |
+| `Core/Contracts/` | 根目录保留通用格式和平台、运行环境、事件输出接口。`Loading/` 放加载计划、来源、结果及支持请求 ID 的扩展接口。 |
+| `Core/Tracking/` | `AdLifecycleEvents` 将业务结果转换成事件，`AdTracker` 排序与分发。`Events/` 定义事件快照、类型和原因枚举。 |
 | `Utils/Scheduling/` | `IScheduler.Elapsed` 提供本次运行内的单调时间。`Schedule` 返回单项取消句柄，零延迟也经宿主队列执行。Unity 宿主创建并释放 `Scheduler`，业务模块后续按需接入。 |
 | `Host/` | 宿主接入层。组装核心及其依赖，转交业务请求、应用生命周期事件和业务回调。当前 Unity 游戏可沿用静态 `AdsManager` 入口。 |
 | `Adapters/Ads/` | 广告平台适配层。实现加载、就绪查询、展示与事件转换。当前实现调用 MAX、订阅与解绑 `MaxSdkCallbacks`、转换 `MaxSdkBase.AdInfo`，并处理横幅创建和销毁。 |
 | `Adapters/Runtime/` | 环境适配层。提供设备信息和各格式决策历史的本地读写。 |
+
+**接入迁移**。项目内引用已同步调整。外部项目直接使用下列公开类型时，需要更新 `using` 并重新编译。只调用 `AdFlow` 的代码可以继续使用 `LSFramework.Ads.Flow`。
+
+| 公开类型 | 新命名空间 |
+| --- | --- |
+| `AdShowFlow`、`AdShowSession` | `LSFramework.Ads.Flow.Show` |
+| `AdPreloader` | `LSFramework.Ads.Inventory.Loading` |
+| `AdShowReservation` | `LSFramework.Ads.Inventory.Reservation` |
+| `AdEvent`、`AdEventData`、`AdEventType`、`AdLoadReason`、`AdRejectReason` | `LSFramework.Ads.Tracking.Events` |
 
 ### 更换宿主时如何复用核心
 
@@ -275,7 +288,7 @@ flowchart TD
 
 ### 过期检测与主动补货
 
-`AdExpiration` 按广告格式和单元独立记录加载成功时间。**检查间隔为 1 分钟（60 秒）**，缓存能否继续使用由平台的 `IsReady` 决定。即使缓存超过 30 分钟，只要平台仍确认可用就继续保留。
+每个广告单元通过 `AdUnitInventory.LoadContext` 保留库存来源和加载成功时间 `LoadedAt`。`AdExpiration` **每 1 分钟（60 秒）复核一次**，缓存能否继续使用由平台的 `IsReady` 决定。即使缓存超过 30 分钟，只要平台仍确认可用就继续保留。
 
 - **定时复核**从加载成功开始，每隔 1 分钟查询一次。恢复前台时额外复核，保留原定时任务。全屏展示期间忽略焦点恢复通知。
 - **展示前复核**先查目标，再查基准。平台查询异常时保留库存，本次跳过该单元。明确失效时将 `Ready` 退回 `Idle`，排队补货，当前展示不等加载结果。
@@ -287,7 +300,7 @@ flowchart TD
 展示失败后结束本次请求，不在同一次点击中再次展示。补货由调度器异步执行，游戏无需等待补货结果。
 
 - **会话结束**由 `AdShowSession` 处理。正常关闭推进下一轮决策。平台报告展示失败或 `Show` 抛出异常时，释放实际占用的库存和全屏展示权，保留其他就绪库存。每个会话只处理首次结束事件，已发奖励保留，结束后不再发奖。
-- **恢复库存**与过期检测共用 `AdPreloadRouter.ScheduleRefill`。仅当失败单元是当前目标时清除其旧可用结果，不直接降档。零延迟任务执行前重新检查需求和库存，补货加载失败才进入指数退避。未注入调度器时仍由调用方手动预加载。
+- **恢复库存**与过期检测共用 `AdInventoryMaintenance.ScheduleRefill`。仅当失败单元是当前目标时清除其旧可用结果，不直接降档。零延迟任务执行前重新检查需求和库存，补货加载失败才进入指数退避。未注入调度器时仍由调用方手动预加载。
 - **回调归属**由 MAX 适配器按格式、单元 ID 和平台提供的版位匹配。连续两次展示的标识完全相同时，仅凭这些字段无法区分跨会话的迟到回调。
 
 ```mermaid
@@ -344,14 +357,104 @@ flowchart TD
 
 ## 广告请求关联与事件采集（设计方案）
 
-本阶段要能回答三个问题：一条广告从哪次加载而来，玩家请求展示时用了哪条库存，这次展示最终带来了多少收益。**本地 JSONL 持久化、Firebase Analytics 适配和 BigQuery 导出分析都在本阶段交付范围内。** 当前已有 `AdsDecision` 决策快照和独立采集框架，业务事件接入、文件写入和云端适配待实现。
+**模型先验证 V1，原始数据从 V1 起覆盖三个阶段。** SDK 已关联决策、加载、库存、展示和收益，支持本地 JSONL 与 Firebase 事件映射。正式游戏还需提供真实配置、接通 Analytics 并验证 BigQuery 导出。未启用输出时不会积累训练历史。
+
+### 当前推荐版本 · 从决策到展示收益
+
+推荐由宿主每次运行创建一个 `AdTracker`，通过 `AdFlow` 的可选 `tracker` 参数注入，激励和插屏共享事件序号，各自独立选档。**业务层决定发生了什么，`AdLifecycleEvents` 统一填写事件字段，`AdTracker` 负责编号和分发。** 关闭采集时不产生分析事件。支持回传 ID 的平台仍会得到独立的请求标识，用于隔离迟到回调。
+
+```mermaid
+flowchart TD
+    Host["宿主接入层 Host<br/>创建共享 AdTracker"]
+    subgraph Core["纯 C# 核心 Ads.Core"]
+        Flow["流程层 Flow<br/>初始化、预加载、展示入口"]
+        Decision["决策层 Decision<br/>选择目标档位、确认决策结果"]
+        History["AdRevenueHistory<br/>维护决策历史快照"]
+        Routing["策略层 Routing<br/>决定加载哪个单元及加载原因"]
+
+        subgraph Inventory["库存层 Inventory"]
+            Preloader["AdPreloader<br/>真实加载与结果处理"]
+            Context["AdLoadContext<br/>一次加载的关联信息"]
+            Unit["AdUnitInventory<br/>维护库存状态与来源"]
+            Maintenance["AdInventoryMaintenance<br/>复核与补货调度"]
+            Retry["AdLoadRetry<br/>重试调度"]
+            Expiration["AdExpiration<br/>过期复核"]
+        end
+
+        subgraph Tracking["事件采集层 Tracking"]
+            Events["AdLifecycleEvents<br/>决策与库存事件"]
+            Show["AdShowOpportunity<br/>业务展示机会与收益"] --> Tracker
+            Tracker["AdTracker<br/>生成 ID、事件排序、分发"]
+            Events --> Tracker
+        end
+
+        Contracts["Contracts<br/>IAdLoader / IAdEventSink"]
+        Flow --> Routing
+        Flow -.展示与收益.-> Show
+        Decision -->|目标档位| Routing
+        Decision --> History
+        Routing -->|加载计划| Preloader
+        Preloader --> Context
+        Preloader --> Unit
+        Preloader --> Maintenance
+        Maintenance --> Retry
+        Maintenance --> Expiration
+        Preloader -->|AdLoadResult| Routing
+        Routing -->|实际结果反馈| Decision
+        Decision -.决策事件.-> Events
+        Preloader -.加载事件.-> Events
+        Retry -.重试事件.-> Events
+        Maintenance -.过期事件.-> Events
+        Tracker --> Contracts
+        Preloader --> Contracts
+    end
+    Host --> Flow
+    Contracts --> MAX["广告平台适配层<br/>AppLovin MAX"]
+    Contracts --> Local["本地事件记录<br/>JSONL"]
+    Contracts --> Firebase["Firebase Analytics<br/>BigQuery"]
+
+    classDef normal fill:#e8f5e9,stroke:#43a047,color:#17324d
+    classDef context fill:#e3f2fd,stroke:#4285f4,color:#17324d
+    classDef tracking fill:#fff3e0,stroke:#fb8c00,color:#604020
+    classDef external fill:#f3e5f5,stroke:#9575cd,color:#493669
+    class Flow,Decision,Routing,Preloader,Unit,Maintenance,Retry,Expiration,Contracts normal
+    class Context,History,Host context
+    class Events,Show,Tracker tracking
+    class MAX,Local,Firebase external
+```
+
+实线表示业务调用与数据传递，虚线表示采集来源。Unity 宿主装配共享采集器，文件和远程输出可独立启用。Firebase 分支需要游戏提供转发方法。
+
+1. **发单前**，路由给出 `AdLoadPlan`。库存取得加载权后，才创建 [AdLoadContext](../../Core/Contracts/Loading/AdLoadContext.cs)，固定目标档、实际档、加载原因及重试来源。
+2. **收到结果**，加载器统一生成 [AdLoadResult](../../Core/Contracts/Loading/AdLoadResult.cs)，保存来源、耗时、是否成功、失败详情、错误码、能否重试和调用异常标志。库存先结算并发送终态事件，再登记维护任务，最后由路由将结果转交决策层。这样即使决策同步换档，也能取消刚登记的旧任务。
+3. **任务到期**，库存通过 [IAdInventoryPolicy](../../Core/Inventory/Maintenance/IAdInventoryPolicy.cs) 重新申请加载。路由复核当前目标，库存再次检查空闲状态和退避限制。复用缓存只反馈可用性，不增加加载次数。
+
+| 业务触发点 | 这一步已接入的事件 | 关联与去重规则 |
+| --- | --- | --- |
+| `AdDecision` 采用目标、确认结果 | `DecisionSelected`、`DecisionResolved` | 候选预推不编号。实际采用才创建 `DecisionId`，同轮失败后重试成功可再次确认结果，分别关联实际 `LoadId` |
+| `AdPreloader` 取得加载权、收到结果 | `LoadRequested`、`LoadSucceeded`、`LoadFailed` | 计划被库存或退避拦截时不编号。先绑定 `LoadId` 再调用平台。首次有效回调结束请求，同步回调后抛错不重复结算 |
+| `AdLoadRetry` 登记或撤销等待 | `LoadRetryScheduled`、`LoadRetryCancelled` | 等待事件引用失败的 `LoadId`，自然到期不算取消。真正重试时创建新 ID，`ParentLoadId` 指向上次失败。等待上限为 64 秒，`RetryCount` 继续递增 |
+| `AdExpiration` 确认原库存失效 | `InventoryExpired` | 使用原库存的 `LoadId` 和 `LoadDecisionId`，同时记录失效时的 `DecisionId`。从加载成功起计算缓存时长，每分钟正常复核不产生事件 |
+
+例如 `D001` 同时发出基准 `L001` 和目标 `L002`。目标失败后，重试 `L003` 指向 `L002`，成功仍归 `D001`。换到 `D002` 后，若原基准过期，事件保留 `LoadDecisionId=D001`、`LoadId=L001` 和 `DecisionId=D002`。过期补货开启新加载链，重试次数从 0 开始。首轮预测期间先发出的基准请求允许没有决策 ID，后续不回填。
+
+**回调匹配**。能原样传回请求 ID 的适配器实现 [IAdRequestLoader](../../Core/Contracts/Loading/IAdRequestLoader.cs)。成功和失败均须回传本次 `loadId`，缺失或不一致的结果直接忽略。现有 MAX 适配器继续使用 `IAdLoader`，按格式、单元和 `Loading` 状态核对。MAX 当前回调没有提供原请求 ID，同单元重试开始后无法可靠区分上一请求的迟到结果。不能用最近一次发单的 ID 给旧回调补标。
+
+**两类历史**。同一次失败分别产生以下两种数据，任一输出异常都不应阻断另一条路径。
+
+| 数据 | 写入路径 | 保存内容与用途 |
+| --- | --- | --- |
+| 决策快照 | `AdDecision → AdRevenueHistory → IAdDecisionRuntime` | 按格式保存选档所需的最近结果及业务失败说明。读取、推理、保存均使用副本，关闭采集仍更新。 |
+| 事件明细 | `AdLifecycleEvents` 和 `AdShowOpportunity` → `AdTracker` → `IAdEventSink` | 按次记录关联 ID、耗时、数值错误码和固定分类，不发送原始失败文本。长期存储由接收器负责。 |
+
+[AdShowOpportunity](../../Core/Tracking/AdShowOpportunity.cs) 在业务请求进入时分配 `ShowId`。拿到库存后，`InventoryReserved` 将它与实际 `LoadId` 绑定。被拦截的机会仍计入请求分母。
 
 ### 事件输出与平台适配
 
 ```mermaid
 flowchart TD
     Tracker[AdTracker] --> Sink[IAdEventSink]
-    Sink --> Logs["AdLogEventSink<br/>调试日志"]
+    Sink --> Logs["AdJsonLinesSink<br/>本地事件明细"]
     Sink --> Firebase["FirebaseEventSink<br/>Firebase 埋点"]
     Sink --> Game["GameEventSink<br/>游戏已有埋点系统"]
     Sink --> Server["ServerEventSink<br/>自研服务端"]
@@ -365,7 +468,7 @@ flowchart TD
     class Firebase,Game,Server,BQ,Analysis,Training external
 ```
 
-图中紫色虚线表示外部接入。Firebase 和 BigQuery 为必接项，游戏自有埋点和自研服务端为可选扩展。文件接收器 `AdFileEventSink` 同样实现 `IAdEventSink`，存储路径见下一图。
+紫色虚线表示依赖外部接入。长期分析走 Firebase 和 BigQuery，游戏自有埋点和自研服务端为可选扩展。
 
 | 模块 | 输入 | 职责与输出 |
 | --- | --- | --- |
@@ -374,14 +477,14 @@ flowchart TD
 | `Core/Flow` | 业务请求、选中的库存、展示会话回调 | 记录拦截原因、实际展示、奖励、关闭及原会话收益 |
 | `Core/Tracking` | 上述状态变化 | `AdTracker` 生成关联 ID、时间和序号，构建不可变的 `AdEvent`，由 `AdEventType` 标明类型 |
 | `Core/Contracts` | `AdEvent` | 定义 `IAdEventSink.Track(AdEvent)`，核心不引用 Unity、Firebase 或文件系统 |
-| `Adapters/Runtime/Tracking`、`Host/Unity` | 接收器配置、用户同意状态、宿主生命周期 | 规划由宿主按需向 `AdTracker` 注入日志、文件和 Firebase 接收器。采集器已支持多个接收器独立投递，单个接收器异常时记录警告并继续分发 |
+| `Adapters/Runtime/Tracking`、`Host/Unity` | 接收器配置、用户同意状态、宿主生命周期 | 宿主按需注入文件和外部接收器。单个接收器异常时记录警告并继续分发 |
 
 #### 采集框架调用约定
 
 - 每个管理器运行周期共用一个 [AdTracker](../../Core/Tracking/AdTracker.cs)。没有接收器时 `Enabled` 为 `false`，`Track` 直接返回。调用方可在分配关联 ID 和构造业务字段前检查此开关。
 - `NewDecisionId()`、`NewLoadId()`、`NewShowId()`、`NewRevenueId()` 生成关联标识，已有收益 ID 时沿用原值。分配这些标识不消耗事件序号。
 - `Track(eventType, format, data)` 按值复制 `AdEventData`。接收器通过 `AdEvent.Data` 读取业务字段，各接收器共享同一份只读事件。事件按入队顺序从 1 编号，重入事件等当前事件投递完毕后再分发。
-- 接收器在当前分发线程上执行，耗时操作由接收器自行排队。框架不长期保存事件，当前通过内存接收器验证，不会自动写文件或联网。
+- 接收器在当前分发线程上执行，耗时操作由接收器自行排队。文件接收器在后台写入，远程接收器由宿主提供。
 
 ### 数据保存位置与用途
 
@@ -426,17 +529,17 @@ flowchart TD
 
 | 位置 | 内容与读取方式 | 进度 |
 | --- | --- | --- |
-| 运行内存 | 保存当前请求、库存与会话的关联，限制待结算记录数量，退出时释放 | 本阶段补齐关联字段 |
+| 运行内存 | 保存当前请求、库存与会话的关联 | 已接入 |
 | `AdsDecision/{格式}.json` | 激励与插屏分别保存最近决策、加载、展示和收益快照，启动时恢复 | 已有 |
-| `AdsTracking/YYYY-MM-DD.jsonl` | 每行一条完整事件，按 UTC 日期追加，支持离线还原请求过程 | 本阶段必做 |
+| `Application.persistentDataPath/AdsTracking/ads-yyyy-MM-dd-<ticks>.jsonl` | 每行一条完整事件，按 UTC 日期分卷，支持离线还原请求过程 | 已接入，正式包默认关闭 |
 | `AdsStatistics/{格式}.json` | 按档位和统计窗口保存样本量、成功次数、耗时总和和收益总和，供决策直接读取 | 后续动态升降档阶段 |
-| Firebase Analytics → BigQuery | 跨运行周期分析各版本、广告格式、版位和档位表现，生成模型训练样本 | 本阶段必做 |
+| Firebase Analytics → BigQuery | 跨运行周期分析各版本、广告格式、版位和档位表现，生成模型训练样本 | 已有事件映射与检查查询，待游戏接入和实测 |
 
 #### 本地持久化规则
 
 - 开发环境默认开启详细文件记录。正式环境提供独立开关，默认关闭详细文件，可按需开启。控制台打印、文件记录和远程上报分别配置，关闭其中一个不影响其他输出。
-- 建议初始参数为每 **20 条或 10 秒**刷新一次，以先达到者为准。使用有容量上限的内存队列，由单个后台写入任务按序追加 UTF-8 JSONL。进入后台或正常退出时尝试刷新，强制结束进程可能丢失尚未落盘的记录。
-- 建议保留最近 **3 天**，总量上限 **5 MB**。跨日或单卷超限时分卷，按时间从旧到新清理 `AdsTracking` 自有文件，保留当前写入卷。读取时跳过并报告末尾不完整的行。以上为待实测的配置初值。
+- [AdJsonLinesSink](../../Adapters/Runtime/Tracking/Local/AdJsonLinesSink.cs) 使用 512 条队列，单个后台线程按序追加 UTF-8 JSONL。每 **20 条或 10 秒**刷新，失焦或正常退出时尝试刷新，强制结束进程可能丢失尚未落盘的记录。
+- 保留最近 **3 个 UTC 日**，总量上限 **5 MB**，每卷约 1 MB。按时间从旧到新清理自有分卷。离线读取时应检查末行是否完整。`SchemaVersion=1` 的顶层 `EventType` 和 `Format` 为名称，`Data` 内枚举按数值解读。
 - 队列满、磁盘不足或写入失败时记录丢弃数量和限频告警，不能阻塞展示或奖励回调。文件只用于诊断和分析，不自动回放到 Firebase，避免重复上报。禁止记录玩家身份、广告标识符和未脱敏的错误原文。
 
 ### 请求关联与事件字段
@@ -474,12 +577,38 @@ flowchart TD
 ### Firebase Analytics 与 BigQuery 适配
 
 1. **宿主控制上报**。Firebase 初始化完成且用户同意状态允许后才启用 `FirebaseEventSink`。测试默认使用内存接收器，不发真实广告请求或分析事件。内部 ID 只用于关联，不能消除 MAX 同一单元、同一版位连续展示时的回调歧义。
-2. **统一事件映射**。建议新增 `ls_ad_event`，用 `event_type` 区分上述内部事件。公共参数为 `schema_version`、`event_id`、`tracking_session_id`、`event_seq`、`occurred_at_ms`、`event_type`、`ad_format`。按事件选传 `decision_id`、`load_decision_id`、`load_id`、`parent_load_id`、`show_id`、`revenue_id`、`ad_unit_id`、`placement`、`target_tier`、`actual_tier` 及相关结果字段。每种事件使用参数白名单，总数不超过 25 个。枚举用稳定字符串，档位和耗时用整数，布尔用 0/1，金额用双精度。高基数 ID 仅用于明细关联。
-3. **保留既有口径**。`ls_ad_show` 继续表示发起展示时的版位、格式和就绪状态，保留 `INTER`、`REWARDED`、`APPOPEN` 拼写。`ls_ad_impression` 继续承载收益，保留 `revenue_id`、`value`、`currency=USD`、`ad_unit_name` 及原有 `ad_format` 映射。若游戏已上报，由原入口补充关联字段，适配器不重复发同名事件。`ls_ad_event` 的 `RevenuePaid` 通过相同 `revenue_id` 关联，云端金额只汇总一次。
+2. **统一事件映射**。[FirebaseEventSink](../../Adapters/Runtime/Tracking/Firebase/FirebaseEventSink.cs) 用 `ls_ad_event` 记录 `event_type`、`occurred_at_ms` 和各阶段关联键与结果。`ls_ad_sample`、`ls_ad_environment`、`ls_ad_candidate` 分别记录输入、环境和每档候选。每条都有独立 `event_id` 和公共的 `schema_version`、`tracking_session_id`、`event_seq`、`ad_format`。用 `source_event_id` 回连主事件，再按 `sample_kind` 区分 `prediction` 与 `current`。每条最多 25 个参数，布尔用 0/1，金额用双精度，超过 100 字符的字符串会告警并省略。
+3. **保留既有口径**。游戏原有 `ls_ad_show` 和 `ls_ad_impression` 保持原样，适配器不重复上报这两个事件。`RevenuePaid` 的 `revenue_id` 由 SDK 单独生成，尚未与游戏原埋点共享。训练时只取一套收益明细，不能把两套金额相加或按时间猜测关联。
 4. **导出与关联**。通过 Firebase 项目关联 BigQuery，客户端仅写 Analytics。按应用、数据流、版本和日期读取 `events_YYYYMMDD`，从 `event_params` 按类型提取参数。用 `(stream_id, event_id)` 去重明细，按运行 ID 加 `LoadId` 或 `ShowId` 分别聚合，再关联按 `(stream_id, revenue_id)` 去重的收益。先聚合再连接，避免一条收益被多个事件重复累加。跨日回调按请求归属日回填，日内表仅用于预览。
 5. **适配现有训练数据**。[现有样本 SQL](../../Core/Decision/Model/Training/ExtractSamples.sql) 使用特定应用、数据集和广告单元，读取 `interstitial`、`rewarded`。接入新游戏时单独配置项目、应用、格式映射和单元范围，保留旧训练口径。缺少关联 ID 的历史数据单列，不按时间就近匹配。
 
 参考 [Firebase Unity 事件记录](https://firebase.google.com/docs/analytics/unity/events)、[GA4 采集限制](https://support.google.com/analytics/answer/9267744)、[Firebase 关联 BigQuery](https://firebase.google.com/docs/projects/bigquery-export) 和 [BigQuery 导出字段](https://support.google.com/analytics/answer/7029846)。
+
+#### V1 发布前的接入与验收
+
+在 `Init` 前配置 [AdsConfig.Tracking](../../Host/Unity/Tracking/AdTrackingOptions.cs)。下面的变量与回调由游戏提供。`ForwardIfAllowed` 每次检查用户同意状态和 Firebase 初始化结果，将字典中的字符串、长整数和双精度值转为对应的 Firebase 参数，再调用 `FirebaseAnalytics.LogEvent`。
+
+```csharp
+config.Tracking.LocalFiles = enableLocalDiagnostics;
+config.Tracking.Samples.Environment = () => new AdEnvironment
+{
+    Country = country,
+    DeviceBrand = brand,
+    DevicePerformance = performanceTier,
+    InstallDays = installDays,
+    PlayerSegment = segment,
+    StrategyVersion = strategyVersion,
+    ConfigVersion = configVersion,
+    ExperimentGroup = experimentGroup,
+    IsTest = isTestTraffic
+};
+config.Tracking.Samples.FloorUsd = (format, unit) => ReadEffectiveFloorUsd(format, unit);
+config.Tracking.Sink = new FirebaseEventSink(ForwardIfAllowed);
+```
+
+正式包默认关闭本地文件。没有接收器时初始化会告警，无权上报或转发方法跳过时也不会产生云端样本。发布前检查已关联 BigQuery 的数据流。使用[样本检查查询](../../Core/Decision/Model/Training/AuditAdSamples.sql)替换数据集、传入 `@app_id` 和属性时区的 `@start_suffix`、`@end_suffix`（`YYYYMMDD`）。分版本、格式和数据流核查原始量、去重量和断链数，仅把明确标记的 `production` 用于正式分析。测试、未知、缺键和缺少安装标识的样本需单查。
+
+重点检查 `bad_candidates`、`missing_floor`、`missing_config`、`bad_show_chain` 与 `revenue_coverage`。跨日重查仍缺失时，先排查配置、转发和迟到回调。查询仅检查覆盖情况，不生成训练标签。即使完全没有上报，查询也无法从空表识别丢失的请求，需与游戏入口计数对账。
 
 ### 可计算指标与动态升降档
 
@@ -505,10 +634,10 @@ flowchart TD
 ### 分步实施与验收
 
 - [x] **第一步 · 采集框架**。已实现 `AdTracker`、`AdEvent`、`AdEventType`、`IAdEventSink`，测试覆盖跨运行周期 ID 唯一性、事件快照、并发及重入顺序、接收器异常隔离和关闭采集。
-- [ ] **第二步 · 决策与库存关联**。验证双档并行、退避重试、重复加载拦截、库存过期和跨轮复用。
-- [ ] **第三步 · 展示与收益关联**。验证无库存拦截、兜底、异常关闭、重复奖励、迟到收益及无法匹配的回调。
-- [ ] **第四步 · 本地持久化**。验证 JSONL 批量追加、跨日分卷、容量清理、异常退出和写入失败处理。
-- [ ] **第五步 · Firebase 与 BigQuery**。实现宿主开关、字段映射和去重查询。用同一批模拟事件核对本地明细与导出样例的十项指标，正式接入时再验证实际导出和旧埋点兼容性。
+- [x] **第二步 · 决策与库存关联**。已接入 8 类事件，模拟测试覆盖双档并行、异步选档、真实重试序号、换档取消、重复回调、跨轮库存过期、补货来源和接收器异常隔离。
+- [x] **第三步 · 展示与收益关联**。已接入拦截、兜底、展示、奖励和迟到收益。模拟会话通过，MAX 真机连续展示归属仍需核验。
+- [x] **第四步 · 本地持久化**。已实现后台 JSONL 分卷，测试覆盖反读、旧文件清理和不可写路径。真机跨日、强杀与磁盘压力仍需实测。
+- [ ] **第五步 · Firebase 与 BigQuery**。已完成字段映射、模拟接收和检查查询。待游戏转发、真实导出、旧埋点兼容验证及十项指标对账。
 
 ## 机器学习选档与收益预测（规划）
 
@@ -664,13 +793,26 @@ flowchart TD
 
 ### 分阶段验证与采集要求
 
+**当前推荐先验证 V1 基础模型，线上选档继续沿用已有规则。** 先在相同样本及时间切分下逐组验证特征，避免把样本覆盖差异当作模型提升。V2 需要真实的多档尝试，V3 需要包括未展示和兜底在内的全部机会。未尝试档位没有真实结果，记录候选也无法补出这些标签。
+
 | 阶段 | 候选输入 | 预测目标与验证方式 |
 | --- | --- | --- |
 | V1 基础模型 | `AdFormat`、`Country`、`DeviceBrand`、`DeviceModel`、`OSVersion`、`LastEcpm`、`MeanLast3Ecpm`、`MeanLast5Ecpm`、`MeanLast10Ecpm`、`PriorCount`、`SecondsSinceLast`、`EcpmStdDev` | 预测下一次基准广告 eCPM。保留现有脚本作为对照，在相同样本与时间切分下逐组验证新增特征对平均绝对误差（MAE）的影响 |
 | V2 档位模型 | 在 V1 上加入候选底价、档位配置、加载与展示表现、失败次数 | 分别预测各档位填充概率和成功展示时的条件 eCPM，按档位检查概率校准与收益误差 |
 | V3 综合决策 | 在 V2 上加入玩家行为、库存状态、时间环境 | 估算含兜底的每次展示机会收益。通过对照实验同时检查实际收益、展示请求满足率与等待耗时 |
 
-事件采集阶段需要为后续训练保留以下信息。
+#### 从 V1 开始保留的数据
+
+| 来源 | 可用数据与边界 |
+| --- | --- |
+| SDK 自动记录 | [快照](../../Core/Flow/Sampling/AdSampleCapture.cs)记录本地时间、运行时长、各候选单元、库存状态、重试、缓存年龄和加载来源。决策另记上一目标与实际档、历史 eCPM、预推假设及选档原因。真实事件保留加载、重试、过期、展示等待、拒绝、兜底、奖励与收益。 |
+| Unity 默认补充 | 应用版本、平台、系统、设备型号、网络可达类型。默认策略 `rule-v1`，编辑器和开发包标为测试。 |
+| 游戏在采集当时提供 | [AdSampleSource](../../Core/Tracking/Samples/AdTrainingSample.cs) 提供当时生效的单元底价（美元每千次，未知留空，零有效）、国家、品牌、性能、安装天数、玩家分层、策略与配置版本、实验组、正式包测试标记。有模型时填模型版本。历史配置变化无法靠当前值回填。 |
+| 离线按历史还原 | 经授权且标识稳定时，按应用、流、`user_pseudo_id`、格式和基准单元重建收益窗口、均值、标准差、次数及间隔。按实际档和机会目标分别重建成功率、连续失败、奖励率及机会收益。标识重置、缺少历史或仅有三天本地文件时标记窗口不完整。 |
+
+`DecisionSelected` 同时带预推输入和正式采用快照。`LoadRequested` 在取得加载权后采样，`ShowRequested` 在占用库存前采样。训练预推只取 `prediction`，按 `captured_at_ms` 截止，同一运行内只计 `event_seq <= through_seq` 的既有事件。采用时的 `current` 和后来到达的结果不能倒填到预推输入。
+
+以下是后续模型接入时的验收要求，目前规则没有产生的预测值和特征版本不伪造。
 
 - **决策快照**。按 `DecisionId` 记录决策时刻、可选档位、实际选择、有效底价与配置版本、历史统计及样本量、连续失败次数、库存状态。提前预测时分别记录特征生成时间和决策采用时间，标明预推分支的假设条件。
 - **预测记录**。保存特征版本、模型版本、策略版本、预测值和决策原因。规则选档时缺少的预测值留空。若快照超出 Firebase 单事件参数限制，按决策和候选档拆分，使用相同 `DecisionId` 关联并分别生成 `EventId`。
