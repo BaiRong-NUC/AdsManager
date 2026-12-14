@@ -38,6 +38,7 @@ namespace LSFramework.Ads.Tests
             Run("跨请求迟到回调", AdLoadIsolationTest.LateCallbacks);
             Run("决策与事件历史隔离", AdLoadIsolationTest.SeparateHistories);
             Run("展示机会与迟到收益", AdOpportunityTest.AttributeRevenue);
+            Run("本地训练样本反读", AdLocalTrackingTest.ReadBack);
 
             Run("库存", AdUnitInventoryTest.LateTargetLoadDoesNotChangeReservedFallback);
             Run("库存", AdInventoryTest.LoadCallbackFindsFallbackById);

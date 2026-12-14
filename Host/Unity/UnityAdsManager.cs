@@ -1,5 +1,7 @@
 using System;
 using System.Threading;
+using LSFramework.Ads.Adapters.Runtime.Tracking.Local;
+using LSFramework.Ads.Host.Unity.Tracking;
 #if UNITY_5_3_OR_NEWER
 using LSFramework.Ads.Adapters.Ads.Unity.Max;
 using LSFramework.Ads.Adapters.Runtime.Decision;
@@ -16,6 +18,7 @@ namespace LSFramework.Ads.Host.Unity
     public sealed class AdsConfig
     {
         internal AdFlowConfig FlowConfig { get; } // 传给核心的分格式广告单元配置.
+        public AdTrackingOptions Tracking { get; } = new AdTrackingOptions(); // 在 Init 前设置本地开关、样本和接收器.
 
         /// <summary>分别配置激励和插屏, 省略单元或传入空数组时停用对应格式.</summary>
         /// <param name="rewardedIds">激励单元数组, 下标 0 为基准.</param>
@@ -34,6 +37,7 @@ namespace LSFramework.Ads.Host.Unity
     {
         private static AdsConfig _config; // 游戏初始化前提供的广告配置.
         private static AdFlow _flow; // 已开放给游戏调用的广告流程.
+        private static AdJsonLinesSink _local; // 宿主退出时排空的本地队列.
 #if UNITY_5_3_OR_NEWER
         private static MaxFullScreenPlatform _platform; // 本次运行订阅 MAX 事件的适配器.
         private static Scheduler _scheduler; // 绑定 Unity 主线程的共享调度器.
@@ -71,6 +75,9 @@ namespace LSFramework.Ads.Host.Unity
                 return false;
             }
 
+            // 先接入采集, 保留首轮决策和 SDK 首次就绪时的加载.
+            _config.FlowConfig.Samples = _config.Tracking.BindSamples();
+            var tracker = _config.Tracking.Create(out _local);
 #if UNITY_5_3_OR_NEWER
             // 在调用 MAX 前保存启动状态, 防止异步初始化期间重复订阅或更换配置.
             _platform = new MaxFullScreenPlatform();
@@ -88,7 +95,8 @@ namespace LSFramework.Ads.Host.Unity
                     _platform,
                     _platform.IsReady,
                     runtime: runtime,
-                    scheduler: _scheduler);
+                    scheduler: _scheduler,
+                    tracker: tracker);
                 _pendingFlow = flow;
                 UnityEngine.Application.quitting += ResetForPlayMode;
                 UnityEngine.Application.focusChanged += OnFocusChanged;
@@ -112,7 +120,7 @@ namespace LSFramework.Ads.Host.Unity
 #else
             // 独立 .NET 测试进程使用可单步推进的模拟平台.
             var platform = new SimulatedAdPlatform(context, CancellationToken.None);
-            var flow = new AdFlow(_config.FlowConfig, platform, platform, platform.IsReady);
+            var flow = new AdFlow(_config.FlowConfig, platform, platform, platform.IsReady, tracker: tracker);
 
             // 先绑定模拟平台的成功事件再发起首轮预加载, 即使同步回调也能找到本轮流程.
             platform.AdLoaded += flow.OnAdLoaded;
@@ -199,6 +207,9 @@ namespace LSFramework.Ads.Host.Unity
             return false;
         }
 
+        /// <summary>在宿主进入后台前请求尽快写入本地样本.</summary>
+        public static void FlushTracking() => _local?.Flush();
+
 #if UNITY_5_3_OR_NEWER
         /// <summary>恢复焦点后通知已初始化的流程复核广告库存.</summary>
         /// <param name="focused">应用是否已重新获得焦点.</param>
@@ -206,6 +217,8 @@ namespace LSFramework.Ads.Host.Unity
         {
             if (focused)
                 _flow?.OnForeground();
+            else
+                FlushTracking();
         }
 
         /// <summary>解除 SDK 和 Unity 静态回调, 允许重新初始化.</summary>
@@ -222,6 +235,8 @@ namespace LSFramework.Ads.Host.Unity
             _pendingFlow = null;
             _platform?.Dispose();
             _platform = null;
+            _local?.Dispose();
+            _local = null;
         }
 
         /// <summary>每次进入 Play Mode 重置宿主, 兼容关闭 Domain Reload 的编辑器设置.</summary>

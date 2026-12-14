@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using LSFramework.Ads.Host.Unity;
+using LSFramework.Ads.Tests.AI.Test.Tracking;
+using LSFramework.Ads.Tracking.Events;
 using LSFramework.Ads.Tests.Support;
 
 namespace LSFramework.Ads.Tests.AI.Test.Unity
@@ -23,11 +25,16 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
                 Action close = () => closes++;
                 Action reward = () => rewards++;
                 TestAssert.That(!UnityAdsManager.TryShowRewarded("revive", reward, close) && closes == 1, "未初始化应结束点击.");
-                UnityAdsManager.Configure(new AdsConfig(
+                var sink = new RecordingAdEventSink();
+                var config = new AdsConfig(
                     rewardedIds: new[] { "test-fallback", "test-target" },
-                    interstitialIds: new[] { "inter-base" }));
+                    interstitialIds: new[] { "inter-base" });
+                config.Tracking.Sink = sink;
+                UnityAdsManager.Configure(config);
                 TestAssert.That(UnityAdsManager.Init() && UnityAdsManager.Init(), "重复初始化应复用已启动的宿主.");
                 TestAssert.That(context.PendingCount == 3, "宿主首轮应安排两个激励单元及一个插屏单元.");
+                TestAssert.That(sink.Events[0].EventType == AdEventType.DecisionSelected
+                    && sink.Events[0].Data.Sample?.Environment.IsTest == true, "宿主漏记首轮决策或模拟流量标记.");
                 TestAssert.That(!UnityAdsManager.TryPreloadRewarded(), "首轮在途应合并重复预加载.");
                 TestAssert.That(!UnityAdsManager.TryShowRewarded("revive", reward, close) && closes == 2, "尚未就绪应立即结束点击.");
 
