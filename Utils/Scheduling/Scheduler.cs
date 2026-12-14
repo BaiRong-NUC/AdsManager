@@ -10,10 +10,10 @@ namespace LSFramework.Ads.Utils.Scheduling
     /// <summary>使用单调时钟计时, 将到期任务投递至宿主提供的同步上下文.</summary>
     public sealed class Scheduler : IScheduler, IDisposable
     {
-        private readonly Stopwatch _clock = Stopwatch.StartNew();
-        private readonly SynchronizationContext _context;
-        private readonly Dictionary<PendingTask, Action> _pending = new Dictionary<PendingTask, Action>();
-        private bool _disposed;
+        private readonly Stopwatch _clock = Stopwatch.StartNew(); // 本次运行内计算时间差的单调时钟.
+        private readonly SynchronizationContext _context; // 接收已到期任务的宿主线程上下文.
+        private readonly Dictionary<PendingTask, Action> _pending = new Dictionary<PendingTask, Action>(); // 等待中或已排队但尚未执行的回调.
+        private bool _disposed; // 调度器是否已停止接收新任务.
 
         /// <summary>从调度器创建起经过的时间.</summary>
         public TimeSpan Elapsed => this._clock.Elapsed;
@@ -142,8 +142,8 @@ namespace LSFramework.Ads.Utils.Scheduling
         /// <summary>仅允许持有者取消当前任务.</summary>
         private sealed class PendingTask : IDisposable
         {
-            private readonly Scheduler _owner;
-            internal CancellationTokenSource Cancellation { get; } = new CancellationTokenSource();
+            private readonly Scheduler _owner; // 登记本任务并管理其回调的调度器.
+            internal CancellationTokenSource Cancellation { get; } = new CancellationTokenSource(); // 仅用于中止本任务的等待.
 
             /// <summary>绑定登记该任务的调度器.</summary>
             /// <param name="owner">持有待执行回调的调度器.</param>

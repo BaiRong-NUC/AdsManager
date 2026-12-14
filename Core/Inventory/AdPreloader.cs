@@ -7,8 +7,8 @@ namespace LSFramework.Ads.Inventory
     /// <summary>协调单个广告单元的预加载. 宿主须在同一调度线程上发起请求并转交平台回调.</summary>
     public sealed class AdPreloader
     {
-        private readonly AdInventory _inventory;
-        private readonly IAdLoader _loader;
+        private readonly AdInventory _inventory; // 预加载与展示共用的单元库存.
+        private readonly IAdLoader _loader; // 向平台发出加载请求的接口.
 
         internal AdInventory Inventory => this._inventory;
 
@@ -86,7 +86,8 @@ namespace LSFramework.Ads.Inventory
         /// <param name="format">平台回传的广告格式.</param>
         /// <param name="adUnitId">平台回传的广告单元 ID.</param>
         /// <param name="reason">平台回传的失败原因.</param>
-        public void OnAdLoadFailed(AdFormat format, string adUnitId, string reason = null)
+        /// <param name="canRetry">配置错误等不可恢复的失败传入 false.</param>
+        public void OnAdLoadFailed(AdFormat format, string adUnitId, string reason = null, bool canRetry = true)
         {
             // 迟到或归属不明的失败回调不能释放库存, 也不能触发策略.
             if (!TryGetLoadingUnit(format, adUnitId, nameof(OnAdLoadFailed), out var unit))
@@ -97,7 +98,17 @@ namespace LSFramework.Ads.Inventory
             // 取出本次失败处理, 再释放库存并清除其绑定, 这样同步发起下一次加载也不会重复执行旧策略.
             var completed = unit.LoadCompleted;
             unit.MarkLoadFailed();
-            AdsLog.Warn($"平台报告加载失败, format={format}, adUnitId={adUnitId}, 库存已恢复空闲.");
+            // 先封锁无效单元, 避免结果通知同步触发新一轮加载.
+            if (!canRetry)
+            {
+                unit.Retry.Disable();
+                AdsLog.Error($"平台拒绝加载, format={format}, id={adUnitId}, 本次运行停止请求. {reason}");
+            }
+            else
+            {
+                AdsLog.Warn($"平台报告加载失败, format={format}, adUnitId={adUnitId}, 库存已恢复空闲.");
+            }
+
             completed?.Invoke(false, reason);
         }
 

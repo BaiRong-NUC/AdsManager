@@ -114,7 +114,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Scheduling
         /// <summary>允许等待线程投递消息, 由测试线程决定何时执行.</summary>
         private sealed class QueueContext : SynchronizationContext, IDisposable
         {
-            private readonly BlockingCollection<Action> _queue = new();
+            private readonly BlockingCollection<Action> _queue = new(); // 后台投递后等待测试线程领取的操作.
 
             /// <summary>将可能来自后台线程的投递转换为可重放操作.</summary>
             /// <param name="d">收到的回调.</param>

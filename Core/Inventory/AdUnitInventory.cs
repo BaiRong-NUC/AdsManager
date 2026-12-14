@@ -18,12 +18,11 @@ namespace LSFramework.Ads.Inventory
     /// </summary>
     public sealed class AdUnitInventory
     {
-        public AdFormat Format { get; private set; }
-        public string AdUnitId { get; private set; }
-        public AdUnitInventoryState State { get; private set; }
-
-        /// <summary>仅在本次加载结束时通知路由真实结果, 下次请求会重新绑定.</summary>
-        internal Action<bool, string> LoadCompleted { get; set; }
+        public AdFormat Format { get; private set; } // 当前单元所属的广告格式.
+        public string AdUnitId { get; private set; } // 平台回调匹配库存时使用的单元 ID.
+        public AdUnitInventoryState State { get; private set; } // 当前加载、就绪或占用状态.
+        internal AdLoadRetry Retry { get; } = new AdLoadRetry(); // 本单元独享的退避记录, 等待期间库存仍为 Idle.
+        internal Action<bool, string> LoadCompleted { get; set; } // 本次加载的结果通知, 下次请求重新绑定.
 
         /// <summary>为指定广告单元创建一份空闲库存.</summary>
         /// <param name="format">该单元配置的全屏广告格式.</param>
@@ -44,13 +43,15 @@ namespace LSFramework.Ads.Inventory
         /// <returns>从空闲进入加载中时返回 true, 调用方此时可以发出一次加载请求.</returns>
         public bool TryBeginLoad()
         {
-            return TryTransition(AdUnitInventoryState.Idle, AdUnitInventoryState.Loading);
+            return !Retry.Blocked && TryTransition(AdUnitInventoryState.Idle, AdUnitInventoryState.Loading);
         }
 
         /// <summary>收到本单元的加载成功回调时标记就绪. 重复回调不会恢复已占用的广告.</summary>
         public void MarkLoaded()
         {
-            TryTransition(AdUnitInventoryState.Loading, AdUnitInventoryState.Ready);
+            // 只有真实在途请求成功才清除连续失败记录.
+            if (TryTransition(AdUnitInventoryState.Loading, AdUnitInventoryState.Ready))
+                Retry.Reset();
         }
 
         /// <summary>本单元的加载请求确定失败时恢复空闲. 业务等待超时时, 请求仍在途, 应保留加载状态.</summary>

@@ -8,9 +8,9 @@ namespace LSFramework.Ads.Tests.AI.Test.Scheduling
     /// <summary>由测试线程手动推进时间, 相同到期时间按登记顺序处理.</summary>
     internal sealed class ManualScheduler : IScheduler, IDisposable
     {
-        private readonly PriorityQueue<Entry, (TimeSpan Due, long Order)> _queue = new();
-        private long _order;
-        private bool _disposed;
+        private readonly PriorityQueue<Entry, (TimeSpan Due, long Order)> _queue = new(); // 按到期时间和登记顺序排序的模拟任务.
+        private long _order; // 区分同时到期任务的登记序号.
+        private bool _disposed; // 模拟调度器是否已停止接收新任务.
 
         /// <summary>从零开始的模拟运行时间.</summary>
         public TimeSpan Elapsed { get; private set; }
@@ -72,7 +72,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Scheduling
         /// <summary>测试用的单项取消句柄.</summary>
         private sealed class Entry : IDisposable
         {
-            internal Action Callback { get; private set; }
+            internal Action Callback { get; private set; } // 尚未执行的操作, 取消时清空.
 
             /// <summary>保存尚未处理的模拟回调.</summary>
             /// <param name="callback">到期时执行的操作.</param>

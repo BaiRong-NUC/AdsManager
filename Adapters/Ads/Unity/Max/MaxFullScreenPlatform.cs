@@ -10,21 +10,18 @@ namespace LSFramework.Ads.Adapters.Ads.Unity.Max
     /// <summary>将 MAX 激励和插屏的加载结果交给库存, 将展示回调交给发起它的会话.</summary>
     public sealed class MaxFullScreenPlatform : IAdLoader, IAdPresenter, IDisposable
     {
-        private AdFlow _flow;
-        private Action _onReady;
-        private AdShowSession _session;
-        // 收益可能晚于关闭. 用原展示关联, 不将已关闭会话的收益交给下一次展示.
-        private readonly List<RevenueBinding> _awaitingRevenue = new();
-
-        // 限制缺少收益回调时保留的会话数. 超出上限的单元只计数, 直到未归属事件排空.
-        private const int MaxPendingPerUnit = 32;
-        private readonly Dictionary<(AdFormat, string), int> _unmatched = new();
+        private AdFlow _flow; // 接收平台加载结果的核心流程.
+        private Action _onReady; // MAX 就绪后通知宿主启动预加载的回调.
+        private AdShowSession _session; // 接收当前全屏展示事件的会话.
+        private readonly List<RevenueBinding> _awaitingRevenue = new(); // 等待收益回调的原展示记录, 包括已关闭会话.
+        private const int MaxPendingPerUnit = 32; // 单个广告单元最多保留的待归因会话数.
+        private readonly Dictionary<(AdFormat, string), int> _unmatched = new(); // 超出保留上限后各单元仍待排空的收益事件数.
 
         private sealed class RevenueBinding
         {
-            internal AdShowSession Session;
-            internal string Creative;
-            internal string Network;
+            internal AdShowSession Session; // 收益所对应的原展示会话.
+            internal string Creative; // 辅助匹配收益回调的素材标识.
+            internal string Network; // 本次展示的广告网络名称.
         }
 
         // MAX 用 MaxSdk 的平台相关基类提供同名静态 API, 须经 MaxSdk 调用才能随构建平台切换实现.
@@ -295,7 +292,17 @@ namespace LSFramework.Ads.Adapters.Ads.Unity.Max
         private void OnLoadFailed(string id, MaxSdkBase.ErrorInfo error)
         {
             AdsLog.Warn($"MAX 激励加载失败, adUnitId={id}, error={error}.");
-            this._flow.OnAdLoadFailed(AdFormat.REWARDED, id, error?.ToString());
+            this._flow.OnAdLoadFailed(AdFormat.REWARDED, id, error?.ToString(), CanRetryLoad(error));
+        }
+
+        /// <summary>MAX 明确报告无效单元时停止本次运行的请求, 其他错误交给核心退避.</summary>
+        /// <param name="error">平台的结构化加载错误.</param>
+        /// <returns>本次失败是否允许继续请求该单元.</returns>
+        private static bool CanRetryLoad(MaxSdkBase.ErrorInfo error)
+        {
+            // 使用 MAX 的 InvalidAdUnitId 数值, 兼容尚未声明该枚举成员的插件版本.
+            const int invalidAdUnitId = -5603;
+            return error == null || (int)error.Code != invalidAdUnitId;
         }
 
         /// <summary>由核心向本次激励会话交付一次奖励.</summary>
@@ -344,7 +351,7 @@ namespace LSFramework.Ads.Adapters.Ads.Unity.Max
         private void OnInterstitialLoadFailed(string id, MaxSdkBase.ErrorInfo error)
         {
             AdsLog.Warn($"MAX 插屏加载失败, adUnitId={id}, error={error}.");
-            this._flow.OnAdLoadFailed(AdFormat.INTER, id, error?.ToString());
+            this._flow.OnAdLoadFailed(AdFormat.INTER, id, error?.ToString(), CanRetryLoad(error));
         }
 
         /// <summary>关闭已匹配的插屏会话并由其路由安排补货.</summary>

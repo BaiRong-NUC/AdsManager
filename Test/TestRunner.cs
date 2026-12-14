@@ -24,6 +24,16 @@ namespace LSFramework.Ads.Tests
             Run("预加载", AdPreloaderTest.PreloadRetriesOnlyAfterFailure);
             Run("预加载", AdPreloaderTest.LoadExceptionReleasesInventory);
 
+            // 用模拟时间检查独立退避、换档和退出时旧任务的归属.
+            Run("基准退避", AdLoadRetryTest.BaseDelayAndReset);
+            Run("独立重试", AdLoadRetryTest.IndependentLimits);
+            Run("兜底换档", AdLoadRetryTest.FallbackChangesTarget);
+            Run("重试反馈", AdLoadRetryTest.SuccessfulRetryChangesBranch);
+            Run("跨轮额度", AdLoadRetryTest.SameTargetNewRound);
+            Run("跨轮退避", AdLoadRetryTest.SameTargetKeepsDeadline);
+            Run("重试异常", AdLoadRetryTest.ExceptionAndInvalidUnit);
+            Run("重试退出", AdLoadRetryTest.ExitCancelsBoth);
+
             // 真实目标结果决定下一轮, 候选本身不会向平台发请求.
             Run("决策路由", AdPreloadRouterTest.PendingTargetAndWarmBranch);
             Run("决策反馈", AdPreloadRouterTest.FailureRevenueAndStaleDecision);

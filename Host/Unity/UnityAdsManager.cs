@@ -15,7 +15,7 @@ namespace LSFramework.Ads.Host.Unity
     /// <summary>游戏在启动时提供的分格式广告配置.</summary>
     public sealed class AdsConfig
     {
-        internal AdFlowConfig FlowConfig { get; }
+        internal AdFlowConfig FlowConfig { get; } // 传给核心的分格式广告单元配置.
 
         /// <summary>分别配置激励和插屏, 省略单元或传入空数组时停用对应格式.</summary>
         /// <param name="rewardedIds">激励单元数组, 下标 0 为基准.</param>
@@ -32,12 +32,12 @@ namespace LSFramework.Ads.Host.Unity
     /// <summary>Unity 游戏在主线程调用的激励和插屏入口.</summary>
     public static class UnityAdsManager
     {
-        private static AdsConfig _config;
-        private static AdFlow _flow;
+        private static AdsConfig _config; // 游戏初始化前提供的广告配置.
+        private static AdFlow _flow; // 已开放给游戏调用的广告流程.
 #if UNITY_5_3_OR_NEWER
-        private static MaxFullScreenPlatform _platform;
-        private static Scheduler _scheduler;
-        private static AdFlow _pendingFlow;
+        private static MaxFullScreenPlatform _platform; // 本次运行订阅 MAX 事件的适配器.
+        private static Scheduler _scheduler; // 绑定 Unity 主线程的共享调度器.
+        private static AdFlow _pendingFlow; // 从初始化开始持有的流程, 供启动失败或退出时清理.
 #endif
 
         /// <summary>在 Init 前保存游戏配置, 初始化后继续使用该次运行绑定的路由.</summary>
@@ -82,7 +82,13 @@ namespace LSFramework.Ads.Host.Unity
                 // 各广告格式共用本次采集的设备信息, 在启动选档前统一打印一次.
                 var runtime = new AdDecisionRuntime();
                 AdsLog.Info($"初始化设备信息, device={runtime.Device}.");
-                var flow = new AdFlow(_config.FlowConfig, _platform, _platform, _platform.IsReady, runtime: runtime);
+                var flow = new AdFlow(
+                    _config.FlowConfig,
+                    _platform,
+                    _platform,
+                    _platform.IsReady,
+                    runtime: runtime,
+                    scheduler: _scheduler);
                 _pendingFlow = flow;
                 UnityEngine.Application.quitting += ResetForPlayMode;
                 // 空配置视为初始化完成, 游戏可正常调用两个入口, 无需启动 MAX.
