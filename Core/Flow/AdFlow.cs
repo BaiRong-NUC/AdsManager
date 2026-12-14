@@ -1,6 +1,7 @@
 using System;
 using LSFramework.Ads.Contracts;
 using LSFramework.Ads.Decision;
+using LSFramework.Ads.Flow.Sampling;
 using LSFramework.Ads.Flow.Show;
 using LSFramework.Ads.Inventory;
 using LSFramework.Ads.Inventory.Loading;
@@ -50,6 +51,10 @@ namespace LSFramework.Ads.Flow
 
             // 路由、平台加载回调和展示占用共用同一份库存, 关闭后沿同一路由补货.
             this._preloader = new AdPreloader(new AdInventory(), loader, tracker, scheduler);
+            // 先绑定样本入口, 路由构造时可能立即完成第一次选档.
+            var events = this._preloader.Events;
+            if (events != null)
+                events.Capture = new AdSampleCapture(config, this._preloader.Inventory, tracker, events.Elapsed).Capture;
             this._showFlow = new AdShowFlow(presenter, this._preloader.Events);
 
             // 各格式独立绑定到共享库存, 仅为启用的格式创建加载和展示入口.

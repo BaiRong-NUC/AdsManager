@@ -11,6 +11,7 @@ using LSFramework.Ads.Tests.AI.Test.Scheduling;
 using LSFramework.Ads.Tests.Support;
 using LSFramework.Ads.Tracking;
 using LSFramework.Ads.Tracking.Events;
+using LSFramework.Ads.Tracking.Samples;
 
 namespace LSFramework.Ads.Tests.AI.Test.Tracking
 {
@@ -210,7 +211,11 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
             // 在没有决策时先准备基准, 不能强行把后续发布的 ID 写入原始请求.
             var model = new DelayedModel();
             var sink = new RecordingAdEventSink();
-            using var flow = new AdFlow(Single, new RecordingAdLoader(), new RecordingAdPresenter(), (_, _) => true,
+            var config = new AdFlowConfig(new[] { "base" })
+            {
+                Samples = new AdSampleSource { FloorUsd = (_, _) => 0, Environment = () => new AdEnvironment { ConfigVersion = "v1" } }
+            };
+            using var flow = new AdFlow(config, new RecordingAdLoader(), new RecordingAdPresenter(), (_, _) => true,
                 model, tracker: new AdTracker(sink));
             flow.PreloadOnSdkReady();
             flow.OnAdLoaded(Format, "base");
@@ -218,7 +223,19 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
             TestAssert.That(request.DecisionId == null && sink.Events.Count == 2, "异步预测期间错误采用决策.");
 
             // 正式采用基准只确认结果, 不再次发单或记录加载成功.
+            config.Samples.FloorUsd = (_, _) => null;
             model.First.SetResult(AdTier.Base);
+            var choice = sink.Events.Single(item => item.EventType == AdEventType.DecisionSelected).Data;
+            var input = choice.PredictionInput.Value;
+            var adopted = choice.Sample.Value;
+            TestAssert.That(input.ThroughSequence == 0 && input.Candidates.Single().State == "Idle"
+                && input.Candidates.Single().FloorUsd == 0 && input.Environment.ConfigVersion == "v1"
+                && adopted.ThroughSequence == 2 && adopted.Candidates.Single().State == "Ready"
+                && adopted.Candidates.Single().FloorUsd == null, "采用时状态污染了原始预测输入.");
+
+            // 一个接收器修改自己读取的候选列表, 不能改变其他接收器或文件看到的样本.
+            input.Candidates[0].AdUnitId = "changed";
+            TestAssert.That(choice.PredictionInput.Value.Candidates[0].AdUnitId == "base", "候选快照未隔离.");
             var resolved = sink.Events.Single(item => item.EventType == AdEventType.DecisionResolved).Data;
             TestAssert.That(sink.Events.Count == 4 && resolved.LoadId == request.LoadId && resolved.LoadDecisionId == null
                 && resolved.DecisionId != null && resolved.TargetAvailable == true, "异步决策复用库存时来源错误.");

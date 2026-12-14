@@ -3,6 +3,7 @@ using LSFramework.Ads.Contracts;
 using LSFramework.Ads.Contracts.Loading;
 using LSFramework.Ads.Decision.Data;
 using LSFramework.Ads.Tracking.Events;
+using LSFramework.Ads.Tracking.Samples;
 
 namespace LSFramework.Ads.Tracking
 {
@@ -11,6 +12,13 @@ namespace LSFramework.Ads.Tracking
     {
         private readonly AdTracker _tracker; // 同一管理器内各格式共享的采集器.
         private readonly Func<TimeSpan> _elapsed; // 与预加载器共用的单调时间来源.
+        internal TimeSpan Elapsed => this._elapsed(); // 当前库存时钟读数.
+        internal Func<AdFormat, TimeSpan, AdTrainingSample> Capture { private get; set; } // 由流程层注入的只读采样入口.
+
+        /// <summary>在指定业务时刻读取当时可见的特征.</summary>
+        /// <param name="format">广告格式.</param>
+        /// <returns>没有宿主采样入口时为空.</returns>
+        internal AdTrainingSample? Sample(AdFormat format) => Capture?.Invoke(format, Elapsed);
 
         /// <summary>绑定已启用的采集器和耗时计算所用的时钟.</summary>
         /// <param name="tracker">事件编号与分发入口.</param>
@@ -37,7 +45,7 @@ namespace LSFramework.Ads.Tracking
         /// <returns>本次机会的事件入口.</returns>
         internal AdShowOpportunity Request(AdFormat format, string placement, string decisionId = null, AdTier? target = null)
         {
-            return new AdShowOpportunity(this._tracker, this._elapsed, format, placement, decisionId, target);
+            return new AdShowOpportunity(this._tracker, this._elapsed, format, placement, decisionId, target, Sample(format));
         }
 
         /// <summary>无法唯一归属的收益仅供核对, 不分配展示标识.</summary>
@@ -61,13 +69,20 @@ namespace LSFramework.Ads.Tracking
         /// <param name="target">该轮目标.</param>
         /// <param name="available">实际目标可用性, 正式采用时为空.</param>
         /// <param name="source">确定结果的加载或库存来源, 无真实请求时为空.</param>
-        internal void Decision(AdFormat format, string decisionId, AdTier target, bool? available = null, AdLoadContext source = null)
+        /// <param name="prediction">预推时冻结的输入, 仅正式采用时提供.</param>
+        internal void Decision(AdFormat format, string decisionId, AdTier target, bool? available = null,
+            AdLoadContext source = null, AdTrainingSample? prediction = null)
         {
             // 当前决策与库存来源分开保存, 禁止把旧库存重新归入本轮加载.
             var data = source == null ? default : FromLoad(source);
             data.DecisionId = decisionId;
             data.TargetTier = target;
             data.TargetAvailable = available;
+            if (!available.HasValue)
+            {
+                data.PredictionInput = prediction;
+                data.Sample = Sample(format);
+            }
             var type = available.HasValue ? AdEventType.DecisionResolved : AdEventType.DecisionSelected;
             this._tracker.Track(type, format, data);
         }
@@ -76,7 +91,9 @@ namespace LSFramework.Ads.Tracking
         /// <param name="source">已绑定的真实加载.</param>
         internal void LoadRequested(AdLoadContext source)
         {
-            this._tracker.Track(AdEventType.LoadRequested, source.Format, FromLoad(source));
+            var data = FromLoad(source);
+            data.Sample = Sample(source.Format);
+            this._tracker.Track(AdEventType.LoadRequested, source.Format, data);
         }
 
         /// <summary>按首次有效结果计算耗时, 错误详情只使用受控分类.</summary>

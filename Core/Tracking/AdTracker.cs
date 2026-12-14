@@ -19,6 +19,7 @@ namespace LSFramework.Ads.Tracking
 
         public string SessionId { get; } = Guid.NewGuid().ToString("N"); // 当前运行的随机标识, 不包含设备或玩家信息.
         public bool Enabled => this._sinks.Length != 0; // 调用方可据此跳过字段准备和关联 ID 分配.
+        internal long LastSequence => Interlocked.Read(ref this._sequence); // 快照生成前已有的最后一条事件.
 
         /// <summary>按注入顺序绑定接收器, 不提供接收器时关闭采集.</summary>
         /// <param name="sinks">接收器列表, 每一项都必须是有效实例.</param>

@@ -20,6 +20,7 @@ namespace LSFramework.Ads.Inventory.Maintenance
 
         /// <summary>主动预加载与自动补货共用此限制, 避免绕过等待或本轮次数上限.</summary>
         internal bool Blocked => Disabled || this._exhausted || this._pending != null;
+        internal bool Pending => this._pending != null; // 仅实际等待中的请求属于退避.
 
         /// <summary>禁用配置错误的单元, 换档时也不能恢复它.</summary>
         internal void Disable()

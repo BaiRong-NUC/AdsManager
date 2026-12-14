@@ -6,6 +6,7 @@ using LSFramework.Ads.Contracts.Loading;
 using LSFramework.Ads.Decision.Data;
 using LSFramework.Ads.Decision.Revenue;
 using LSFramework.Ads.Tracking;
+using LSFramework.Ads.Tracking.Samples;
 using LSFramework.Ads.Utils.Logging;
 
 namespace LSFramework.Ads.Decision
@@ -20,8 +21,8 @@ namespace LSFramework.Ads.Decision
         private readonly AdRevenueHistory _revenue; // 独立于采集开关的决策快照.
         private readonly Action _changed; // 正式采用目标后通知路由.
         private readonly AdLifecycleEvents _events; // 可选的决策事件转换入口.
-        private Task<AdTier> _success; // 目标成功时的预测分支.
-        private Task<AdTier> _failure; // 目标失败时的预测分支.
+        private Task<Prediction> _success; // 目标成功时的预测分支.
+        private Task<Prediction> _failure; // 目标失败时的预测分支.
         private Task<Plan> _next; // 当前结果对应的下一轮候选.
         private bool? _available; // 是否已经确认本轮目标可用.
         private bool _advanceRequested; // 是否已收到换轮请求.
@@ -31,12 +32,18 @@ namespace LSFramework.Ads.Decision
         internal AdTier? Target { get; private set; } // 当前已正式采用的目标.
         internal string DecisionId { get; private set; } // 正式采用时生成, 等待预测时为空.
 
+        private sealed class Prediction
+        {
+            internal AdTier Tier; // 模型结果或异常回退档位.
+            internal AdTrainingSample? Input; // 模型启动时的输入, 不含等待期间到达的事件.
+        }
+
         /// <summary>每个候选只携带自己的目标与下一步推理任务, 不引用库存或加载器.</summary>
         private sealed class Plan
         {
-            internal AdTier Target; // 候选目标.
-            internal Task<AdTier> Success; // 成功后的预测结果.
-            internal Task<AdTier> Failure; // 失败后的预测结果.
+            internal Prediction Choice; // 候选目标和原始输入.
+            internal Task<Prediction> Success; // 成功后的预测结果.
+            internal Task<Prediction> Failure; // 失败后的预测结果.
         }
 
         /// <summary>读取同格式历史并提前开始首轮推理.</summary>
@@ -214,14 +221,14 @@ namespace LSFramework.Ads.Decision
         /// <param name="snapshot">产生该轮决策时的历史.</param>
         /// <param name="version">收入输入和运行会话的版本.</param>
         /// <returns>待采用的计划, 过期时返回 null.</returns>
-        private async Task<Plan> PrepareAsync(Task<AdTier> prediction, AdDecisionHistory snapshot, int version)
+        private async Task<Plan> PrepareAsync(Task<Prediction> prediction, AdDecisionHistory snapshot, int version)
         {
-            var tier = await prediction;
+            var choice = await prediction;
             if (version != this._version || this._stopped)
             {
                 return null;
             }
-            return new Plan { Target = tier, Success = Branch(tier, true, snapshot), Failure = Branch(tier, false, snapshot) };
+            return new Plan { Choice = choice, Success = Branch(choice.Tier, true, snapshot), Failure = Branch(choice.Tier, false, snapshot) };
         }
 
         /// <summary>发布本轮目标并唤醒路由. 候选计算本身不能发出广告请求.</summary>
@@ -236,13 +243,13 @@ namespace LSFramework.Ads.Decision
             {
                 return;
             }
-            Target = plan.Target;
+            Target = plan.Choice.Tier;
             DecisionId = this._events?.NewDecisionId();
             this._success = plan.Success;
             this._failure = plan.Failure;
-            AdsLog.Info($"采用本轮决策, format={this._format}, tier={(int)plan.Target}, ready={cached}, waitMs={timer.ElapsedMilliseconds}.");
+            AdsLog.Info($"采用本轮决策, format={this._format}, tier={(int)plan.Choice.Tier}, ready={cached}, waitMs={timer.ElapsedMilliseconds}.");
             // 路由收到通知后可能同步发单, 因此先记录正式决策.
-            this._events?.Decision(this._format, DecisionId, plan.Target);
+            this._events?.Decision(this._format, DecisionId, plan.Choice.Tier, prediction: plan.Choice.Input);
             this._changed();
         }
 
@@ -251,19 +258,28 @@ namespace LSFramework.Ads.Decision
         /// <param name="available">该档是否可用.</param>
         /// <param name="history">当前真实输入.</param>
         /// <returns>该假设下的下一档.</returns>
-        private Task<AdTier> Branch(AdTier tier, bool available, AdDecisionHistory history)
+        private Task<Prediction> Branch(AdTier tier, bool available, AdDecisionHistory history)
         {
             var copy = history.Copy();
             copy.LastTarget = (int)tier;
             copy.TargetAvailable = available;
-            return PredictAsync(copy);
+            return PredictAsync(copy, available);
         }
 
         /// <summary>调用模型并校验档位, 模型异常或配置越界时采用基准.</summary>
         /// <param name="snapshot">与真实历史隔离的输入.</param>
+        /// <param name="assumption">预推分支假设, 首轮使用真实历史时为空.</param>
         /// <returns>本格式可用的档位.</returns>
-        private async Task<AdTier> PredictAsync(AdDecisionHistory snapshot)
+        private async Task<Prediction> PredictAsync(AdDecisionHistory snapshot, bool? assumption = null)
         {
+            // 首先冻结输入与事件截止序号, 未采用的候选不会产生决策事件.
+            var captured = this._events?.Sample(this._format);
+            var sample = captured.GetValueOrDefault();
+            sample.PreviousTier = snapshot.LastTarget > 0 ? snapshot.LastTarget : (int?)null;
+            sample.PreviousActualTier = snapshot.LastDisplayedTier > 0 ? snapshot.LastDisplayedTier : (int?)null;
+            sample.AssumedAvailable = assumption;
+            sample.PreviousAvailable = snapshot.LastTarget > 0 ? snapshot.TargetAvailable : (bool?)null;
+            sample.LastEcpm = snapshot.LastEcpm;
             try
             {
                 // 固定本次推理的输入, 历史中尚无目标时传入 null.
@@ -278,15 +294,18 @@ namespace LSFramework.Ads.Decision
                 var highestConfiguredTier = (AdTier)this._count;
                 if (result >= AdTier.Base && result <= highestConfiguredTier)
                 {
-                    return result;
+                    sample.SelectionReason = this._model.GetType() == typeof(AdTierModel) ? "Rule" : "Model";
+                    return new Prediction { Tier = result, Input = captured.HasValue ? sample : (AdTrainingSample?)null };
                 }
+                sample.SelectionReason = "InvalidTier";
                 AdsLog.Warn($"模型档位越界, format={this._format}, tier={(int)result}, 使用基准.");
             }
             catch (Exception exception)
             {
+                sample.SelectionReason = "PredictionFailed";
                 AdsLog.Warn($"模型推理失败, format={this._format}, 使用基准. {exception}");
             }
-            return AdTier.Base;
+            return new Prediction { Tier = AdTier.Base, Input = captured.HasValue ? sample : (AdTrainingSample?)null };
         }
     }
 }

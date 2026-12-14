@@ -3,6 +3,7 @@ using LSFramework.Ads.Contracts;
 using LSFramework.Ads.Contracts.Loading;
 using LSFramework.Ads.Decision.Data;
 using LSFramework.Ads.Tracking.Events;
+using LSFramework.Ads.Tracking.Samples;
 
 namespace LSFramework.Ads.Tracking
 {
@@ -23,8 +24,9 @@ namespace LSFramework.Ads.Tracking
         /// <param name="placement">业务版位.</param>
         /// <param name="decisionId">请求时决策标识.</param>
         /// <param name="target">请求时目标档.</param>
+        /// <param name="sample">占用前的库存和环境快照.</param>
         internal AdShowOpportunity(AdTracker tracker, Func<TimeSpan> elapsed, AdFormat format,
-            string placement, string decisionId, AdTier? target)
+            string placement, string decisionId, AdTier? target, AdTrainingSample? sample)
         {
             this._tracker = tracker;
             this._elapsed = elapsed;
@@ -34,7 +36,9 @@ namespace LSFramework.Ads.Tracking
             {
                 ShowId = tracker.NewShowId(), Placement = placement, DecisionId = decisionId, TargetTier = target
             };
-            tracker.Track(AdEventType.ShowRequested, format, this._data);
+            var request = this._data;
+            request.Sample = sample;
+            tracker.Track(AdEventType.ShowRequested, format, request);
         }
 
         /// <summary>只记录拦截原因, 不计入平台展示提交数.</summary>

@@ -2,12 +2,15 @@ using System;
 using System.Globalization;
 using LSFramework.Ads.Contracts;
 using LSFramework.Ads.Decision.Data;
+using LSFramework.Ads.Tracking.Samples;
 
 namespace LSFramework.Ads.Tracking.Events
 {
-    /// <summary>调用方按事件填写的可选字段. 仅使用值类型和字符串, 采集时按值复制.</summary>
+    /// <summary>调用方按事件填写的可选字段, 采集时按值复制.</summary>
     public struct AdEventData
     {
+        public AdTrainingSample? Sample { get; set; } // 请求或正式采用时的可见状态.
+        public AdTrainingSample? PredictionInput { get; set; } // 仅正式采用时记录产生该结果的原始输入.
         public string DecisionId { get; set; } // 事件发生时所属的决策.
         public string LoadDecisionId { get; set; } // 实际库存加载时的决策.
         public string LoadId { get; set; } // 本次真实加载的标识.

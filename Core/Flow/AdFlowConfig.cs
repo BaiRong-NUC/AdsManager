@@ -1,11 +1,13 @@
 using LSFramework.Ads.Contracts;
 using LSFramework.Ads.Routing;
+using LSFramework.Ads.Tracking.Samples;
 
 namespace LSFramework.Ads.Flow
 {
     /// <summary>宿主启动时提供的广告单元配置, 供预加载和展示共用.</summary>
     public sealed class AdFlowConfig
     {
+        public AdSampleSource Samples { get; set; } // 训练样本所需的宿主输入, 不改变选档规则.
         internal AdUnitRoute RewardedRoute { get; }
         internal AdUnitRoute InterstitialRoute { get; }
 
