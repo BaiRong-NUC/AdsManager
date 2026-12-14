@@ -3,8 +3,10 @@ using System.Threading.Tasks;
 using System.Diagnostics;
 using LSFramework.Ads.Contracts;
 using LSFramework.Ads.Contracts.Loading;
+using LSFramework.Ads.Contracts.Statistics;
+using LSFramework.Ads.Statistics;
 using LSFramework.Ads.Decision.Data;
-using LSFramework.Ads.Decision.Revenue;
+using LSFramework.Ads.Decision.History;
 using LSFramework.Ads.Tracking;
 using LSFramework.Ads.Tracking.Samples;
 using LSFramework.Ads.Utils.Logging;
@@ -18,7 +20,9 @@ namespace LSFramework.Ads.Decision
         private readonly int _count; // 已配置的档位数量.
         private readonly AdTierModel _model; // 选档模型.
         private readonly IAdDecisionRuntime _runtime; // 设备及历史数据来源.
-        private readonly AdRevenueHistory _revenue; // 独立于采集开关的决策快照.
+        private readonly AdDecisionStateHistory _history; // 独立于采集开关的决策状态.
+        private readonly IAdStatisticsReader _statistics; // 模型历史统计的唯一来源.
+        private readonly string _baseId; // V1 收益窗口对应的基准单元.
         private readonly Action _changed; // 正式采用目标后通知路由.
         private readonly AdLifecycleEvents _events; // 可选的决策事件转换入口.
         private Task<Prediction> _success; // 目标成功时的预测分支.
@@ -53,8 +57,10 @@ namespace LSFramework.Ads.Decision
         /// <param name="runtime">真实设备和历史存储, 独立核心场景可省略.</param>
         /// <param name="changed">正式采用新目标时通知路由重新检查已有库存.</param>
         /// <param name="events">可选的生命周期采集入口.</param>
+        /// <param name="statistics">同格式统计读取接口.</param>
+        /// <param name="baseId">当前基准单元.</param>
         internal AdDecision(AdFormat format, int count, AdTierModel model, IAdDecisionRuntime runtime,
-            Action changed, AdLifecycleEvents events)
+            Action changed, AdLifecycleEvents events, IAdStatisticsReader statistics, string baseId)
         {
             this._format = format;
             this._count = count;
@@ -62,13 +68,15 @@ namespace LSFramework.Ads.Decision
             this._runtime = runtime;
             this._changed = changed;
             this._events = events;
-            this._revenue = new AdRevenueHistory(format, runtime);
+            this._history = new AdDecisionStateHistory(format, runtime);
+            this._statistics = statistics;
+            this._baseId = baseId;
         }
 
         /// <summary>在创建路由后开始首轮, 此时 SDK 可以尚未就绪.</summary>
         internal void Start()
         {
-            var snapshot = this._revenue.Snapshot();
+            var snapshot = this._history.Snapshot();
             _ = AdoptAsync(PrepareAsync(PredictAsync(snapshot), snapshot, this._version), this._version);
         }
 
@@ -84,9 +92,9 @@ namespace LSFramework.Ads.Decision
 
             // 成败已知后只展开命中分支, 提前准备下一轮的两个候选.
             this._available = available;
-            this._revenue.RecordTarget(Target.Value, available);
+            this._history.RecordTarget(Target.Value, available);
             this._events?.Decision(this._format, DecisionId, Target.Value, available, source);
-            this._next = PrepareAsync(available ? this._success : this._failure, this._revenue.Snapshot(), this._version);
+            this._next = PrepareAsync(available ? this._success : this._failure, this._history.Snapshot(), this._version);
             if (this._advanceRequested)
             {
                 Advance();
@@ -152,7 +160,7 @@ namespace LSFramework.Ads.Decision
             // 只把选档所需字段交给历史快照, 不保存事件、请求 ID 或任务引用.
             var tier = source.ActualTier.Value;
             AdsLog.Info($"加载反馈, format={source.Format}, target={source.TargetTier}, tier={tier}, id={source.AdUnitId}, success={result.Success}, reason={result.Reason}.");
-            this._revenue.RecordLoad(source.TargetTier, tier, result.Success, result.Reason);
+            this._history.RecordLoad(source.TargetTier, tier, result.Success, result.Reason);
             ReportAvailability(tier, result.Success, source);
         }
 
@@ -181,24 +189,16 @@ namespace LSFramework.Ads.Decision
             {
                 return;
             }
-            this._revenue.RecordDisplay(selected, tier);
+            this._history.RecordDisplay(selected, tier);
         }
 
-        /// <summary>记录已归属的单次展示收益, 用实际收入刷新尚未采用的推理.</summary>
-        /// <param name="tier">实际展示档.</param>
-        /// <param name="unit">实际单元.</param>
-        /// <param name="placement">业务版位.</param>
-        /// <param name="usd">本次展示的美元收入.</param>
-        /// <param name="network">胜出渠道.</param>
-        /// <param name="precision">收入精度.</param>
-        /// <param name="selected">在真实请求或展示发生时绑定的决策目标.</param>
-        internal void RecordRevenue(AdTier? selected, AdTier tier, string unit, string placement, double usd, string network, string precision)
+        /// <summary>收益事件交给统计层后刷新尚未采用的推理, 决策层不再保存金额.</summary>
+        internal void RefreshAfterRevenue()
         {
-            if (this._stopped)
+            if (this._stopped || this._statistics == null)
             {
                 return;
             }
-            this._revenue.RecordRevenue(selected, tier, unit, placement, usd, network, precision);
 
             // 已发布的目标仍服务本轮. 只用新收益更新尚未采用的任务.
             this._version++;
@@ -207,7 +207,7 @@ namespace LSFramework.Ads.Decision
                 Start();
                 return;
             }
-            var snapshot = this._revenue.Snapshot();
+            var snapshot = this._history.Snapshot();
             this._success = Branch(Target.Value, true, snapshot);
             this._failure = Branch(Target.Value, false, snapshot);
             if (this._available.HasValue)
@@ -279,7 +279,21 @@ namespace LSFramework.Ads.Decision
             sample.PreviousActualTier = snapshot.LastDisplayedTier > 0 ? snapshot.LastDisplayedTier : (int?)null;
             sample.AssumedAvailable = assumption;
             sample.PreviousAvailable = snapshot.LastTarget > 0 ? snapshot.TargetAvailable : (bool?)null;
-            sample.LastEcpm = snapshot.LastEcpm;
+            AdStatisticsSnapshot statistics = null;
+            try
+            {
+                // 统计不可用时保留原有规则输入, 不从旧决策文件猜测收入.
+                statistics = this._statistics?.Read(this._format);
+                if (statistics != null && statistics.Format != this._format)
+                {
+                    AdsLog.Warn($"统计格式不匹配, format={this._format}, 忽略该快照.");
+                    statistics = null;
+                }
+            }
+            catch (Exception exception)
+            {
+                AdsLog.Warn($"读取统计失败, format={this._format}, 使用无统计输入. {exception}");
+            }
             try
             {
                 // 固定本次推理的输入, 历史中尚无目标时传入 null.
@@ -287,9 +301,10 @@ namespace LSFramework.Ads.Decision
                     this._format,
                     this._count,
                     this._runtime?.Device,
-                    snapshot.LastTarget > 0 ? (AdTier?)snapshot.LastTarget : null,
-                    snapshot.TargetAvailable,
-                    snapshot.LastEcpm);
+                    snapshot,
+                    statistics,
+                    this._baseId);
+                sample.LastEcpm = input.LastEcpm;
                 var result = await this._model.PredictAsync(input);
                 var highestConfiguredTier = (AdTier)this._count;
                 if (result >= AdTier.Base && result <= highestConfiguredTier)

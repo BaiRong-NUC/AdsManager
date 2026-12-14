@@ -1,6 +1,7 @@
 using System;
 using LSFramework.Ads.Contracts;
 using LSFramework.Ads.Contracts.Loading;
+using LSFramework.Ads.Contracts.Statistics;
 using LSFramework.Ads.Decision;
 using LSFramework.Ads.Decision.Data;
 using LSFramework.Ads.Inventory;
@@ -35,8 +36,9 @@ namespace LSFramework.Ads.Routing
         /// <param name="model">选档模型.</param>
         /// <param name="runtime">设备与历史来源.</param>
         /// <param name="scheduler">未提供时停用自动维护.</param>
+        /// <param name="statistics">只传递给决策层的统计读取接口.</param>
         public AdPreloadRouter(AdPreloader preloader, AdUnitRoute route, AdTierModel model = null,
-            IAdDecisionRuntime runtime = null, IScheduler scheduler = null)
+            IAdDecisionRuntime runtime = null, IScheduler scheduler = null, IAdStatisticsReader statistics = null)
         {
             this._preloader = preloader ?? throw new ArgumentNullException(nameof(preloader));
             this._route = route ?? throw new ArgumentNullException(nameof(route));
@@ -44,7 +46,7 @@ namespace LSFramework.Ads.Routing
             // 预测可能同步发布结果, 先绑定全部依赖.
             Maintenance = new AdInventoryMaintenance(this, scheduler, preloader.Events);
             Decision = new AdDecision(route.Format, route.AdUnitIds.Count, model ?? new AdTierModel(),
-                runtime, OnTargetChanged, preloader.Events);
+                runtime, OnTargetChanged, preloader.Events, statistics, BaseId);
             Decision.Start();
         }
 

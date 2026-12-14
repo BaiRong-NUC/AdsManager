@@ -1,4 +1,5 @@
 using LSFramework.Ads.Contracts;
+using LSFramework.Ads.Contracts.Statistics;
 using LSFramework.Ads.Routing;
 using LSFramework.Ads.Tracking.Samples;
 
@@ -8,6 +9,7 @@ namespace LSFramework.Ads.Flow
     public sealed class AdFlowConfig
     {
         public AdSampleSource Samples { get; set; } // 训练样本所需的宿主输入, 不改变选档规则.
+        public IAdStatisticsReader Statistics { get; set; } // 选档前读取的本地统计, 可独立于远程上报启用.
         internal AdUnitRoute RewardedRoute { get; }
         internal AdUnitRoute InterstitialRoute { get; }
 

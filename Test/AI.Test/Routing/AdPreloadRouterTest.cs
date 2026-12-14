@@ -2,6 +2,10 @@ using System;
 using System.IO;
 using System.Linq;
 using LSFramework.Ads.Adapters.Runtime.Decision;
+using LSFramework.Ads.Adapters.Runtime.Statistics;
+using LSFramework.Ads.Statistics;
+using LSFramework.Ads.Tracking;
+using LSFramework.Ads.Tracking.Events;
 using System.Threading.Tasks;
 using LSFramework.Ads.Contracts;
 using LSFramework.Ads.Decision;
@@ -57,7 +61,14 @@ namespace LSFramework.Ads.Tests.AI.Test.Routing
             var history = new MemoryRuntime();
             var loader = new RecordingAdLoader();
             var presenter = new RecordingAdPresenter();
-            using var flow = new AdFlow(Config, loader, presenter, (_, _) => true, model, history);
+            using var statistics = new AdStatisticsSink();
+            var tracker = new AdTracker(statistics);
+            var config = new AdFlowConfig(new[] { "base", "middle", "high" }) { Statistics = statistics };
+
+            // 先产生一笔基准收益和一笔高档收益, 验证模型只使用前者.
+            SeedRevenue(tracker, "base", AdTier.Base, 0.008);
+            SeedRevenue(tracker, "high", AdTier.High, 0.090);
+            using var flow = new AdFlow(config, loader, presenter, (_, _) => true, model, history, tracker: tracker);
             var input = model.LastInput;
             TestAssert.That(input.Format == Format && input.TierCount == 3 && input.Device == "test-device" &&
                 input.PreviousTarget == null && !input.TargetAvailable && input.LastEcpm.Equals(8d) && history.Saves == 0,
@@ -75,14 +86,38 @@ namespace LSFramework.Ads.Tests.AI.Test.Routing
             show.OnAdClosed();
             show.OnRevenuePaid(0.0245, "network", "exact");
             show.OnRevenuePaid(1, "duplicate", "exact");
-            TestAssert.That(history.History.LastPaidTarget == 2 && history.History.LastPaidTier == 1 &&
-                history.History.LastDisplayedTier == 1 && Math.Abs(history.History.LastEcpm.GetValueOrDefault() - 24.5) < 0.000001 && history.History.LastPaidPlacement == "fallback",
+            var current = statistics.Read(Format);
+            var opportunity = current.Opportunities.Single(row => row.Placement == "fallback");
+            TestAssert.That(opportunity.TargetTier == AdTier.Middle && opportunity.Fallbacks == 1 &&
+                history.History.LastDisplayedTier == 1 && current.Baseline("base").Count == 2 &&
+                model.LastInput.LastEcpm.Equals(24.5) && model.LastInput.PreviousActualTier == AdTier.Base &&
+                model.LastInput.Statistics.Lifetime.Paid == 3 && input.SecondsSinceLast >= 0 &&
+                input.Baseline.Count == 1 && input.LastEcpm.Equals(8d),
                 "待补货时到达的收益应只记一次, 属于中档决策下的基准展示.");
 
             // 新收益使模型改选基准. 旧推理迟到返回高档, 不能触发高档网络请求.
             model.Failure.SetResult(AdTier.High);
             TestAssert.That(loader.Requests.Select(item => item.AdUnitId).SequenceEqual(new[] { "base", "middle", "base" }),
                 "旧分支必须失效, 基准作为两种角色只能发一次请求.");
+        }
+
+        /// <summary>在选档前产生一笔已确认的历史展示和收益.</summary>
+        /// <param name="tracker">共享采集器.</param>
+        /// <param name="unit">实际单元.</param>
+        /// <param name="tier">实际档位.</param>
+        /// <param name="usd">单次收益.</param>
+        private static void SeedRevenue(AdTracker tracker, string unit, AdTier tier, double usd)
+        {
+            // 每次历史展示使用独立的机会和收益 ID.
+            var data = new AdEventData { ShowId = tracker.NewShowId(), ActualTier = tier, AdUnitId = unit };
+            tracker.Track(AdEventType.ShowRequested, Format, data);
+            tracker.Track(AdEventType.ShowSubmitted, Format, data);
+            tracker.Track(AdEventType.ShowSucceeded, Format, data);
+
+            // 收益晚于展示确认, 进入对应实际单元窗口.
+            data.RevenueId = tracker.NewRevenueId();
+            data.RevenueUsd = usd;
+            tracker.Track(AdEventType.RevenuePaid, Format, data);
         }
 
         /// <summary>退出后已在执行的模型即使返回, 也不能向已释放的平台发请求.</summary>
@@ -107,8 +142,13 @@ namespace LSFramework.Ads.Tests.AI.Test.Routing
                 // 首次运行没有历史. 让中档失败后用基准展示, 收益到达后覆盖同一文件.
                 var runtime = new AdDecisionRuntime(directory);
                 var presenter = new RecordingAdPresenter();
-                using (var first = new AdFlow(Config, new RecordingAdLoader(), presenter, (_, _) => true, runtime: runtime))
+                var store = new AdStatisticsFileStore(Path.Combine(directory, "AdsStatistics"));
+                var config = new AdFlowConfig(new[] { "base", "middle", "high" });
+                using (var statistics = new AdStatisticsSink(store))
                 {
+                    config.Statistics = statistics;
+                    using var first = new AdFlow(config, new RecordingAdLoader(), presenter, (_, _) => true,
+                        runtime: runtime, tracker: new AdTracker(statistics));
                     first.PreloadOnSdkReady();
                     first.OnAdLoaded(Format, "base");
                     first.OnAdLoadFailed(Format, "middle", "no fill");
@@ -121,20 +161,29 @@ namespace LSFramework.Ads.Tests.AI.Test.Routing
                 // 重新构造环境和模型, 用首轮的真实文件决定新进程的首批请求.
                 var restored = new AdDecisionRuntime(directory);
                 var snapshot = restored.Read(Format);
-                TestAssert.That(snapshot.LastFailedTier == 2 && Math.Abs(snapshot.LastRevenueUsd - 0.012) < 0.000001 && Math.Abs(snapshot.LastEcpm.GetValueOrDefault() - 12) < 0.000001 &&
-                    snapshot.LastPaidTarget == 2 && snapshot.LastPaidTier == 1 && snapshot.LastPaidUnit == "base" &&
-                    snapshot.Network == "sample" && snapshot.Precision == "exact" && restored.Read(AdFormat.INTER) == null,
-                    "文件应保留实际失败、展示收益和归属, 格式间不能串用.");
+                using var reader = new AdStatisticsSink(store);
+                config.Statistics = reader;
+                var baseline = reader.Read(Format).Baseline("base");
+                TestAssert.That(snapshot.LastFailedTier == 2 && baseline.LastEcpm.Equals(12d) &&
+                    baseline.LastNetwork == "sample" && restored.Read(AdFormat.INTER) == null &&
+                    reader.Read(AdFormat.INTER).Baseline("base") == null &&
+                    !File.ReadAllText(Path.Combine(directory, Format + ".json")).Contains("LastEcpm"),
+                    "决策状态和收益应分别恢复, 格式间不能串用.");
                 TestAssert.That(snapshot.LastDisplayTarget == 2 && snapshot.LastLoadTarget == 2 &&
                     snapshot.LastRequestedTier == 2 && !snapshot.LastLoadSucceeded, "历史应能区分失败的中档请求和成功的基准展示.");
                 var loader = new RecordingAdLoader();
-                using var second = new AdFlow(Config, loader, new RecordingAdPresenter(), (_, _) => true, runtime: restored);
+                using var second = new AdFlow(config, loader, new RecordingAdPresenter(), (_, _) => true,
+                    runtime: restored, tracker: new AdTracker(reader));
                 second.PreloadOnSdkReady();
                 TestAssert.That(loader.Requests.Count == 1 && loader.Requests[0].AdUnitId == "base", "重启后应根据中档失败选基准.");
             }
             finally
             {
-                // 清理本场景写出的单个文件和空目录, 保留其他进程的历史.
+                // 仅清理本场景创建的两份独立历史.
+                var statsDirectory = Path.Combine(directory, "AdsStatistics");
+                File.Delete(Path.Combine(statsDirectory, Format + ".json"));
+                if (Directory.Exists(statsDirectory))
+                    Directory.Delete(statsDirectory);
                 File.Delete(Path.Combine(directory, Format + ".json"));
                 if (Directory.Exists(directory))
                 {
@@ -172,12 +221,16 @@ namespace LSFramework.Ads.Tests.AI.Test.Routing
             var loader = new RecordingAdLoader();
             var presenter = new RecordingAdPresenter();
             var history = new MemoryRuntime();
-            using var flow = new AdFlow(Config, loader, presenter, (_, _) => true, model, history);
+            using var statistics = new AdStatisticsSink();
+            var config = new AdFlowConfig(new[] { "base", "middle", "high" }) { Statistics = statistics };
+            using var flow = new AdFlow(config, loader, presenter, (_, _) => true, model, history,
+                tracker: new AdTracker(statistics));
             model.First.SetResult(AdTier.Middle);
             flow.PreloadOnSdkReady();
             flow.OnAdLoaded(Format, "base");
             TestAssert.That(flow.TryShowRewarded("old", null), "中档在途时应可使用基准.");
             var first = presenter.Requests[0];
+            first.OnDisplayed();
             first.OnAdClosed();
             flow.OnAdLoaded(Format, "middle");
             TestAssert.That(loader.Requests[3].AdUnitId == "high", "只有成功分支选高时才应请求高档.");
@@ -187,7 +240,9 @@ namespace LSFramework.Ads.Tests.AI.Test.Routing
             flow.OnAdLoaded(Format, "base");
             TestAssert.That(flow.TryShowRewarded("new", null) && presenter.Requests[1].AdUnitId == "base", "高档在途应直接使用基准.");
             first.OnRevenuePaid(0.009, "network", "exact");
-            TestAssert.That(history.History.LastPaidTarget == 2 && history.History.LastPaidPlacement == "old", "新展示期间迟到收益仍归原展示.");
+            var previous = statistics.Read(Format).Opportunities.Single(row => row.Placement == "old");
+            TestAssert.That(previous.TargetTier == AdTier.Middle && previous.FallbackUsd.Equals(0.009),
+                "新展示期间迟到收益仍归原展示.");
         }
 
         private sealed class ControlledModel : AdTierModel
@@ -220,7 +275,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Routing
         private sealed class MemoryRuntime : IAdDecisionRuntime
         {
             public string Device => "test-device";
-            internal AdDecisionHistory History { get; private set; } = new() { LastPaidTier = 1, LastEcpm = 8 };
+            internal AdDecisionHistory History { get; private set; } = new(); // 仅保存决策状态.
             internal int Saves { get; private set; }
 
             /// <inheritdoc/>

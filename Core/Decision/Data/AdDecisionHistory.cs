@@ -12,14 +12,6 @@ namespace LSFramework.Ads.Decision.Data
         public string FailureReason { get; set; }
         public int LastDisplayTarget { get; set; }
         public int LastDisplayedTier { get; set; }
-        public int LastPaidTarget { get; set; }
-        public int LastPaidTier { get; set; }
-        public double LastRevenueUsd { get; set; }
-        public double? LastEcpm { get; set; }
-        public string LastPaidUnit { get; set; }
-        public string LastPaidPlacement { get; set; }
-        public string Network { get; set; }
-        public string Precision { get; set; }
 
         /// <summary>复制标量和不可变字符串, 隔离异步推理期间的新反馈.</summary>
         /// <returns>用于一次推理或保存的独立快照.</returns>

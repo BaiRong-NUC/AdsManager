@@ -60,13 +60,13 @@ namespace LSFramework.Ads.Flow
             // 各格式独立绑定到共享库存, 仅为启用的格式创建加载和展示入口.
             if (config.RewardedRoute != null)
             {
-                this._rewardedRouter = new AdPreloadRouter(this._preloader, config.RewardedRoute, model, runtime, scheduler);
+                this._rewardedRouter = new AdPreloadRouter(this._preloader, config.RewardedRoute, model, runtime, scheduler, config.Statistics);
                 this._rewardedReservation = this._rewardedRouter.CreateShowReservation(isReady);
             }
 
             if (config.InterstitialRoute != null)
             {
-                this._interstitialRouter = new AdPreloadRouter(this._preloader, config.InterstitialRoute, model, runtime, scheduler);
+                this._interstitialRouter = new AdPreloadRouter(this._preloader, config.InterstitialRoute, model, runtime, scheduler, config.Statistics);
                 this._interstitialReservation = this._interstitialRouter.CreateShowReservation(isReady);
             }
         }
