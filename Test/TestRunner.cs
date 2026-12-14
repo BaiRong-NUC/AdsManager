@@ -4,6 +4,7 @@ using LSFramework.Ads.Tests.AI.Test.Unity;
 using LSFramework.Ads.Tests.AI.Test.Inventory;
 using LSFramework.Ads.Tests.AI.Test.Preload;
 using LSFramework.Ads.Tests.AI.Test.Routing;
+using LSFramework.Ads.Tests.AI.Test.Scheduling;
 using LSFramework.Ads.Utils.Logging;
 
 namespace LSFramework.Ads.Tests
@@ -13,6 +14,11 @@ namespace LSFramework.Ads.Tests
         /// <summary>依次运行启用的广告用例. 用例抛出异常时, 测试进程以失败状态退出.</summary>
         public static void Main()
         {
+            // 先验证模拟时间和真实宿主投递, 再执行广告业务用例.
+            Run("模拟计时", SchedulerTest.AdvanceManualClock);
+            Run("宿主调度", SchedulerTest.DispatchOnHost);
+            Run("调度退出", SchedulerTest.StopPendingTasks);
+
             Run("库存", AdUnitInventoryTest.LateTargetLoadDoesNotChangeReservedFallback);
             Run("库存", AdInventoryTest.LoadCallbackFindsFallbackById);
             Run("预加载", AdPreloaderTest.PreloadRetriesOnlyAfterFailure);

@@ -3,6 +3,7 @@ using System.Threading;
 #if UNITY_5_3_OR_NEWER
 using LSFramework.Ads.Adapters.Ads.Unity.Max;
 using LSFramework.Ads.Adapters.Runtime.Decision;
+using LSFramework.Ads.Utils.Scheduling;
 #else
 using LSFramework.Ads.Adapters.Ads.Simulated;
 #endif
@@ -35,6 +36,7 @@ namespace LSFramework.Ads.Host.Unity
         private static AdFlow _flow;
 #if UNITY_5_3_OR_NEWER
         private static MaxFullScreenPlatform _platform;
+        private static Scheduler _scheduler;
         private static AdFlow _pendingFlow;
 #endif
 
@@ -74,6 +76,9 @@ namespace LSFramework.Ads.Host.Unity
             _platform = new MaxFullScreenPlatform();
             try
             {
+                // 每次启动只绑定一次 Unity 主线程, 所有格式共用本次运行的调度器.
+                _scheduler = new Scheduler(context);
+
                 // 各广告格式共用本次采集的设备信息, 在启动选档前统一打印一次.
                 var runtime = new AdDecisionRuntime();
                 AdsLog.Info($"初始化设备信息, device={runtime.Device}.");
@@ -192,6 +197,11 @@ namespace LSFramework.Ads.Host.Unity
         private static void ReleasePlatform()
         {
             UnityEngine.Application.quitting -= ResetForPlayMode;
+            // 先让等待中和已投递的任务失效, 防止退出后回调操作已释放的平台.
+            _scheduler?.Dispose();
+            _scheduler = null;
+
+            // 停止路由后再解绑平台回调.
             _pendingFlow?.Dispose();
             _pendingFlow = null;
             _platform?.Dispose();

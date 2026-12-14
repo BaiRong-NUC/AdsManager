@@ -40,9 +40,9 @@ flowchart TD
 
 ## 新版结构定义
 
-展示请求从游戏业务进入**宿主接入层 → C# 核心 → 广告平台适配层 → 广告 SDK**。环境适配层为核心提供调度、计时和存储。层名与目录按职责命名，当前宿主是 Unity，当前广告平台是 AppLovin MAX。`Ads.Core` 可以在普通 .NET 进程运行，业务版位 `Revive`、`GameWin` 等由游戏提供。[需求背景](AppLovin-MAX-广告变现策略总结.md)
+展示请求从游戏业务进入**宿主接入层 → C# 核心 → 广告平台适配层 → 广告 SDK**。环境适配层提供设备信息和存储，`Utils/Scheduling/` 提供公共计时与调度。层名与目录按职责命名，当前宿主是 Unity，当前广告平台是 AppLovin MAX。`Ads.Core` 可以在普通 .NET 进程运行，业务版位 `Revive`、`GameWin` 等由游戏提供。[需求背景](AppLovin-MAX-广告变现策略总结.md)
 
-### 项目分层总图
+### 项目分层速览
 
 从上往下读，游戏提出一次广告需求，流程层决定能否展示，策略层决定提前加载哪个单元，库存层记录哪些单元真正可用。**预加载经过策略层；玩家点击后，流程层直接向库存层取已就绪的广告。**
 
@@ -55,16 +55,18 @@ flowchart TB
         Route["策略层 · Core/Routing/<br/>将档位映射为 Ad Unit<br/>分别检查目标档与基准档"]
         Stock["库存层 · Core/Inventory/<br/>复用缓存与在途请求，按单元补货"]
         Data["决策层 · Core/Decision/<br/>根目录：输出档位 ID，预推成败分支<br/>Data/ · 档位与历史数据格式<br/>Revenue/ · 记录反馈与展示收益<br/>Configuration/ · 远程配置（预留）"]
-        Port["平台接口层 · Core/Contracts/<br/>广告操作与事件、设备信息<br/>时钟、调度与历史存取"]
+        Port["平台接口层 · Core/Contracts/<br/>广告操作与事件、设备信息与历史存取"]
         Flow -->|初始化、展示后补货| Route
         Data -->|本轮目标档位| Route
         Route -->|目标档与基准档各补所缺| Stock
         Flow -->|优先占用目标档，其次基准档| Stock
-        Stock -->|加载、查询、展示| Port
+        Stock -->|加载、查询| Port
+        Flow -->|提交已绑定的展示会话| Port
         Data <-->|读取设备与历史<br/>接收加载结果与展示收益| Port
     end
     AdAdapter["广告平台适配层 · Adapters/Ads/<br/>执行加载与展示，转交加载结果、展示与收益回调"]
-    Env["环境适配层 · Adapters/Runtime/<br/>设备信息、调度、计时与本地历史存取"]
+    Env["环境适配层 · Adapters/Runtime/<br/>设备信息与本地历史存取"]
+    Host -->|创建与释放| Scheduler["公共工具 · Utils/Scheduling/<br/>计时、延迟投递与取消"]
     Max["AppLovin MAX Unity SDK"]
     Engine["Unity 引擎与设备存储"]
     Game --> Host --> Flow
@@ -77,7 +79,7 @@ flowchart TB
     classDef bridge fill:#fff4e6,stroke:#af8040,color:#48341a
     class Game,Host,Engine,Max outer
     class Flow,Route,Stock,Data,Port inner
-    class AdAdapter,Env bridge
+    class AdAdapter,Env,Scheduler bridge
     style Core fill:#f8fbfa,stroke:#74a298
 ```
 
@@ -85,16 +87,19 @@ flowchart TB
 
 ### 模块与职责
 
+下表描述设计分工。当前新版全屏入口仅接入插屏和激励。库存管理的后续计划见文末。
+
 | 建议目录 | 职责与迁移方式 |
 | --- | --- |
 | `Core/Flow/` | 从 `AdsManager` 和 `AdBase` 提取请求与展示流程。绑定本次版位和实际展示单元，管理全屏互斥、冷却、奖励与关闭。游戏提供去广告权益和格式规则。 |
 | `Core/Routing/` | 按广告格式将决策档位映射为 Ad Unit，独立检查目标与基准的库存，只补缺少的单元。 |
 | `Core/Inventory/` | 按单元维护库存，合并重复加载。展示时按目标、基准的顺序复核平台就绪状态并占用。 |
 | `Core/Decision/` | 根目录按设备与同格式历史输出档位 ID，预推目标加载成功和失败后的下一档。`Data/` 定义档位枚举和历史快照。`Revenue/` 记录加载、展示与收益，计算 eCPM，并通过运行环境读写历史。`Configuration/` 预留给远程配置。 |
-| `Core/Contracts/` | 定义加载、就绪查询、展示及其回调，定义时钟、调度和状态存取接口。参数使用普通 C# 类型，收益包含单元、金额、币种、渠道和精度。 |
+| `Core/Contracts/` | 定义加载、就绪查询、展示及其回调，以及设备信息和状态存取接口。参数使用普通 C# 类型，收益包含单元、金额、币种、渠道和精度。 |
+| `Utils/Scheduling/` | `IScheduler.Elapsed` 提供本次运行内的单调时间。`Schedule` 返回单项取消句柄，零延迟也经宿主队列执行。Unity 宿主创建并释放 `Scheduler`，业务模块后续按需接入。 |
 | `Host/` | 宿主接入层。组装核心及其依赖，转交业务请求、应用生命周期事件和业务回调。当前 Unity 游戏可沿用静态 `AdsManager` 入口。 |
 | `Adapters/Ads/` | 广告平台适配层。实现加载、就绪查询、展示与事件转换。当前实现调用 MAX、订阅与解绑 `MaxSdkCallbacks`、转换 `MaxSdkBase.AdInfo`，并处理横幅创建和销毁。 |
-| `Adapters/Runtime/` | 环境适配层。实现主线程调度、计时和状态存取接口。当前实现使用 Unity 主线程和本地存储。 |
+| `Adapters/Runtime/` | 环境适配层。提供设备信息和各格式决策历史的本地读写。 |
 
 ### 更换宿主时如何复用核心
 
@@ -104,7 +109,8 @@ flowchart TB
 | --- | --- |
 | `Core/` | 新宿主支持核心所需的 .NET 目标框架时，可以复用同一套 C# 源码。核心能否复用同一个已编译程序集，取决于新宿主的运行时和打包方式。 |
 | `Host/` | 将新宿主的启动、前后台和业务入口接到核心，把奖励和关闭结果送回对应调用方。原 Unity 场景组件由新宿主的生命周期入口接替。 |
-| `Adapters/Runtime/` | 用新宿主的主线程调度器、计时器和本地存储实现相同的接口。若需保留用户的历史 eCPM，还要能读到原存储或迁移对应数据。 |
+| `Utils/Scheduling/` | 新宿主传入能将 `Post` 排队到主线程的 `SynchronizationContext`。其他线程模型可自行实现 `IScheduler`。 |
+| `Adapters/Runtime/` | 用新宿主的设备信息和本地存储实现相同的接口。若需保留用户的历史 eCPM，还要能读到原存储或迁移对应数据。 |
 | `Adapters/Ads/` | 当前设计通过 MAX Unity 插件调用广告。离开 Unity 后，即使仍用 MAX，也要对接目标宿主可用的 SDK 或绑定。例如对接 MAX Android SDK，再将加载、奖励、收益和关闭回调转换为同一组核心事件。 |
 
 **新宿主的运行时决定复用方式。** 支持兼容 .NET 的宿主可以直接接入 `Ads.Core`。若改为纯 Kotlin 的 Android 应用，直接使用这套 C# 实现需要随应用集成兼容的 .NET 运行时，并提供 Kotlin 与 C# 的互调入口；若应用要求完全原生，则需用 Kotlin 实现核心规则，可沿用相同的状态定义和测试场景验证行为。
@@ -156,14 +162,14 @@ sequenceDiagram
     G->>F: 点击 Revive
     F->>I: 检查全屏占用后申请就绪单元
     I-->>F: 占用兜底单元，返回其 ID
-    F->>I: 绑定 Revive 会话，展示已占用单元
-    I->>M: 展示兜底单元
+    F->>M: 绑定 Revive 会话，通过 IAdPresenter 展示兜底单元
     M-->>I: 目标档迟到成功，更新库存并确认成功分支
     M-->>F: 兜底单元收到奖励事件
     F-->>G: 交付一次复活奖励
     M-->>F: 兜底单元关闭
+    F->>I: 释放已消耗的单元
+    F->>R: 正常关闭后安排补货
     F-->>G: 结束本次展示
-    F->>I: 释放已消耗的单元，安排补货
 ```
 
 1. **初始化**时，`AdsConfig` 传入各格式按档排列的 ID。Unity 环境适配器从 `Application.persistentDataPath/AdsDecision/<格式>.json` 读取最近一次真实反馈。首版本地规则在无历史时选择中档（单档时选择基准），成功沿用该档，失败降低一档。SDK 就绪即可备基准，推理完成后补齐目标。进入关卡时重复预加载会复用库存。
@@ -173,4 +179,48 @@ sequenceDiagram
 
 旧版在每个格式组件里保存一份 `_placement`，同格式多个单元又共享 MAX 的静态事件。引入多档时，首先要把**按单元维护的库存**与**按一次展示保存的业务上下文**拆开。底价、倍率和等待时长均作为配置项，具体取值由项目数据与实验决定。
 
-在普通 .NET 测试中，可以注入模拟广告接口和可推进的时钟，依次模拟“兜底就绪、目标档超时、玩家点击、目标档迟到成功”。预期只对兜底单元发出一次展示指令，高档随后进入就绪状态。Unity 主线程和真实 MAX 回调另在 Unity 环境验证。
+在普通 .NET 测试中，可以用模拟广告接口依次交付“兜底就绪、玩家点击、目标档迟到成功”。预期只对兜底单元发出一次展示指令，目标档随后进入就绪状态。调度测试通过 `ManualScheduler.AdvanceBy` 推进模拟时间。Unity 主线程和真实 MAX 回调另在 Unity 环境验证。
+
+## 广告库存生命周期（目标流程）
+
+每个广告单元独立维护库存。已有请求和已占用的库存都要等原操作结束。退避到期或库存释放后，由策略层重新检查当前需求，避免给已换掉的目标档继续发单。
+
+```mermaid
+flowchart TD
+    A[需要广告库存] --> B{库存状态}
+    B -->|Idle| C[发起加载]
+    B -->|Loading| D[复用在途请求]
+    B -->|Ready| E[保留可用库存]
+    B -->|Reserved| F[等待展示结束]
+
+    C --> G{加载结果}
+    G -->|成功| E
+    G -->|失败| H[退避等待]
+    H --> I{当前仍需要该单元？}
+    I -->|是| A
+    I -->|否| J[停止重试]
+
+    E --> K{库存事件}
+    K -->|过期失效| L[释放库存]
+    K -->|申请展示| M[占用库存]
+    M --> N{展示结果}
+    N -->|正常关闭| L
+    N -->|展示失败| L
+    L --> I
+
+    classDef normal fill:#e8f5e9,stroke:#66a879,color:#183349
+    classDef retry fill:#fff3e0,stroke:#db9b44,color:#48341a
+    classDef stop fill:#fce8e6,stroke:#cf7777,color:#48341a
+    class A,C,D,E,F,M normal
+    class H,I,L retry
+    class J stop
+```
+
+### 分步完善清单
+
+当前已支持重复加载拦截、展示前就绪复核和正常关闭后补货。以下四步按依赖顺序推进，验证通过后逐项勾选。
+
+- [x] **第一步 · 计时与调度**。`Utils/Scheduling` 提供接口及实现，宿主统一管理生命周期。.NET 测试已验证到期只执行一次，取消或释放后未开始的任务不再执行。
+- [ ] **第二步 · 加载失败重试**。`Inventory` 在平台确认加载失败后安排退避，`Routing` 到期复核需求。验证目标已变更时不重发旧档，业务等待超时也不会重复加载。
+- [ ] **第三步 · 过期检测与主动补货**。`Inventory` 记录就绪时间并主动复核有效性。验证失效后只补仍需要的单元，旧任务不会释放新库存或已占用库存。
+- [ ] **第四步 · 展示失败恢复**。`Flow` 结束原会话并释放占用，`Routing` 为下一次机会安排补货。验证同一次点击不会再次展示，重复回调不会重复补货。
