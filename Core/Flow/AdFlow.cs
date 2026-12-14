@@ -66,6 +66,17 @@ namespace LSFramework.Ads.Flow
             this._interstitialRouter?.PreloadOnStartup();
         }
 
+        /// <summary>恢复前台时复核两种格式, 跳过全屏展示引起的焦点切换.</summary>
+        public void OnForeground()
+        {
+            if (this._showFlow.IsFullScreenBusy)
+                return;
+
+            // 两种格式各自维护基准和目标, 不干扰已经开始的退避.
+            this._rewardedRouter?.ReviewInventory();
+            this._interstitialRouter?.ReviewInventory();
+        }
+
         /// <summary>请求准备激励广告, 由路由决定本轮是否发起加载及选用哪个单元.</summary>
         /// <returns>发出新的目标加载请求时为 true, 复用在途请求或库存时为 false.</returns>
         public bool TryPreloadRewarded()

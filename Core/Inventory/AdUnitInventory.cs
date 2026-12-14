@@ -22,6 +22,7 @@ namespace LSFramework.Ads.Inventory
         public string AdUnitId { get; private set; } // 平台回调匹配库存时使用的单元 ID.
         public AdUnitInventoryState State { get; private set; } // 当前加载、就绪或占用状态.
         internal AdLoadRetry Retry { get; } = new AdLoadRetry(); // 本单元独享的退避记录, 等待期间库存仍为 Idle.
+        internal AdExpiration Expiration { get; } = new AdExpiration(); // 本单元的有效性检查与失效补货任务.
         internal Action<bool, string> LoadCompleted { get; set; } // 本次加载的结果通知, 下次请求重新绑定.
 
         /// <summary>为指定广告单元创建一份空闲库存.</summary>
@@ -96,6 +97,10 @@ namespace LSFramework.Ads.Inventory
             {
                 LoadCompleted = null;
             }
+
+            // 离开就绪状态时撤销复核, 手动抢先发单时撤销排队中的补货.
+            if (expected == AdUnitInventoryState.Ready || next == AdUnitInventoryState.Loading)
+                Expiration.Cancel();
 
             State = next;
             return true;

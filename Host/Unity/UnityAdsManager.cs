@@ -91,6 +91,7 @@ namespace LSFramework.Ads.Host.Unity
                     scheduler: _scheduler);
                 _pendingFlow = flow;
                 UnityEngine.Application.quitting += ResetForPlayMode;
+                UnityEngine.Application.focusChanged += OnFocusChanged;
                 // 空配置视为初始化完成, 游戏可正常调用两个入口, 无需启动 MAX.
                 if (!_config.FlowConfig.HasEnabledFormats)
                 {
@@ -199,10 +200,19 @@ namespace LSFramework.Ads.Host.Unity
         }
 
 #if UNITY_5_3_OR_NEWER
+        /// <summary>恢复焦点后通知已初始化的流程复核广告库存.</summary>
+        /// <param name="focused">应用是否已重新获得焦点.</param>
+        private static void OnFocusChanged(bool focused)
+        {
+            if (focused)
+                _flow?.OnForeground();
+        }
+
         /// <summary>解除 SDK 和 Unity 静态回调, 允许重新初始化.</summary>
         private static void ReleasePlatform()
         {
             UnityEngine.Application.quitting -= ResetForPlayMode;
+            UnityEngine.Application.focusChanged -= OnFocusChanged;
             // 先让等待中和已投递的任务失效, 防止退出后回调操作已释放的平台.
             _scheduler?.Dispose();
             _scheduler = null;

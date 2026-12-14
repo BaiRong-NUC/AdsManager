@@ -34,6 +34,14 @@ namespace LSFramework.Ads.Tests
             Run("重试异常", AdLoadRetryTest.ExceptionAndInvalidUnit);
             Run("重试退出", AdLoadRetryTest.ExitCancelsBoth);
 
+            // 用模拟时钟验证一分钟复核以及失效与展示、退避、退出交错的场景.
+            Run("定时复核", AdExpirationTest.PeriodicCheck);
+            Run("失效退避", AdExpirationTest.QueryAndRetry);
+            Run("失效兜底", AdExpirationTest.FallbackBeforeRefill);
+            Run("双档失效", AdExpirationTest.BothExpired);
+            Run("库存替换", AdExpirationTest.ReplacedDuringQuery);
+            Run("前台复核", AdExpirationTest.ForegroundAndExit);
+
             // 真实目标结果决定下一轮, 候选本身不会向平台发请求.
             Run("决策路由", AdPreloadRouterTest.PendingTargetAndWarmBranch);
             Run("决策反馈", AdPreloadRouterTest.FailureRevenueAndStaleDecision);

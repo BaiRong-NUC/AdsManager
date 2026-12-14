@@ -2,17 +2,15 @@ using System;
 using LSFramework.Ads.Contracts;
 using LSFramework.Ads.Decision.Data;
 using LSFramework.Ads.Routing;
-using LSFramework.Ads.Utils.Logging;
 
 namespace LSFramework.Ads.Inventory
 {
     /// <summary>在预加载和平台回调所在的调度线程上, 为一次展示请求占用同格式的一条可用广告.</summary>
     public sealed class AdShowReservation
     {
-        private readonly AdInventory _inventory;
-        private readonly AdUnitRoute _route;
-        // _isReady: 调用方负责广告平台查询就绪状态的回调函数
-        private readonly Func<AdFormat, string, bool> _isReady;
+        private readonly AdInventory _inventory; // 与预加载共用的库存.
+        private readonly AdUnitRoute _route; // 当前格式的档位映射.
+        private readonly Func<AdFormat, string, bool> _isReady; // 平台实时就绪查询.
 
         internal AdPreloadRouter PreloadRouter { get; }
 
@@ -40,15 +38,14 @@ namespace LSFramework.Ads.Inventory
         public bool TryReserveForShow(out AdUnitInventory unit)
         {
             // 只复核已采用的目标. 若未就绪或推理未结束, 立即尝试基准库存.
-            var ids = this._route.AdUnitIds;
             var target = PreloadRouter.Target;
-            if (target.HasValue && (int)target.Value > 1 && TryReserveUnit(ids[(int)target.Value - 1], out unit))
+            if (target.HasValue && (int)target.Value > 1 && TryReserveUnit(target.Value, out unit))
             {
                 // 直接加载的就绪库存也可命中成功分支, 保留其原加载统计.
                 PreloadRouter.Decision.Resolve(true);
                 return true;
             }
-            var reserved = TryReserveUnit(ids[0], out unit);
+            var reserved = TryReserveUnit(AdTier.Base, out unit);
             if (reserved && target == AdTier.Base)
             {
                 PreloadRouter.Decision.Resolve(true);
@@ -57,13 +54,14 @@ namespace LSFramework.Ads.Inventory
         }
 
         /// <summary>复核指定单元的平台状态, 仅在库存仍允许占用时交付 ID.</summary>
-        /// <param name="candidateId">本次检查的候选单元 ID.</param>
+        /// <param name="tier">本次检查的候选档位.</param>
         /// <param name="reservedUnit">成功时为已占用的库存实例, 失败时为 null.</param>
         /// <returns>取得该单元的展示占用权时返回 true.</returns>
-        private bool TryReserveUnit(string candidateId, out AdUnitInventory reservedUnit)
+        private bool TryReserveUnit(AdTier tier, out AdUnitInventory reservedUnit)
         {
             // 只对已登记且就绪的库存查询平台状态, 跳过空闲、在途和已占用的单元.
             reservedUnit = null;
+            var candidateId = this._route.AdUnitIds[(int)tier - 1];
             var format = this._route.Format;
             if (!this._inventory.TryGet(format, candidateId, out var unit) || unit.State != AdUnitInventoryState.Ready)
             {
@@ -71,17 +69,8 @@ namespace LSFramework.Ads.Inventory
             }
 
             // 平台明确报告无广告时释放过期库存, 使后续预加载可以补货. 查询异常时保留库存以便下次复核.
-            try
+            if (!unit.Expiration.Check(unit, this._isReady, () => PreloadRouter.OnExpired(unit, tier)))
             {
-                if (!this._isReady(format, candidateId))
-                {
-                    unit.MarkUnavailable();
-                    return false;
-                }
-            }
-            catch (Exception exception)
-            {
-                AdsLog.Warn($"展示前查询平台就绪状态失败, format={format}, adUnitId={candidateId}, 本次跳过该单元. {exception}");
                 return false;
             }
 

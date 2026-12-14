@@ -83,9 +83,15 @@ namespace LSFramework.Ads.Decision
             // 未消费的失败候选可能已经算完. 这次实际重试有自己的成败结果.
             if (this._available == false)
             {
-                this._available = null;
-                this._next = null;
+                ResetTargetOutcome();
             }
+        }
+
+        /// <summary>原目标失效或开始重试时丢弃旧预测, 保留历史和已收到的换轮请求.</summary>
+        internal void ResetTargetOutcome()
+        {
+            this._available = null;
+            this._next = null;
         }
 
         /// <summary>本轮已被消耗. 若原目标仍在途, 等其真实结果后再提交下一轮.</summary>
