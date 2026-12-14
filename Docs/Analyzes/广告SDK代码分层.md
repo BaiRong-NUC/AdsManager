@@ -1,5 +1,147 @@
 # 广告 SDK 代码分层
 
+## 模型输入总览
+
+**V1 估价格 → V2 估各档能否填充、值多少钱 → V3 比较每次展示机会的预期收益。** 三个阶段逐步扩展输入和预测目标，不要求手机依次运行三个模型。当前 SDK 仍用 [C# 规则](../../Core/Decision/AdTierModel.cs) 选档，只有 V1 已有[离线训练脚本](../../Core/Decision/Model/Training/TrainModel.py)。
+
+```mermaid
+flowchart TD
+    Root[广告训练样本] --> Game[游戏业务数据] & Runtime[设备环境数据] & Core[广告行为数据] & Config[策略配置数据]
+    Game --> G["游戏提供<br/>关卡、活跃天数<br/>付费情况、游戏时长"]
+    Runtime --> R["Runtime 自动获取<br/>型号、系统、网络<br/>品牌与性能由宿主补充"]
+    Core --> C["Core 自动采集<br/>加载、库存、展示<br/>奖励、收益、兜底"]
+    Config --> P["Configuration 提供<br/>底价、配置版本<br/>策略版本、实验组"]
+    G & R & C & P --> Tracker[AdTracker]
+    Tracker --> File[本地 JSONL]
+    Tracker --> Firebase[Firebase Analytics] --> BQ[BigQuery]
+    BQ --> V1["V1 基础模型<br/>基准展示 eCPM"]
+    V1 -->|增加候选档位、底价与加载结果| V2["V2 档位模型<br/>各档填充概率、展示 eCPM"]
+    V2 -->|增加玩家、库存与兜底结果| V3["V3 综合决策<br/>每次机会预期收益、推荐档位"]
+    classDef game fill:#e3f2fd,stroke:#4285f4,color:#17324d
+    classDef core fill:#e8f5e9,stroke:#43a047,color:#17324d
+    classDef config fill:#fff3e0,stroke:#fb8c00,color:#604020
+    classDef model fill:#f3e5f5,stroke:#9575cd,color:#493669
+    class Game,G game
+    class Runtime,R,Core,C,Tracker core
+    class Config,P config
+    class V1,V2,V3 model
+```
+
+### 三个阶段的输入与输出
+
+| 阶段 | 预测时输入 | 输出 | 验证依据 |
+| --- | --- | --- | --- |
+| V1 基础模型 | 格式、平台、系统主版本、品牌、型号，同安装同格式基准广告的最近 eCPM、近三次均值、历史次数、距上次收益秒数 | 下一次有收益回调的基准展示 eCPM（美元/千次），不直接输出档位 | 单次美元收益 × 1000，与直接用上次 eCPM 的误差比较 |
+| V2 档位模型（规划） | V1 特征，加候选档位、生效底价、上轮结果及各档历史表现 | 每档两个值：加载成功概率、成功展示时的预期 eCPM | 实际加载成败与已归属的展示收益，未请求档没有标签 |
+| V3 综合决策（规划） | V2 各档估计，加当时已知的玩家行为、场景、库存、缓存年龄、等待与兜底历史 | 每个目标档的预期美元收益/业务机会。决策层在满足展示率与等待限制的候选中推荐目标档 | 按 `ShowId` 归属实际收益，含基准兜底。确认未展示计零，收益未到不能当零。用对照实验比较策略 |
+
+V3 比较 **目标档展示概率 × 目标档单次收益 + 基准兜底展示概率 × 基准单次收益**。两种结果互斥，单次收益为 eCPM ÷ 1000。目标就是基准档时只算一次。加载成功率不能直接当成展示概率。
+
+### BigQuery 已有数据对照
+
+**2026-12-14 实查 PDF Viewer，不是目标游戏。** 数据集 `pdf-app-b39bb.analytics_553074468`，应用 `com.octopus.pdf.viewer`。最新日表为 12 月 12 日，取 2026-12-06 至 12-12 七张日表，不含日内表，近期数据可能回补。原始 11,181 条，按流和安装排除窗口内出现 `SM-S9010` 或 `debug_event=1` 的测试流量及缺安装键记录（本次均为 0），保留 11,181 条、1,110 个安装。
+
+| Android 版本 | 全部事件 | `ls_ad_impression` 收益记录 | 符合 V1 基准单元的插屏 |
+| --- | ---: | ---: | ---: |
+| 1.5.7 | 9,208 | 334 | 62 |
+| 1.5.5 | 1,191 | 11 | 2 |
+| 1.5.4 | 147 | 2 | 0 |
+| 1.4.3 | 167 | 8 | 3 |
+| 其余 10 个版本 | 468 | 0 | 0 |
+| **合计** | **11,181** | **355** | **67** |
+
+**V1 可复用 67 条基准插屏收益，涉及 28 个安装，没有激励收益样本。** 其余为开屏 172 条、横幅 93 条、原生 23 条。355 条都有唯一收益 ID、有效美元金额、单元和来源。此处按[训练 SQL](../../Core/Decision/Model/Training/ExtractSamples.sql)的单元口径核对，不与旧训练窗口合并。
+
+| 数据来源 | BigQuery 实测可复用 | 缺口与限制 |
+| --- | --- | --- |
+| 游戏业务 | `user_first_touch_timestamp`、`traffic_source.source` 各 11,181/11,181。`ga_session_id` 4,925 条，`engagement_time_msec` 1,246 条 | 首次触达不等于安装，会话不等于启动，参与时长不等于有效游戏时长。未见关卡、付费、玩家分层字段 |
+| 设备环境 | 国家 `geo.country`、平台、系统、版本各 11,181/11,181。品牌 10,948、型号 10,946 条。基准插屏国家 67/67，品牌与型号各 66/67 | 分析可复用，端侧需同口径输入。未见网络类型、性能等级参数 |
+| 广告行为 | 按 `opportunity_id` 匹配，开屏 240/240、插屏 209/224 有对应结果。另 15 次插屏未配对，不计为失败 | **0/355 条收益有 `opportunity_id` 或 `show_id`**。无法把收入归给某次机会或兜底，不按时间猜测 |
+| 策略配置 | `ad_unit_name` 可定位已展示单元 | 未见完整候选集、底价、配置版本与实验组。新版 `ls_ad_event`、`ls_ad_sample`、`ls_ad_environment`、`ls_ad_candidate`、`ls_ad_player` 均为 0 条 |
+
+下面四张表说明 **新版 SDK** 的采集能力，不代表旧导出已经包含这些字段。「已采集」包括原始数据齐全、可直接推导的指标。「V1 已用」指离线脚本已使用。正式包默认关闭本地文件，游戏侧远程上报仍需验收。
+
+### 1. 游戏业务数据
+
+**V3 计划使用，当前需游戏接入。** 在 `Init` 前绑定 `Samples.Player` 返回 [AdPlayerSnapshot](../../Core/Tracking/Samples/AdPlayerSnapshot.cs)，安装天数和分层沿用 `Samples.Environment`。未授权时留空，保留真实的 `0` 和 `false`。
+
+| 数据 | SDK 字段 | Firebase 参数 | 首用阶段 | 当前采集 |
+| --- | --- | --- | --- | --- |
+| 当前关卡 | `CurrentLevel` | `current_level` | V3 | 缺游戏关卡序号 |
+| 累计游戏秒数 | `TotalPlayTime` | `total_play_time_sec` | V3 | 缺累计有效游戏时长 |
+| 今日游戏秒数 | `TodayPlayTime` | `today_play_time_sec` | V3 | 缺当日有效游戏时长 |
+| 累计活跃天数 | `ActiveDays` | `active_days` | V3 | 缺游戏活跃天数 |
+| 累计启动次数 | `SessionCount` | `session_count` | V3 | 缺游戏启动计数 |
+| 是否曾付费 | `IsPayer` | `is_payer` | V3 | 缺付费标记或完整付费次数 |
+| 累计付费美元 | `TotalPurchaseUsd` | `total_purchase_usd` | V3 | 缺内购金额 |
+| 付费次数 | `PurchaseCount` | `purchase_count` | V3 | 缺成功付费次数 |
+| 距上次付费天数，未付费留空 | `DaysSinceLastPurchase` | `days_since_last_purchase` | V3 | 缺上次付费日期或间隔天数 |
+| 获客渠道分类 | `AcquisitionChannel` | `acquisition_channel` | V3 | 云端已采集首次来源，游戏自定义分类需映射 |
+| 安装天数 | `InstallDays` | `install_days` | V3 | 云端可算首次触达天数，精确安装天数缺安装日期 |
+| 玩家分层 | `PlayerSegment` | `player_segment` | V3 | 缺游戏分层结果 |
+
+### 2. 设备环境数据
+
+**云端训练和手机选档分开看。** [训练 SQL](../../Core/Decision/Model/Training/ExtractSamples.sql) 可直接读取 GA4 导出字段，无需重复埋点。[Unity 宿主](../../Host/Unity/Tracking/AdTrackingOptions.cs) 只能使用选档当时能取得的信息。
+
+| 数据 | SDK 字段 | 首用阶段 | 当前采集 |
+| --- | --- | --- | --- |
+| 平台、系统、型号 | `Platform`、`OsVersion`、`DeviceModel` | V1 已用 `platform`、`os_major`、`model` | 已采集，系统版本可提取主版本 |
+| 品牌 | `DeviceBrand` | V1 已用 `brand` | 云端已采集 `device.mobile_brand_name`，训练 SQL 已读取。端侧尚未自动读取 |
+| 国家或地区 | `Country` | V1 扩展 | 云端已采集 `geo.country`，训练 SQL 尚未读取。端侧尚未接入同口径来源 |
+| 性能等级 | `DevicePerformance` | V3 | 缺设备性能分级 |
+| 网络可达类型 | `NetworkType` | V3 | 已采集 |
+| 当地小时、星期、时区偏移分钟 | `LocalHour`、`DayOfWeek`、`OffsetMinutes` | V3 | 已采集 |
+| 管理器运行毫秒数 | `SessionDurationMs` | V3 | 已采集 |
+| 应用版本 | `AppVersion` | 全阶段分组 | 已采集 |
+
+`geo.country` 是 GA4 根据事件发生时的 IP 推断的国家或地区，不是安装国家，也不等同于手机系统地区。按国家分析可直接使用该字段。若用于端侧预测，需先核对取值来源、编码及缺失处理。
+
+### 3. 广告行为数据
+
+**Core 自动记录事件与库存快照，统计特征按历史计算。**
+
+| 数据 | 字段或指标 | 首用阶段 | 当前采集 |
+| --- | --- | --- | --- |
+| 广告格式 | `Format` → `ad_format` | V1 已用 | 已采集 |
+| 展示收益、渠道、精度 | `RevenueUsd`、`Network`、`Precision` | V1 标签与历史 | 已采集平台返回值，回调缺失时金额未知 |
+| 最近 eCPM、近三次均值、次数、间隔秒数 | `last_ecpm`、`mean_last_3_ecpm`、`prior_count`、`seconds_since_last` | V1 已用 | 已采集，按格式、基准单元、收益与时间排序 |
+| 历史均值与波动 | `MeanLast5Ecpm`、`MeanLast10Ecpm`、`EcpmStdDev`、`EcpmTrend` | V1 扩展 | 已采集，使用按时间排列的收益序列 |
+| 近期极值、上次渠道、累计收益 | `MaxLast10Ecpm`、`MinLast10Ecpm`、`LastNetwork`、`HistoricalRevenue` | V1 扩展 | 已采集，使用收益金额、时间及渠道 |
+| 上次目标、实际档、可用结果、预推假设 | `PreviousTier`、`PreviousActualTier`、`PreviousAvailable`、`AssumedAvailable` | V2，目标与可用性已用于规则 | 已采集 |
+| 加载、重试、耗时与失败原因 | `LoadId`、`RetryCount`、`LoadDurationMs`、`ActualTier`、`ErrorCode` | V2 标签与历史 | 已采集，平台未返回错误码时保留失败分类 |
+| 加载量、成功率、耗时、过期率 | `LoadCount`、`LoadSuccessRate`、`AverageLoadTime`、`ExpirationRate` | V2 | 已采集，按 `LoadId` 关联请求、结果、耗时与过期事件 |
+| 展示量、展示成功率 | `ShowCount`、`DisplaySuccessRate` | V2 | 已采集，按 `ShowId` 关联平台提交和展示确认 |
+| 档位和机会收益 | `AverageEcpm`、`RevenuePerOpportunity` | V2 | 已采集，按 `ShowId` 关联业务请求、实际展示和收益，含兜底 |
+| 连续失败与最近结果 | `ConsecutiveLoadFailures`、`ConsecutiveDisplayFailures`、`SecondsSinceTierSuccess`、`LastLoadError`、`LastDisplayError` | V2 | 已采集，按实际档、时间、结果与错误分类还原 |
+| 各档库存、退避与缓存年龄 | `State`、`IsRetrying`、`CacheAgeMs` | V3 | 已采集 |
+| 库存汇总 | `BaseReady`、`TargetReady`、`ReadyUnitCount`、`LoadingUnitCount`、`BaseCacheAge` | V3 | 已采集，使用候选档、状态和缓存年龄。目标未确定时 `TargetReady` 缺目标档 |
+| 展示机会、拒绝、等待、兜底、奖励 | `ShowId`、`RejectReason`、`ShowWaitMs`、`IsFallback`、`RewardReceived` | V3 标签与历史 | 已采集，含被拦截请求 |
+| 业务版位 | `Placement` | V3 | 展示时已采集，提前选档时缺未来版位 |
+| 本次展示量与奖励达成率 | `SessionShowCount`、`RewardCompletionRate` | V3 | 已采集，使用运行 ID、展示确认和首次有效奖励 |
+| 今日和历史展示量、距上次展示秒数 | `TodayShowCount`、`HistoricalShowCount`、`SecondsSinceLastShow` | V3 | 已采集展示确认与时间，跨运行条件见下方 |
+
+**跨运行历史**。PDF Viewer 云端可用 `stream_id` 和 `user_pseudo_id` 串联同一安装，七天窗口不能代表全部历史。SDK 本地文件缺稳定安装标识，轮转后还可能缺早期事件。`SessionId` 只能标识一次运行。
+
+预推仅使用 `prediction` 快照截止 `CapturedUtcMs` 时已知的数据，同次运行只取 `Sequence <= ThroughSequence`。采用时的 `current` 和事后收益不能倒填。未尝试的档位没有真实标签，确认未展示的机会收益为零，展示成功但收益未到时保留待结算状态。
+
+### 4. 策略配置数据
+
+**V2 开始需要真实档位与底价。** SDK 从路由配置读取候选单元，实际底价和版本由宿主提供。版本、实验组与测试标记用于分组和追溯，不直接作为模型特征。
+
+| 数据 | 字段 | 首用阶段 | 当前采集 |
+| --- | --- | --- | --- |
+| 档位总数、候选档、单元 | `TierCount`、`Tier`、`AdUnitId` | V2，档数已用于规则 | 已采集，档数取候选数量 |
+| 有效美元 eCPM 底价 | `FloorUsd` | V2 | 缺各单元生效底价，不能用档位序号推算 |
+| 策略版本 | `StrategyVersion` | 全阶段追溯 | 已采集，默认 `rule-v1`，切换策略时需更新 |
+| 配置版本 | `ConfigVersion` | 全阶段追溯 | 缺生效配置版本号 |
+| 模型版本 | `ModelVersion` | 模型启用后追溯 | 当前规则阶段不适用，启用后需传模型版本 |
+| 实验组 | `ExperimentGroup` | 全阶段对照实验 | 缺实验分组结果 |
+| 测试流量 | `IsTest` | 全阶段过滤 | 开发包已采集，正式包缺测试流量标记 |
+| 选档原因 | `SelectionReason` | 全阶段追溯 | 已采集，区分规则、模型或回退 |
+
+[线上规则输入](../../Core/Decision/Data/AdTierModelInput.cs) 中的 `PreviousTarget`、`TargetAvailable` 与 `TierCount` 参与当前选档。接口另带 `Format`、`Device` 和 `LastEcpm`。快照里的 `LastEcpm` 是当时可见的同格式收益，训练时仍需按基准单元筛选历史。
+
 ## 旧版实际结构
 
 旧版的组织单位是广告格式。同一格式只配置一个 Ad Unit，所以 `AdRewarded` 的就绪状态、待发奖励和当前版位都可以挂在一个组件上。图中的实线标出调用和持有关系，虚线标出继承、回调和反向依赖。
@@ -449,37 +591,7 @@ flowchart TD
 
 [AdShowOpportunity](../../Core/Tracking/AdShowOpportunity.cs) 在业务请求进入时分配 `ShowId`。拿到库存后，`InventoryReserved` 将它与实际 `LoadId` 绑定。被拦截的机会仍计入请求分母。
 
-### 事件输出与平台适配
-
-```mermaid
-flowchart TD
-    Tracker[AdTracker] --> Sink[IAdEventSink]
-    Sink --> Logs["AdJsonLinesSink<br/>本地事件明细"]
-    Sink --> Firebase["FirebaseEventSink<br/>Firebase 埋点"]
-    Sink --> Game["GameEventSink<br/>游戏已有埋点系统"]
-    Sink --> Server["ServerEventSink<br/>自研服务端"]
-    Firebase --> BQ[BigQuery]
-    BQ --> Analysis[广告效果分析]
-    BQ --> Training[机器学习训练]
-
-    classDef core fill:#e8f5e9,stroke:#43a047,color:#17324d
-    classDef external fill:#f3e5f5,stroke:#9575cd,color:#493669,stroke-dasharray:5 5
-    class Tracker,Sink,Logs core
-    class Firebase,Game,Server,BQ,Analysis,Training external
-```
-
-紫色虚线表示依赖外部接入。长期分析走 Firebase 和 BigQuery，游戏自有埋点和自研服务端为可选扩展。
-
-| 模块 | 输入 | 职责与输出 |
-| --- | --- | --- |
-| `Core/Decision` | 正式采用的目标、可用结果 | 记录决策轮次。预计算但未采用的成败分支不计入正式决策 |
-| `Core/Routing`、`Core/Inventory` | 加载原因、平台回调、库存状态变化 | 记录真实请求、重试关系、加载耗时、库存占用和过期 |
-| `Core/Flow` | 业务请求、选中的库存、展示会话回调 | 记录拦截原因、实际展示、奖励、关闭及原会话收益 |
-| `Core/Tracking` | 上述状态变化 | `AdTracker` 生成关联 ID、时间和序号，构建不可变的 `AdEvent`，由 `AdEventType` 标明类型 |
-| `Core/Contracts` | `AdEvent` | 定义 `IAdEventSink.Track(AdEvent)`，核心不引用 Unity、Firebase 或文件系统 |
-| `Adapters/Runtime/Tracking`、`Host/Unity` | 接收器配置、用户同意状态、宿主生命周期 | 宿主按需注入文件和外部接收器。单个接收器异常时记录警告并继续分发 |
-
-#### 采集框架调用约定
+### 采集框架调用约定
 
 - 每个管理器运行周期共用一个 [AdTracker](../../Core/Tracking/AdTracker.cs)。没有接收器时 `Enabled` 为 `false`，`Track` 直接返回。调用方可在分配关联 ID 和构造业务字段前检查此开关。
 - `NewDecisionId()`、`NewLoadId()`、`NewShowId()`、`NewRevenueId()` 生成关联标识，已有收益 ID 时沿用原值。分配这些标识不消耗事件序号。
@@ -487,6 +599,8 @@ flowchart TD
 - 接收器在当前分发线程上执行，耗时操作由接收器自行排队。文件接收器在后台写入，远程接收器由宿主提供。
 
 ### 数据保存位置与用途
+
+下图展示完整的数据流向。`AdsDecision` 由决策模块写入，`AdTracker` 不重复保存决策历史。`AdsStatistics`、模型更新和远程策略回流是规划能力。
 
 ```mermaid
 flowchart TD
@@ -524,8 +638,6 @@ flowchart TD
     class Remote,Firebase,BQ,Decisions,Lifecycle,Players,Performance remote
     class Analysis,Training,Config model
 ```
-
-图中展示数据用途。`AdsDecision` 仍由现有决策模块写入，`AdTracker` 不重复写快照。Unity 下各目录均相对于 `Application.persistentDataPath`。
 
 | 位置 | 内容与读取方式 | 进度 |
 | --- | --- | --- |
@@ -590,6 +702,7 @@ flowchart TD
 
 ```csharp
 config.Tracking.LocalFiles = enableLocalDiagnostics;
+config.Tracking.Samples.Player = () => allowPlayerStats ? ReadPlayerSnapshot() : (AdPlayerSnapshot?)null;
 config.Tracking.Samples.Environment = () => new AdEnvironment
 {
     Country = country,
@@ -608,7 +721,7 @@ config.Tracking.Sink = new FirebaseEventSink(ForwardIfAllowed);
 
 正式包默认关闭本地文件。没有接收器时初始化会告警，无权上报或转发方法跳过时也不会产生云端样本。发布前检查已关联 BigQuery 的数据流。使用[样本检查查询](../../Core/Decision/Model/Training/AuditAdSamples.sql)替换数据集、传入 `@app_id` 和属性时区的 `@start_suffix`、`@end_suffix`（`YYYYMMDD`）。分版本、格式和数据流核查原始量、去重量和断链数，仅把明确标记的 `production` 用于正式分析。测试、未知、缺键和缺少安装标识的样本需单查。
 
-重点检查 `bad_candidates`、`missing_floor`、`missing_config`、`bad_show_chain` 与 `revenue_coverage`。跨日重查仍缺失时，先排查配置、转发和迟到回调。查询仅检查覆盖情况，不生成训练标签。即使完全没有上报，查询也无法从空表识别丢失的请求，需与游戏入口计数对账。
+检查 `bad_candidates`、`missing_floor`、`missing_config`、`bad_show_chain` 与 `revenue_coverage`。`snapshots_with_player / snapshots` 衡量玩家分片覆盖率，不能证明每个字段都有值。`ls_ad_player` 与其他子事件共享 `source_event_id` 和 `sample_kind`。未授权或旧版本可能没有该分片。完全未上报的机会需与游戏入口计数对账。
 
 ### 可计算指标与动态升降档
 
@@ -629,192 +742,4 @@ config.Tracking.Sink = new FirebaseEventSink(ForwardIfAllowed);
 
 **决策时用每次展示机会收益比较策略，用其他五项解释差异。** 例如在相同版位、可比人群中，两种策略各有 100 次展示请求。高档策略展示 40 次，实际 eCPM 为 30 美元，每次机会收益为 0.012 美元。中档策略展示 80 次，实际 eCPM 为 20 美元，每次机会收益为 0.016 美元。这个示例说明更高的单次展示价格可能被较低的填充率抵消。后续应结合耗时、过期和展示失败数据，在价格与填充率之间选择收益更好的档位。
 
-分析时按应用版本、广告格式、业务版位和策略版本分组，记录原始样本量、排除测试设备和调试流量后的样本量及各指标分母。单列未完成加载、尚未结束的库存、迟到或未匹配收益。观察窗口未结束或本地文件已轮转丢失前序事件时，标记样本不完整。升降档阈值通过足量样本和对照实验确定，不直接使用示例数值。
-
-### 分步实施与验收
-
-- [x] **第一步 · 采集框架**。已实现 `AdTracker`、`AdEvent`、`AdEventType`、`IAdEventSink`，测试覆盖跨运行周期 ID 唯一性、事件快照、并发及重入顺序、接收器异常隔离和关闭采集。
-- [x] **第二步 · 决策与库存关联**。已接入 8 类事件，模拟测试覆盖双档并行、异步选档、真实重试序号、换档取消、重复回调、跨轮库存过期、补货来源和接收器异常隔离。
-- [x] **第三步 · 展示与收益关联**。已接入拦截、兜底、展示、奖励和迟到收益。模拟会话通过，MAX 真机连续展示归属仍需核验。
-- [x] **第四步 · 本地持久化**。已实现后台 JSONL 分卷，测试覆盖反读、旧文件清理和不可写路径。真机跨日、强杀与磁盘压力仍需实测。
-- [ ] **第五步 · Firebase 与 BigQuery**。已完成字段映射、模拟接收和检查查询。待游戏转发、真实导出、旧埋点兼容验证及十项指标对账。
-
-## 机器学习选档与收益预测（规划）
-
-**目标是在保障展示请求满足率和等待体验的前提下，提高每次业务展示机会的平均收益。** 上一节的十项指标用于评估策略，其中六项重点指标的历史值也可以作为候选输入。训练时要区分三个时间点。
-
-| 时间 | 数据用途 | 示例 |
-| --- | --- | --- |
-| 选档前 | 输入特征，固定为当时可见的快照 | 历史 eCPM、各档加载样本量、基准库存、候选底价 |
-| 选档后 | 预测目标的真实结果，用于训练和验证 | 本次是否填充、加载耗时、实际展示档位、最终收益 |
-| 观察窗口结束后 | 评估策略，比较同条件下的不同版本 | 每次机会平均收益、展示请求满足率、各档过期率 |
-
-### 当前实现与接入位置
-
-- [AdTierModelInput](../../Core/Decision/Data/AdTierModelInput.cs) 已定义 `Format`、`TierCount`、`Device`、`PreviousTarget`、`TargetAvailable`、`LastEcpm`。[默认选档规则](../../Core/Decision/AdTierModel.cs) 使用档位总数、上次目标和可用结果，冷启动优先中档，目标不可用时降一档，最终限制在已配置范围内。
-- [现有训练脚本](../../Core/Decision/Model/Training/TrainModel.py) 使用同一安装、同一广告格式、对应基准单元的历史收益回调，提取 `last_ecpm`、`mean_last_3_ecpm`、`prior_count`、`seconds_since_last`，结合广告格式及 `platform`、`os_major`、`brand`、`model` 编码，预测基准广告下一次有收益回调的展示 eCPM。当前默认 C# 选档流程尚未接入 ONNX 推理。
-- 规划由 `Core/Decision` 中的 `FeatureBuilder` 构造特征，宿主通过接口提供可用环境与行为信息。模型输出预测值，`Decision` 结合库存与配置选档，`Routing` 执行加载。`Tracking` 记录决策及后续结果，不改变选档。模型缺失、版本不兼容或推理异常时沿用现有规则。
-
-### 机器学习整体流程图
-
-```mermaid
-flowchart TD
-    A[设备与环境特征] --> G
-    B[玩家行为特征] --> G
-    C[广告历史收益特征] --> G
-    D[各档位历史表现] --> G
-    E[当前广告库存] --> G
-    F[当前广告配置] --> G
-
-    G["特征构建模块<br/>FeatureBuilder<br/>缺失处理、统计窗口、特征编码"]
-    G --> H["机器学习预测<br/>ONNX Model"]
-    H --> I[预测广告 eCPM]
-    H --> J[预测各档位加载成功概率]
-    H --> K[预测加载耗时]
-    H --> L[预测实际展示概率]
-
-    I --> M
-    J --> M
-    K --> M
-    L --> M
-    M["决策层 Decision<br/>计算各档位的预期收益"]
-    M --> N{目标档位}
-    N --> O[基准档]
-    N --> P[中档]
-    N --> Q[高档]
-    O --> R[策略层 Routing]
-    P --> R
-    Q --> R
-
-    R --> S[加载、库存、展示]
-    S --> T[真实结果与收益反馈]
-    T --> U[Tracking 事件采集]
-    U --> V[Firebase 与 BigQuery]
-    V --> W[离线模型训练]
-    W -.模型更新.-> H
-
-    classDef feature fill:#e3f2fd,stroke:#4285f4,color:#17324d
-    classDef model fill:#f3e5f5,stroke:#9575cd,color:#493669
-    classDef decision fill:#e8f5e9,stroke:#43a047,color:#17324d
-    classDef tracking fill:#fff3e0,stroke:#fb8c00,color:#604020
-    class A,B,C,D,E,F,G feature
-    class H,I,J,K,L,W model
-    class M,N,O,P,Q,R,S decision
-    class T,U,V tracking
-```
-
-图中三档仅作示例，实际候选由当前广告格式的配置决定。四种预测可分阶段由独立模型提供。离线训练完成后，模型需通过验证和版本检查才能供客户端使用。
-
-### 六类候选输入参数
-
-优先级表示建议的实验顺序，尚未通过训练验证。表中列出的是候选字段，最终输入列、顺序和编码随模型版本固定。各统计窗口只使用本轮决策前已经收到的数据。
-
-#### 1. 设备与环境
-
-| 参数 | 含义 | 优先级 |
-| --- | --- | --- |
-| `Country`、`Platform` | 决策时可获得的国家或地区、Android 或 iOS | 高 |
-| `DeviceBrand`、`DeviceModel`、`OSVersion` | 设备品牌、型号、操作系统版本，现有训练脚本使用系统主版本 | 中 |
-| `DevicePerformance`、`NetworkType` | 设备性能等级和当前网络类型 | 中 |
-| `LocalHour`、`DayOfWeek` | 当地小时、星期几 | 中、低 |
-
-仅使用宿主有权提供且推理时可取得的字段。仅在 BigQuery 导出后才可见的地区等信息先用于分组评估，不能直接作为端侧必填输入。
-
-#### 2. 玩家行为
-
-| 参数 | 含义 | 优先级 |
-| --- | --- | --- |
-| `InstallDays` | 自安装起经过的天数 | 高 |
-| `TodayShowCount`、`SessionShowCount` | 当日及本次运行内实际展示成功次数 | 高 |
-| `SecondsSinceLastShow` | 距上次确认展示的秒数 | 高 |
-| `SessionDuration`、`HistoricalShowCount` | 本次已运行时长、历史累计展示次数 | 中 |
-| `RewardCompletionRate`、`PlayerSegment` | 激励广告历史奖励达成率、当时已确定的玩家分层 | 中 |
-
-#### 3. 历史广告收益
-
-| 参数 | 含义 | 优先级 |
-| --- | --- | --- |
-| `LastEcpm` | 最近一次有效收益对应的 eCPM | 高 |
-| `MeanLast3Ecpm`、`MeanLast5Ecpm`、`MeanLast10Ecpm` | 最近 3、5、10 次有效收益对应的平均 eCPM | 高 |
-| `PriorCount`、`SecondsSinceLast` | 历史有效收益回调次数、距最近一次有效收益回调的秒数 | 高 |
-| `EcpmTrend` | 近期 eCPM 的变化趋势，需固定窗口及计算方法 | 高 |
-| `MaxLast10Ecpm`、`MinLast10Ecpm`、`EcpmStdDev` | 最近 10 次最高值、最低值和指定窗口内的波动程度 | 中 |
-| `LastNetwork`、`HistoricalRevenue` | 上次实际广告渠道、历史累计美元收益 | 中 |
-
-`SecondsSinceLastShow` 以确认展示为起点，`SecondsSinceLast` 以收到收益为起点。迟到收益只能参与收到之后的决策。真实零收益与没有历史记录分别编码。
-
-#### 4. 各档位历史表现
-
-| 参数 | 含义 | 优先级 |
-| --- | --- | --- |
-| `LoadSuccessRate`、`DisplaySuccessRate` | 按实际请求或提交档位计算的历史加载成功率和平台展示成功率 | 高 |
-| `AverageLoadTime`、`ExpirationRate` | 平均加载耗时和库存过期率 | 高、中 |
-| `AverageEcpm`、`RevenuePerOpportunity` | 按实际展示档位统计的 eCPM、按原目标档位统计的每次机会收益，后者包含兜底收益 | 高 |
-| `ConsecutiveLoadFailures`、`ConsecutiveDisplayFailures` | 分开统计连续加载失败和连续展示失败次数 | 高 |
-| `LoadCount`、`ShowCount` | 已有最终结果的加载次数、实际展示成功次数 | 高 |
-| `SecondsSinceTierSuccess` | 距离该档上一次加载成功的秒数 | 中 |
-
-按广告格式、档位和统计窗口保留原始计数。每个比率附带对应分母，例如展示成功率保留提交次数，每次机会收益保留业务请求次数。1 次请求成功 1 次与 100 次成功 95 次的可信度不同。没有样本时标记缺失，不能把未请求的档位记为加载失败。
-
-#### 5. 当前库存
-
-| 参数 | 含义 | 优先级 |
-| --- | --- | --- |
-| `BaseReady`、`TargetReady` | 决策时基准档、当前目标档是否就绪 | 高 |
-| `ReadyUnitCount`、`LoadingUnitCount` | 当前格式的就绪单元数、在途单元数 | 中 |
-| `BaseCacheAge`、`IsRetrying` | 基准库存缓存时长、候选单元是否处于退避等待 | 中 |
-| `LastLoadError`、`LastDisplayError` | 最近一次加载和展示失败的分类或错误码 | 高 |
-
-#### 6. 广告配置与候选档位
-
-| 参数 | 含义 | 优先级 |
-| --- | --- | --- |
-| `AdFormat`、`TierCount` | 广告格式、该格式配置的档位总数 | 高 |
-| `CandidateTier`、`FloorPrice` | 正在评估的候选档位、当时实际生效的底价及其币种口径 | 高 |
-| `PreviousTier`、`PreviousActualTier` | 上次目标档位、上次实际展示档位 | 高 |
-| `Placement` | 业务版位，仅在决策时已知的情况下使用 | 中 |
-| `StrategyVersion` | 策略版本，优先用于实验分组和追溯 | 中 |
-
-同一档位编号在不同应用、地区或配置版本下可能对应不同底价。保存广告单元与有效底价的映射及配置版本。若 MAX 后台配置尚未同步，底价留空，不根据档位编号推算。
-
-### 如何比较候选档位
-
-只考虑单档且本次机会需要重新加载时，可以先估算 `加载成功概率 × 加载成功后实际展示概率 × 成功展示时的预测 eCPM ÷ 1000`。预加载已就绪时，应按现有库存和剩余等待时间评估可展示性。
-
-目标档与基准档同时准备时，比较同一次业务机会下互斥的最终结果。计算式中的概率已包含库存可用性、选档和平台展示结果，无需再乘一次加载成功率。
-
-```text
-每次展示机会预期收益（美元）
-  = 目标档实际展示概率 × 目标档成功展示时的平均美元收益
-  + 基准档兜底展示概率 × 基准档兜底成功时的平均美元收益
-```
-
-没有展示的机会收益为零。目标本身就是基准档时只计算一次。平台收到 `Show` 后发生展示失败，本次机会按既有流程结束，不假设还能再次展示兜底。成功展示但收益回调尚未到达时，保留待结算状态。
-
-### 分阶段验证与采集要求
-
-**当前推荐先验证 V1 基础模型，线上选档继续沿用已有规则。** 先在相同样本及时间切分下逐组验证特征，避免把样本覆盖差异当作模型提升。V2 需要真实的多档尝试，V3 需要包括未展示和兜底在内的全部机会。未尝试档位没有真实结果，记录候选也无法补出这些标签。
-
-| 阶段 | 候选输入 | 预测目标与验证方式 |
-| --- | --- | --- |
-| V1 基础模型 | `AdFormat`、`Country`、`DeviceBrand`、`DeviceModel`、`OSVersion`、`LastEcpm`、`MeanLast3Ecpm`、`MeanLast5Ecpm`、`MeanLast10Ecpm`、`PriorCount`、`SecondsSinceLast`、`EcpmStdDev` | 预测下一次基准广告 eCPM。保留现有脚本作为对照，在相同样本与时间切分下逐组验证新增特征对平均绝对误差（MAE）的影响 |
-| V2 档位模型 | 在 V1 上加入候选底价、档位配置、加载与展示表现、失败次数 | 分别预测各档位填充概率和成功展示时的条件 eCPM，按档位检查概率校准与收益误差 |
-| V3 综合决策 | 在 V2 上加入玩家行为、库存状态、时间环境 | 估算含兜底的每次展示机会收益。通过对照实验同时检查实际收益、展示请求满足率与等待耗时 |
-
-#### 从 V1 开始保留的数据
-
-| 来源 | 可用数据与边界 |
-| --- | --- |
-| SDK 自动记录 | [快照](../../Core/Flow/Sampling/AdSampleCapture.cs)记录本地时间、运行时长、各候选单元、库存状态、重试、缓存年龄和加载来源。决策另记上一目标与实际档、历史 eCPM、预推假设及选档原因。真实事件保留加载、重试、过期、展示等待、拒绝、兜底、奖励与收益。 |
-| Unity 默认补充 | 应用版本、平台、系统、设备型号、网络可达类型。默认策略 `rule-v1`，编辑器和开发包标为测试。 |
-| 游戏在采集当时提供 | [AdSampleSource](../../Core/Tracking/Samples/AdTrainingSample.cs) 提供当时生效的单元底价（美元每千次，未知留空，零有效）、国家、品牌、性能、安装天数、玩家分层、策略与配置版本、实验组、正式包测试标记。有模型时填模型版本。历史配置变化无法靠当前值回填。 |
-| 离线按历史还原 | 经授权且标识稳定时，按应用、流、`user_pseudo_id`、格式和基准单元重建收益窗口、均值、标准差、次数及间隔。按实际档和机会目标分别重建成功率、连续失败、奖励率及机会收益。标识重置、缺少历史或仅有三天本地文件时标记窗口不完整。 |
-
-`DecisionSelected` 同时带预推输入和正式采用快照。`LoadRequested` 在取得加载权后采样，`ShowRequested` 在占用库存前采样。训练预推只取 `prediction`，按 `captured_at_ms` 截止，同一运行内只计 `event_seq <= through_seq` 的既有事件。采用时的 `current` 和后来到达的结果不能倒填到预推输入。
-
-以下是后续模型接入时的验收要求，目前规则没有产生的预测值和特征版本不伪造。
-
-- **决策快照**。按 `DecisionId` 记录决策时刻、可选档位、实际选择、有效底价与配置版本、历史统计及样本量、连续失败次数、库存状态。提前预测时分别记录特征生成时间和决策采用时间，标明预推分支的假设条件。
-- **预测记录**。保存特征版本、模型版本、策略版本、预测值和决策原因。规则选档时缺少的预测值留空。若快照超出 Firebase 单事件参数限制，按决策和候选档拆分，使用相同 `DecisionId` 关联并分别生成 `EventId`。
-- **真实结果**。用 `LoadId`、`ShowId`、`RevenueId` 关联真实加载、展示和收益。只将决策前可见的数据作为输入，后续结果用于生成训练标签。离线特征和客户端推理共用窗口、单位、缺失编码和列顺序。
-- **实验边界**。基准档收益样本只能直接评估基准收益预测。其他档位未请求时没有真实结果，需要通过受控探索和对照实验收集可比样本。上线前核对同一组输入在 Python 与客户端 ONNX 上的预测是否一致。
+分析时按应用版本、广告格式、业务版位和策略版本分组，保留原始量、排除测试流量后的样本量及各指标分母。单列未完成加载、未结束库存、迟到或未匹配收益。观察期未结束或历史缺失时标记样本不完整。升降档阈值通过对照实验确定。

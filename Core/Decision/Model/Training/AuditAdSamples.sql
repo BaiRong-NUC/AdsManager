@@ -25,7 +25,7 @@ WITH raw AS (
   FROM `your-project.analytics_000000000.events_*`
   WHERE _TABLE_SUFFIX BETWEEN @start_suffix AND @end_suffix
     AND app_info.id = @app_id
-    AND event_name IN ('ls_ad_event', 'ls_ad_sample', 'ls_ad_environment', 'ls_ad_candidate')
+    AND event_name IN ('ls_ad_event', 'ls_ad_sample', 'ls_ad_environment', 'ls_ad_candidate', 'ls_ad_player')
 ), marked AS (
   -- 先识别整个运行周期的测试流量, 缺少标记时独立报告.
   SELECT *, MAX(test_flag) OVER (PARTITION BY stream_id, session_id) AS session_test,
@@ -43,6 +43,7 @@ WITH raw AS (
     MAX(tier) OVER sample_window AS highest,
     MIN(tier) OVER sample_window AS lowest,
     COUNTIF(event_name = 'ls_ad_environment') OVER sample_window AS environments,
+    COUNTIF(event_name = 'ls_ad_player') OVER sample_window AS players,
     COUNTIF(event_name = 'ls_ad_sample' AND snapshot = 'current') OVER origin AS current_rows,
     COUNTIF(event_name = 'ls_ad_sample' AND snapshot = 'prediction') OVER origin AS prediction_rows,
     COUNTIF(kind IN ('LoadSucceeded', 'LoadFailed')) OVER loading AS load_results,
@@ -58,11 +59,11 @@ WITH raw AS (
   -- 重复行和缺键行只参与原始量校验, 流量分组和版本保留在最终结果中.
   SELECT stream_id, app_version, fmt, cohort, user_pseudo_id, eid, copy_no, keep_row,
     event_name, kind, tiers, candidates, highest, lowest, environments, current_rows, prediction_rows,
-    tier, floor_usd, config_version, load_id, load_results, show_id, requests, endings, paid
+    tier, floor_usd, config_version, load_id, load_results, show_id, requests, endings, paid, players
   FROM checked
   UNION ALL
   SELECT stream_id, app_version, fmt, cohort, user_pseudo_id, eid, copy_no, keep_row,
-    NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
+    NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
   FROM classified WHERE NOT keep_row
 )
 SELECT stream_id, app_version, fmt, cohort, COUNT(*) AS raw_rows,
@@ -75,6 +76,9 @@ SELECT stream_id, app_version, fmt, cohort, COUNT(*) AS raw_rows,
     OR highest != tiers OR lowest != 1)) AS bad_candidates,
   COUNTIF(event_name = 'ls_ad_candidate' AND tier > 1 AND floor_usd IS NULL) AS missing_floor,
   COUNTIF(event_name = 'ls_ad_sample' AND environments != 1) AS bad_environment,
+  -- 玩家快照可选, 仅报告覆盖量, 未授权时不视为异常.
+  COUNTIF(event_name = 'ls_ad_sample') AS snapshots,
+  COUNTIF(event_name = 'ls_ad_sample' AND players = 1) AS snapshots_with_player,
   COUNTIF(event_name = 'ls_ad_environment' AND config_version IS NULL) AS missing_config,
   COUNTIF(kind = 'LoadRequested') AS loads,
   COUNTIF(kind = 'LoadRequested' AND (load_id IS NULL OR load_results != 1)) AS bad_load_chain,

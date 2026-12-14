@@ -105,6 +105,24 @@ namespace LSFramework.Ads.Adapters.Runtime.Tracking.Firebase
             Add(row, "is_test", environment.IsTest);
             Send("ls_ad_environment", row);
 
+            // 独立拆分游戏统计, 未授权时不生成玩家事件.
+            if (sample.Player.HasValue)
+            {
+                var player = sample.Player.Value;
+                row = Header(item, kind, "player");
+                Add(row, "current_level", player.CurrentLevel);
+                Add(row, "total_play_time_sec", player.TotalPlayTime);
+                Add(row, "today_play_time_sec", player.TodayPlayTime);
+                Add(row, "active_days", player.ActiveDays);
+                Add(row, "is_payer", player.IsPayer);
+                Add(row, "total_purchase_usd", player.TotalPurchaseUsd);
+                Add(row, "purchase_count", player.PurchaseCount);
+                Add(row, "days_since_last_purchase", player.DaysSinceLastPurchase);
+                Add(row, "session_count", player.SessionCount);
+                Add(row, "acquisition_channel", player.AcquisitionChannel);
+                Send("ls_ad_player", row);
+            }
+
             // 每个候选独立成行, 不把未发单的档位记为加载失败.
             foreach (var candidate in candidates)
             {

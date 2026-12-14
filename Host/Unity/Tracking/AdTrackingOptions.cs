@@ -55,7 +55,12 @@ namespace LSFramework.Ads.Host.Unity.Tracking
         /// <returns>保留游戏提供的实际底价、分层和版本.</returns>
         internal AdSampleSource BindSamples()
         {
-            return new AdSampleSource { Environment = ReadEnvironment, FloorUsd = Samples.FloorUsd };
+            return new AdSampleSource
+            {
+                Environment = ReadEnvironment,
+                Player = Samples.Player,
+                FloorUsd = Samples.FloorUsd
+            };
         }
 
         /// <summary>在主线程读取当前环境, 不用系统语言推断国家.</summary>

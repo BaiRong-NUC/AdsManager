@@ -53,6 +53,16 @@ namespace LSFramework.Ads.Flow.Sampling
                 AdsLog.Warn($"读取样本环境失败, format={format}, 保留库存快照. {exception}");
             }
 
+            // 每个时点独立取值, 游戏统计读取失败时仍保留环境与候选.
+            try
+            {
+                sample.Player = source?.Player?.Invoke()?.Normalize();
+            }
+            catch (Exception exception)
+            {
+                AdsLog.Warn($"读取游戏统计失败, format={format}, 玩家快照留空. {exception}");
+            }
+
             // 未初始化过的候选是空闲单元, 不为了采集而创建库存.
             var route = format == AdFormat.INTER ? this._config.InterstitialRoute : this._config.RewardedRoute;
             if (route == null)

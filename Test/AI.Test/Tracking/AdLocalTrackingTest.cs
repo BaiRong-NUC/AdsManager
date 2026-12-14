@@ -29,7 +29,15 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
                 File.WriteAllText(other, "keep");
                 var config = new AdFlowConfig(new[] { "base", "target" })
                 {
-                    Samples = new AdSampleSource { FloorUsd = (_, id) => id == "base" ? null : 12.5 }
+                    Samples = new AdSampleSource
+                    {
+                        FloorUsd = (_, id) => id == "base" ? null : 12.5,
+                        Player = () => new AdPlayerSnapshot
+                        {
+                            CurrentLevel = 0, ActiveDays = -1, IsPayer = false,
+                            TotalPurchaseUsd = double.NaN, DaysSinceLastPurchase = 0
+                        }
+                    }
                 };
 
                 // 先产生完整的展示机会, 退出时不足 20 行也必须写完.
@@ -54,7 +62,14 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
                 var rows = File.ReadLines(path).Select(line => JsonSerializer.Deserialize<JsonElement>(line)).ToArray();
                 TestAssert.That(rows.Select(row => row.GetProperty("Sequence").GetInt32()).SequenceEqual(Enumerable.Range(1, rows.Length)),
                     "本地事件顺序不连续.");
-                var tiers = rows[0].GetProperty("Data").GetProperty("PredictionInput").GetProperty("Candidates");
+                // 真实零值与未付费状态保留, 非法计数、金额与不存在的付费日期均为空.
+                var input = rows[0].GetProperty("Data").GetProperty("PredictionInput");
+                var player = input.GetProperty("Player");
+                TestAssert.That(player.GetProperty("CurrentLevel").GetInt32() == 0 && !player.GetProperty("IsPayer").GetBoolean()
+                    && player.GetProperty("ActiveDays").ValueKind == JsonValueKind.Null
+                    && player.GetProperty("TotalPurchaseUsd").ValueKind == JsonValueKind.Null
+                    && player.GetProperty("DaysSinceLastPurchase").ValueKind == JsonValueKind.Null, "玩家数据缺失值处理错误.");
+                var tiers = input.GetProperty("Candidates");
                 TestAssert.That(tiers[0].GetProperty("FloorUsd").ValueKind == JsonValueKind.Null
                     && Math.Abs(tiers[1].GetProperty("FloorUsd").GetDouble() - 12.5) < 1e-9, "候选底价丢失.");
                 var paid = rows.Single(row => row.GetProperty("EventType").GetString() == "RevenuePaid").GetProperty("Data");

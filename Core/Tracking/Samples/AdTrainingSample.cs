@@ -27,6 +27,7 @@ namespace LSFramework.Ads.Tracking.Samples
     public sealed class AdSampleSource
     {
         public Func<AdEnvironment> Environment { get; set; } // 获取当前设备、配置及玩家分层.
+        public Func<AdPlayerSnapshot?> Player { get; set; } // 游戏提供的当前统计, 未授权时返回空.
         public Func<AdFormat, string, double?> FloorUsd { get; set; } // 单元有效千次展示美元底价, 未知为空.
     }
 
@@ -53,6 +54,7 @@ namespace LSFramework.Ads.Tracking.Samples
         public int OffsetMinutes { get; set; } // 当地时区偏移分钟.
         public long SessionDurationMs { get; set; } // 管理器运行时间.
         public AdEnvironment Environment { get; set; } // 宿主输入副本.
+        public AdPlayerSnapshot? Player { get; set; } // 生成输入时的游戏数据副本.
         public int? PreviousTier { get; set; } // 模型输入中的上次目标.
         public bool? PreviousAvailable { get; set; } // 实际送入模型的上次可用结果.
         public int? PreviousActualTier { get; set; } // 输入历史中的上次实际展示档位.
