@@ -244,7 +244,8 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
                 flow.OnAdLoaded(Format, "base");
                 TestAssert.That(loader.Requests.Count == 1 && flow.TryShowRewarded("test", null), "采集影响业务行为.");
             }
-            TestAssert.That(sink.Events.Count == 4 && sink.Events.Last().EventType == AdEventType.DecisionResolved,
+            TestAssert.That(sink.Events.Count == 7 && sink.Events[3].EventType == AdEventType.DecisionResolved
+                && sink.Events.Last().EventType == AdEventType.ShowSubmitted,
                 "接收器抛错阻断了后续采集.");
         }
 

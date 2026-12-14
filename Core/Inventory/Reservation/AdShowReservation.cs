@@ -13,6 +13,7 @@ namespace LSFramework.Ads.Inventory.Reservation
         private readonly Func<AdFormat, string, bool> _isReady; // 平台实时就绪查询.
 
         internal AdPreloadRouter PreloadRouter { get; }
+        internal AdFormat Format => this._route.Format; // 即使未取得库存也能确定机会格式.
 
         /// <summary>为业务入口绑定广告格式、共享库存和平台的实时就绪查询.</summary>
         /// <param name="inventory">预加载器写入加载结果的库存.</param>

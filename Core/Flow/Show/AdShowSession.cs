@@ -3,6 +3,7 @@ using LSFramework.Ads.Contracts;
 using LSFramework.Ads.Decision.Data;
 using LSFramework.Ads.Inventory;
 using LSFramework.Ads.Routing;
+using LSFramework.Ads.Tracking;
 using LSFramework.Ads.Tracking.Events;
 using LSFramework.Ads.Utils.Logging;
 
@@ -25,6 +26,8 @@ namespace LSFramework.Ads.Flow.Show
         private Action _onClose; // 本次请求结束时通知调用方的回调.
         private bool _displayed; // 是否已记录本次展示.
         private bool _paid; // 是否已记录本次收益.
+        private bool _rewarded; // 即使没有业务回调也只记录一次奖励.
+        private readonly AdShowOpportunity _opportunity; // 本次请求的关联快照, 允许关闭后回传收益.
         private readonly AdTier? _selected; // 请求展示时的目标档位.
         private readonly AdTier _actual; // 实际占用的档位, 可能为兜底基准.
 
@@ -40,18 +43,23 @@ namespace LSFramework.Ads.Flow.Show
         /// <param name="onClose">取得库存的会话结束时执行的业务操作, 可为空.</param>
         /// <param name="preloadRouter">本次展示所属的路由, 关闭后按其选档规则补充库存.</param>
         /// <param name="selected">本次占用前已采用的目标, 首轮推理中为 null.</param>
+        /// <param name="opportunity">业务请求时固定的展示机会.</param>
         internal AdShowSession(AdUnitInventory unit, string placement, Action onReward, Action onClose,
-            AdPreloadRouter preloadRouter, AdTier? selected)
+            AdPreloadRouter preloadRouter, AdTier? selected, AdShowOpportunity opportunity)
         {
             // 后续回调始终使用本次绑定的数据, 包括在 Show 内同步到达的回调.
             this._unit = unit;
             this._preloadRouter = preloadRouter;
             this._selected = selected;
+            this._opportunity = opportunity;
             this._actual = unit.AdUnitId == preloadRouter.BaseId ? AdTier.Base : selected ?? throw new InvalidOperationException("占用非基准单元时缺少决策档位.");
             Placement = placement;
             this._onReward = onReward;
             this._onClose = onClose;
         }
+
+        /// <summary>在取得全屏权后、平台可能同步回调前绑定实际库存.</summary>
+        internal void RecordSubmission() => this._opportunity?.Submit(this._unit.LoadContext, AdUnitId, this._actual);
 
         /// <summary>记录本次实际展示的单元, 与游戏收到奖励的时间独立.</summary>
         public void OnDisplayed()
@@ -61,6 +69,7 @@ namespace LSFramework.Ads.Flow.Show
                 return;
             }
             this._displayed = true;
+            this._opportunity?.Display();
             this._preloadRouter.Decision.RecordDisplay(this._selected, this._actual);
             AdsLog.Info($"展示反馈, format={Format}, target={this._selected}, tier={this._actual}, id={AdUnitId}, placement={Placement}.");
         }
@@ -76,6 +85,7 @@ namespace LSFramework.Ads.Flow.Show
                 return;
             }
             this._paid = true;
+            this._opportunity?.Pay(usd, network, precision);
             this._preloadRouter.Decision.RecordRevenue(this._selected, this._actual, AdUnitId, Placement, usd, network, precision);
             AdsLog.Info($"展示收益, format={Format}, target={this._selected}, tier={this._actual}, id={AdUnitId}, placement={Placement}, USD={usd}, eCPM={usd * 1000}, network={network}, precision={precision}.");
         }
@@ -84,7 +94,7 @@ namespace LSFramework.Ads.Flow.Show
         public void OnRewardReceived()
         {
             // 只向仍在进行的激励广告会话交付奖励事件.
-            if (IsFinished || Format != AdFormat.REWARDED)
+            if (IsFinished || this._rewarded || Format != AdFormat.REWARDED)
             {
                 return;
             }
@@ -92,6 +102,8 @@ namespace LSFramework.Ads.Flow.Show
             // 先取走回调, 即使调用方处理期间再次收到奖励事件也只执行一次.
             var reward = this._onReward;
             this._onReward = null;
+            this._rewarded = true;
+            this._opportunity?.Reward();
             try
             {
                 reward?.Invoke();
@@ -128,12 +140,13 @@ namespace LSFramework.Ads.Flow.Show
             // 在业务回调可能开始另一场展示前记录原请求的上下文.
             AdsLog.Warn($"平台展示失败, format={Format}, adUnitId={AdUnitId}, placement={Placement}, " +
                 $"target={this._selected}, actual={this._actual}, code={errorCode}, message={errorMessage}.");
-            Finish(AdShowEndReason.DisplayFailed);
+            Finish(AdShowEndReason.DisplayFailed, errorCode);
         }
 
         /// <summary>在关闭、展示失败或平台调用抛错时结束会话, 释放全屏展示权供后续请求使用.</summary>
         /// <param name="reason">正常关闭推进决策, 展示失败或调用异常只恢复实际单元.</param>
-        internal void Finish(AdShowEndReason reason)
+        /// <param name="errorCode">平台失败码, 关闭或同步异常时为空.</param>
+        internal void Finish(AdShowEndReason reason, int? errorCode = null)
         {
             // 同一终态可被多次报告, 只允许原会话首次结束时修改库存.
             if (IsFinished)
@@ -148,6 +161,7 @@ namespace LSFramework.Ads.Flow.Show
             // 先取走关闭回调, 避免补货期间重复收到结束事件.
             var close = this._onClose;
             this._onClose = null;
+            this._opportunity?.End(reason == AdShowEndReason.Closed ? null : reason.ToString(), errorCode);
             if (reason == AdShowEndReason.Closed)
             {
                 this._preloadRouter.Refill();

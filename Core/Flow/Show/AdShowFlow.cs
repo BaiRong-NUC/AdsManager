@@ -2,6 +2,8 @@ using System;
 using LSFramework.Ads.Contracts;
 using LSFramework.Ads.Inventory;
 using LSFramework.Ads.Inventory.Reservation;
+using LSFramework.Ads.Tracking;
+using LSFramework.Ads.Tracking.Events;
 using LSFramework.Ads.Utils.Logging;
 
 namespace LSFramework.Ads.Flow.Show
@@ -10,6 +12,7 @@ namespace LSFramework.Ads.Flow.Show
     public sealed class AdShowFlow
     {
         private readonly IAdPresenter _presenter; // 实际提交展示的平台接口.
+        private readonly AdLifecycleEvents _events; // 两种格式共享的机会采集入口.
         private AdShowSession _currentShow; // 用于判断全屏展示权的最近一次会话.
         private bool _isReserving; // 是否正在选广告
 
@@ -20,6 +23,14 @@ namespace LSFramework.Ads.Flow.Show
         public AdShowFlow(IAdPresenter presenter)
         {
             this._presenter = presenter ?? throw new ArgumentNullException(nameof(presenter));
+        }
+
+        /// <summary>绑定可选采集器.</summary>
+        /// <param name="presenter">平台展示接口.</param>
+        /// <param name="events">当前运行的事件入口.</param>
+        internal AdShowFlow(IAdPresenter presenter, AdLifecycleEvents events) : this(presenter)
+        {
+            this._events = events;
         }
 
         /// <summary>绑定一次展示的奖励与结束通知, 再调用平台展示.</summary>
@@ -37,6 +48,9 @@ namespace LSFramework.Ads.Flow.Show
             // 各版位和格式共用全屏展示权, 已有请求占用时直接结束本次请求.
             if (IsFullScreenBusy)
             {
+                if (reservation != null)
+                    this._events?.Request(reservation.Format, placement, reservation.PreloadRouter.Decision.DecisionId,
+                        reservation.PreloadRouter.Target).Reject(AdRejectReason.FullScreenBusy);
                 AdShowSession.NotifyClosed(onClose, placement);
                 return false;
             }
@@ -55,10 +69,12 @@ namespace LSFramework.Ads.Flow.Show
             // 查询 SDK 就绪状态也可能同步重入. 选档期间先拦住其他入口, 两档都不可用时立即放行下次请求.
             // 将点击时的决策绑定到本次会话. 后续平台查询或占用可能推进下一轮.
             var selected = reservation.PreloadRouter.Target;
+            AdShowOpportunity opportunity;
             AdUnitInventory unit;
             this._isReserving = true;
             try
             {
+                opportunity = this._events?.Request(reservation.Format, placement, reservation.PreloadRouter.Decision.DecisionId, selected);
                 reservation.TryReserveForShow(out unit);
             }
             finally
@@ -69,14 +85,15 @@ namespace LSFramework.Ads.Flow.Show
             // 没有可用单元时, 先释放选档标记再通知调用方本次请求已结束.
             if (unit == null)
             {
-                //这次没有取得广告，也就没有后续平台事件可等，可以立即通知调用方。
+                opportunity?.Reject(AdRejectReason.NoInventory);
                 AdShowSession.NotifyClosed(onClose, placement);
                 return false;
             }
 
             // 在同一调度线程上先绑定实际单元再调用平台, 同步和迟到事件都由原会话处理.
-            var session = new AdShowSession(unit, placement, onReward, onClose, reservation.PreloadRouter, selected);
+            var session = new AdShowSession(unit, placement, onReward, onClose, reservation.PreloadRouter, selected, opportunity);
             this._currentShow = session;
+            session.RecordSubmission();
             try
             {
                 this._presenter.Show(session);

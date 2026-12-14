@@ -29,6 +29,32 @@ namespace LSFramework.Ads.Tracking
         /// <returns>本次请求的加载标识.</returns>
         internal string NewLoadId() => this._tracker.NewLoadId();
 
+        /// <summary>为每次业务请求绑定独立的展示机会.</summary>
+        /// <param name="format">请求格式.</param>
+        /// <param name="placement">业务版位.</param>
+        /// <param name="decisionId">当前决策标识.</param>
+        /// <param name="target">当前目标.</param>
+        /// <returns>本次机会的事件入口.</returns>
+        internal AdShowOpportunity Request(AdFormat format, string placement, string decisionId = null, AdTier? target = null)
+        {
+            return new AdShowOpportunity(this._tracker, this._elapsed, format, placement, decisionId, target);
+        }
+
+        /// <summary>无法唯一归属的收益仅供核对, 不分配展示标识.</summary>
+        /// <param name="format">广告格式.</param>
+        /// <param name="unit">回调单元.</param>
+        /// <param name="usd">美元收入.</param>
+        /// <param name="network">渠道.</param>
+        /// <param name="precision">收入精度.</param>
+        internal void Unmatched(AdFormat format, string unit, double usd, string network, string precision)
+        {
+            this._tracker.Track(AdEventType.RevenueUnmatched, format, new AdEventData
+            {
+                AdUnitId = unit, RevenueUsd = usd, Network = network, Precision = precision,
+                RevenueId = this._tracker.NewRevenueId()
+            });
+        }
+
         /// <summary>记录正式决策或它的有效结果, 允许跨轮复用旧库存.</summary>
         /// <param name="format">决策所属格式.</param>
         /// <param name="decisionId">当前正式决策标识.</param>

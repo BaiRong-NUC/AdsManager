@@ -7,6 +7,7 @@ using LSFramework.Ads.Inventory.Loading;
 using LSFramework.Ads.Inventory.Reservation;
 using LSFramework.Ads.Routing;
 using LSFramework.Ads.Tracking;
+using LSFramework.Ads.Tracking.Events;
 using LSFramework.Ads.Utils.Scheduling;
 
 namespace LSFramework.Ads.Flow
@@ -49,7 +50,7 @@ namespace LSFramework.Ads.Flow
 
             // 路由、平台加载回调和展示占用共用同一份库存, 关闭后沿同一路由补货.
             this._preloader = new AdPreloader(new AdInventory(), loader, tracker, scheduler);
-            this._showFlow = new AdShowFlow(presenter);
+            this._showFlow = new AdShowFlow(presenter, this._preloader.Events);
 
             // 各格式独立绑定到共享库存, 仅为启用的格式创建加载和展示入口.
             if (config.RewardedRoute != null)
@@ -107,6 +108,7 @@ namespace LSFramework.Ads.Flow
             // 插屏停用时立即结束本次请求.
             if (this._interstitialReservation == null)
             {
+                this._preloader.Events?.Request(AdFormat.INTER, placement).Reject(AdRejectReason.FormatDisabled);
                 AdShowSession.NotifyClosed(onClose, placement);
                 return false;
             }
@@ -124,11 +126,24 @@ namespace LSFramework.Ads.Flow
             // 激励停用时立即结束本次请求, 奖励只在平台确认后交付.
             if (this._rewardedReservation == null)
             {
+                this._preloader.Events?.Request(AdFormat.REWARDED, placement).Reject(AdRejectReason.FormatDisabled);
                 AdShowSession.NotifyClosed(onClose, placement);
                 return false;
             }
 
             return this._showFlow.TryShow(this._rewardedReservation, placement, onReward, onClose);
+        }
+
+        /// <summary>单独记录无法归属的有效收入, 不影响任何展示和选档.</summary>
+        /// <param name="format">广告格式.</param>
+        /// <param name="unit">回调单元.</param>
+        /// <param name="usd">美元收入.</param>
+        /// <param name="network">渠道.</param>
+        /// <param name="precision">精度.</param>
+        public void OnUnmatchedRevenue(AdFormat format, string unit, double usd, string network, string precision)
+        {
+            if (!this._disposed && usd >= 0 && !double.IsInfinity(usd))
+                this._preloader.Events?.Unmatched(format, unit, usd, network, precision);
         }
 
         /// <summary>将平台加载成功事件交给原单元的库存, 使已就绪的广告可供展示.</summary>

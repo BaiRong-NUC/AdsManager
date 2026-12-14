@@ -26,6 +26,7 @@ namespace LSFramework.Ads.Tracking.Events
         public long? LoadDurationMs { get; set; } // 从请求到收到加载结果的毫秒数.
         public long? CacheDurationMs { get; set; } // 就绪到占用或过期的毫秒数.
         public long? ShowDurationMs { get; set; } // 确认展示到结束的毫秒数.
+        public long? ShowWaitMs { get; set; } // 业务请求到确认展示、拦截或展示前失败的毫秒数.
         public AdRejectReason? RejectReason { get; set; } // 请求未提交展示的原因.
         public int? ErrorCode { get; set; } // 平台返回的错误码.
         public string ErrorMessage { get; set; } // 供本地诊断使用的脱敏错误说明.

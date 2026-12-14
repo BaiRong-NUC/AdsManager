@@ -217,6 +217,7 @@ namespace LSFramework.Ads.Adapters.Ads.Unity.Max
             }
             if (ConsumeUnmatched(format, id))
             {
+                this._flow.OnUnmatchedRevenue(format, id, info.Revenue, info.NetworkName, info.RevenuePrecision);
                 AdsLog.Warn($"收益归属已超出保留范围, format={format}, id={id}, USD={info.Revenue}.");
                 return;
             }
@@ -234,6 +235,7 @@ namespace LSFramework.Ads.Adapters.Ads.Unity.Max
                 }
                 if (match != null)
                 {
+                    this._flow.OnUnmatchedRevenue(format, id, info.Revenue, info.NetworkName, info.RevenuePrecision);
                     AdsLog.Warn($"收益归属不唯一, format={format}, id={id}, USD={info.Revenue}, 跳过会话归因.");
                     return;
                 }
@@ -241,6 +243,7 @@ namespace LSFramework.Ads.Adapters.Ads.Unity.Max
             }
             if (match == null)
             {
+                this._flow.OnUnmatchedRevenue(format, id, info.Revenue, info.NetworkName, info.RevenuePrecision);
                 AdsLog.Warn($"收益没有对应的待结算展示, format={format}, id={id}.");
                 return;
             }
