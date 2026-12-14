@@ -144,9 +144,10 @@ namespace LSFramework.Ads.Adapters.Ads.Unity.Max
                 if (this._session == session)
                 {
                     this._session = null;
+                    // 同步关闭已取走原会话时仍需等待其迟到收益, 不重复清理.
+                    ForgetFailedShow(session);
                 }
 
-                ForgetFailedShow(session);
                 throw;
             }
         }
@@ -331,10 +332,7 @@ namespace LSFramework.Ads.Adapters.Ads.Unity.Max
         /// <param name="info">MAX 返回的广告信息.</param>
         private void OnDisplayFailed(string id, MaxSdkBase.ErrorInfo error, MaxSdkBase.AdInfo info)
         {
-            AdsLog.Warn($"MAX 激励展示失败, adUnitId={id}, error={error}.");
-            var session = TakeSession(AdFormat.REWARDED, id, info);
-            ForgetFailedShow(session);
-            session?.OnAdDisplayFailed();
+            ReportDisplayFailure(AdFormat.REWARDED, id, error, info);
         }
 
         /// <summary>插屏加载成功时更新对应单元库存.</summary>
@@ -368,10 +366,27 @@ namespace LSFramework.Ads.Adapters.Ads.Unity.Max
         /// <param name="info">MAX 返回的广告信息.</param>
         private void OnInterstitialDisplayFailed(string id, MaxSdkBase.ErrorInfo error, MaxSdkBase.AdInfo info)
         {
-            AdsLog.Warn($"MAX 插屏展示失败, adUnitId={id}, error={error}.");
-            var session = TakeSession(AdFormat.INTER, id, info);
+            ReportDisplayFailure(AdFormat.INTER, id, error, info);
+        }
+
+        /// <summary>仅向匹配的展示会话转交通用错误码与说明.</summary>
+        /// <param name="format">失败回调所属的广告格式.</param>
+        /// <param name="id">平台返回的单元 ID.</param>
+        /// <param name="error">平台报告的展示错误.</param>
+        /// <param name="info">用于核对展示版位的广告信息.</param>
+        private void ReportDisplayFailure(AdFormat format, string id, MaxSdkBase.ErrorInfo error, MaxSdkBase.AdInfo info)
+        {
+            // 重复事件或其他单元的事件不能清理当前展示的收益记录.
+            var session = TakeSession(format, id, info);
+            if (session == null)
+            {
+                AdsLog.Warn($"忽略未匹配的 MAX 展示失败, format={format}, id={id}, error={error}.");
+                return;
+            }
+
+            // 先完成平台侧清理, 核心结束回调中可能立即开始另一场展示.
             ForgetFailedShow(session);
-            session?.OnAdDisplayFailed();
+            session.OnAdDisplayFailed(error == null ? (int?)null : (int)error.Code, error?.Message);
         }
 
         /// <summary>按格式、单元和平台提供的版位核对当前会话.</summary>

@@ -253,25 +253,26 @@ namespace LSFramework.Ads.Routing
                 return;
 
             // 只有确认可用的目标可以决定本轮分支, 复核本身不增加加载历史.
-            var ready = unit.Expiration.Check(unit, this._isReady, () => OnExpired(unit, tier));
+            var ready = unit.Expiration.Check(unit, this._isReady, () => ScheduleRefill(unit, tier));
             ScheduleReview(unit, tier);
             if (ready && tier == Target)
                 this._decision.Resolve(true);
         }
 
-        /// <summary>失效不计为加载失败, 排队后重新检查需求并走统一的加载入口.</summary>
+        /// <summary>过期和展示失败共用补货入口, 只有实际加载失败才进入退避.</summary>
         /// <param name="unit">刚释放的库存.</param>
         /// <param name="tier">失效单元对应的档位.</param>
-        internal void OnExpired(AdUnitInventory unit, AdTier tier)
+        internal void ScheduleRefill(AdUnitInventory unit, AdTier tier)
         {
-            if (this._scheduler == null || !Needs(tier))
+            // 无调度器的宿主沿用手动预加载, 不干扰已开始的加载或退避.
+            if (this._scheduler == null || !Needs(tier) || unit.State != AdUnitInventoryState.Idle || unit.Retry.Blocked)
                 return;
 
-            // 基准可能先于补货回调关闭, 不能继续使用过期目标的成功预测.
+            // 当前目标已不可用, 等待真实补货结果. 兜底失败不能抹掉其他目标的决策.
             if (tier == Target)
                 this._decision.ResetTargetOutcome();
 
-            // 等当前展示选档结束后再补货, 避免平台同步回调干扰兜底选择.
+            // 离开当前选档或展示回调后再补货, 执行前再次核对需求和库存.
             unit.Expiration.Schedule(this._scheduler, unit, () =>
             {
                 if (Needs(tier) && unit.State == AdUnitInventoryState.Idle)

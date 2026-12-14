@@ -7,22 +7,30 @@ using LSFramework.Ads.Utils.Logging;
 
 namespace LSFramework.Ads.Flow
 {
+    /// <summary>区分正常换轮和需要恢复当前库存的两类失败.</summary>
+    internal enum AdShowEndReason
+    {
+        Closed, // 平台报告正常关闭.
+        DisplayFailed, // 平台回调报告展示失败.
+        ShowException // 调用平台展示接口时抛出异常.
+    }
+
     /// <summary>一次平台展示的参数和回调入口. 每次展示创建新实例, 即使两次使用同一个 Ad Unit.</summary>
     public sealed class AdShowSession
     {
-        private readonly AdUnitInventory _unit;
-        private readonly AdPreloadRouter _preloadRouter;
-        private Action _onReward;
-        private Action _onClose;
-        private bool _displayed;
-        private bool _paid;
-        private readonly AdTier? _selected;
-        private readonly AdTier _actual;
+        private readonly AdUnitInventory _unit; // 本次展示实际占用的库存.
+        private readonly AdPreloadRouter _preloadRouter; // 负责本格式换轮与补货的路由.
+        private Action _onReward; // 尚未交付的奖励回调.
+        private Action _onClose; // 本次请求结束时通知调用方的回调.
+        private bool _displayed; // 是否已记录本次展示.
+        private bool _paid; // 是否已记录本次收益.
+        private readonly AdTier? _selected; // 请求展示时的目标档位.
+        private readonly AdTier _actual; // 实际占用的档位, 可能为兜底基准.
 
         public AdFormat Format => this._unit.Format;
         public string AdUnitId => this._unit.AdUnitId;
-        public string Placement { get; }
-        internal bool IsFinished { get; private set; }
+        public string Placement { get; } // 本次请求的业务版位.
+        internal bool IsFinished { get; private set; } // 是否已处理首次结束事件.
 
         /// <summary>在调用平台之前绑定本次占用的单元、业务版位和奖励处理.</summary>
         /// <param name="unit">本次实际选中并已占用的单元.</param>
@@ -47,7 +55,7 @@ namespace LSFramework.Ads.Flow
         /// <summary>记录本次实际展示的单元, 与游戏收到奖励的时间独立.</summary>
         public void OnDisplayed()
         {
-            if (this._displayed)
+            if (IsFinished || this._displayed)
             {
                 return;
             }
@@ -98,44 +106,59 @@ namespace LSFramework.Ads.Flow
         public void OnAdClosed()
         {
             // 在通知游戏之前采用下一轮目标, 使回调中重入的预加载也遵守最新决策.
-            Finish(refill: true);
+            Finish(AdShowEndReason.Closed);
         }
 
         /// <summary>平台报告无法展示时记录失败并释放本次占用.</summary>
         public void OnAdDisplayFailed()
         {
-            // 仅首次终态回调能释放占用, 迟到的失败不能影响下一轮使用相同单元的展示.
-            // 先调用Finish()清理资源
-            if (Finish())
-            {
-                AdsLog.Warn($"平台报告展示失败, format={Format}, adUnitId={AdUnitId}, placement={Placement}, 已释放展示占用.");
-            }
+            // 兼容未提供错误详情的平台入口.
+            OnAdDisplayFailed(null, null);
+        }
+
+        /// <summary>接收平台提供的通用错误信息, 仅首次失败触发恢复.</summary>
+        /// <param name="errorCode">平台错误码, 未提供时为空.</param>
+        /// <param name="errorMessage">平台错误说明, 未提供时为空.</param>
+        public void OnAdDisplayFailed(int? errorCode, string errorMessage)
+        {
+            if (IsFinished)
+                return;
+
+            // 在业务回调可能开始另一场展示前记录原请求的上下文.
+            AdsLog.Warn($"平台展示失败, format={Format}, adUnitId={AdUnitId}, placement={Placement}, " +
+                $"target={this._selected}, actual={this._actual}, code={errorCode}, message={errorMessage}.");
+            Finish(AdShowEndReason.DisplayFailed);
         }
 
         /// <summary>在关闭、展示失败或平台调用抛错时结束会话, 释放全屏展示权供后续请求使用.</summary>
-        /// <param name="refill">正常关闭时按决策补货.</param>
-        /// <returns>首次结束并释放本次库存时返回 true.</returns>
-        internal bool Finish(bool refill = false)
+        /// <param name="reason">正常关闭推进决策, 展示失败或调用异常只恢复实际单元.</param>
+        internal void Finish(AdShowEndReason reason)
         {
             // 同一终态可被多次报告, 只允许原会话首次结束时修改库存.
             if (IsFinished)
             {
-                return false;
+                return;
             }
 
             // 在同一调度线程上释放库存和全屏展示权, 清除尚未交付的奖励回调.
             this._unit.ReleaseAfterShow();
             IsFinished = true;
             this._onReward = null;
-            // 会话已结束, 此时通知调用方, 允许其在关闭回调中再次申请展示.
+            // 先取走关闭回调, 避免补货期间重复收到结束事件.
             var close = this._onClose;
             this._onClose = null;
-            if (refill)
+            if (reason == AdShowEndReason.Closed)
             {
                 this._preloadRouter.Refill();
             }
+            else
+            {
+                // 平台已经接收过展示请求, 本次不再尝试其他档位.
+                this._preloadRouter.ScheduleRefill(this._unit, this._actual);
+            }
+
+            // 不等待加载完成, 允许调用方在关闭回调中发起独立请求.
             NotifyClosed(close, Placement);
-            return true;
         }
 
         /// <summary>通知调用方本次展示请求已结束, 捕获回调异常以便后续流程继续执行.</summary>

@@ -8,8 +8,8 @@ namespace LSFramework.Ads.Flow
     /// <summary>协调全屏展示. 同一管理器的各业务版位和广告格式在同一调度线程上共用一个实例.</summary>
     public sealed class AdShowFlow
     {
-        private readonly IAdPresenter _presenter;
-        private AdShowSession _currentShow;
+        private readonly IAdPresenter _presenter; // 实际提交展示的平台接口.
+        private AdShowSession _currentShow; // 用于判断全屏展示权的最近一次会话.
         private bool _isReserving; // 是否正在选广告
 
         public bool IsFullScreenBusy => this._isReserving || this._currentShow?.IsFinished == false;
@@ -84,7 +84,7 @@ namespace LSFramework.Ads.Flow
             catch (Exception exception)
             {
                 // 只清理此次调用的会话. 同步关闭后可能已发起新展示, 不能误释放新会话.
-                session.Finish();
+                session.Finish(AdShowEndReason.ShowException);
                 AdsLog.Error(
                     $"调用平台 Show 异常, format={session.Format}, adUnitId={session.AdUnitId}, placement={placement}, 本次展示已结束. {exception}");
                 return false;

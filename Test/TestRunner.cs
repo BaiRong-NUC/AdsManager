@@ -61,6 +61,13 @@ namespace LSFramework.Ads.Tests
             Run("展示流程", AdShowFlowTest.FullScreenBlocksSecondRequestBeforeReservation);
             Run("展示流程", AdShowFlowTest.ShowExceptionReleasesOnlyItsOwnSession);
 
+            // 验证失败只恢复实际库存, 重复回调与调用异常不能干扰后续展示.
+            Run("目标展示恢复", AdShowRecoveryTest.TargetFailureOnce);
+            Run("兜底展示恢复", AdShowRecoveryTest.FallbackAndOtherFormat);
+            Run("展示异常退避", AdShowRecoveryTest.ExceptionRetryAndReview);
+            Run("展示恢复退出", AdShowRecoveryTest.ManualRefillAndExit);
+            Run("关闭后抛错", AdShowRecoveryTest.ClosedBeforeThrow);
+
             // 通过宿主可用的流程入口验证目标加载失败后的兜底展示和关闭补货.
             Run("插屏与激励", AdFlowTest.InterstitialFailureReleasesRewarded);
             Run("可选格式与档位", AdFlowTest.OptionalFormatsAndLevels);

@@ -69,7 +69,7 @@ namespace LSFramework.Ads.Inventory
             }
 
             // 平台明确报告无广告时释放过期库存, 使后续预加载可以补货. 查询异常时保留库存以便下次复核.
-            if (!unit.Expiration.Check(unit, this._isReady, () => PreloadRouter.OnExpired(unit, tier)))
+            if (!unit.Expiration.Check(unit, this._isReady, () => PreloadRouter.ScheduleRefill(unit, tier)))
             {
                 return false;
             }
