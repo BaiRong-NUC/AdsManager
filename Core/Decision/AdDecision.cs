@@ -2,8 +2,10 @@ using System;
 using System.Threading.Tasks;
 using System.Diagnostics;
 using LSFramework.Ads.Contracts;
+using LSFramework.Ads.Contracts.Loading;
 using LSFramework.Ads.Decision.Data;
 using LSFramework.Ads.Decision.Revenue;
+using LSFramework.Ads.Tracking;
 using LSFramework.Ads.Utils.Logging;
 
 namespace LSFramework.Ads.Decision
@@ -11,28 +13,30 @@ namespace LSFramework.Ads.Decision
     /// <summary>在宿主调度线程提交目标. 每个已采用的目标只提前计算成功和失败两个后继.</summary>
     internal sealed class AdDecision
     {
-        private readonly AdFormat _format;
-        private readonly int _count;
-        private readonly AdTierModel _model;
-        private readonly IAdDecisionRuntime _runtime;
-        private readonly AdRevenueHistory _revenue;
-        private readonly Action _changed;
-        private Task<AdTier> _success;
-        private Task<AdTier> _failure;
-        private Task<Plan> _next;
-        private bool? _available;
-        private bool _advanceRequested;
-        private int _version;
-        private bool _stopped;
+        private readonly AdFormat _format; // 此决策负责的广告格式.
+        private readonly int _count; // 已配置的档位数量.
+        private readonly AdTierModel _model; // 选档模型.
+        private readonly IAdDecisionRuntime _runtime; // 设备及历史数据来源.
+        private readonly AdRevenueHistory _revenue; // 独立于采集开关的决策快照.
+        private readonly Action _changed; // 正式采用目标后通知路由.
+        private readonly AdLifecycleEvents _events; // 可选的决策事件转换入口.
+        private Task<AdTier> _success; // 目标成功时的预测分支.
+        private Task<AdTier> _failure; // 目标失败时的预测分支.
+        private Task<Plan> _next; // 当前结果对应的下一轮候选.
+        private bool? _available; // 是否已经确认本轮目标可用.
+        private bool _advanceRequested; // 是否已收到换轮请求.
+        private int _version; // 用于丢弃旧预测结果的版本.
+        private bool _stopped; // 退出后停止接受反馈.
         internal bool WaitingForOutcome => this._advanceRequested;
-        internal AdTier? Target { get; private set; }
+        internal AdTier? Target { get; private set; } // 当前已正式采用的目标.
+        internal string DecisionId { get; private set; } // 正式采用时生成, 等待预测时为空.
 
         /// <summary>每个候选只携带自己的目标与下一步推理任务, 不引用库存或加载器.</summary>
         private sealed class Plan
         {
-            internal AdTier Target;
-            internal Task<AdTier> Success;
-            internal Task<AdTier> Failure;
+            internal AdTier Target; // 候选目标.
+            internal Task<AdTier> Success; // 成功后的预测结果.
+            internal Task<AdTier> Failure; // 失败后的预测结果.
         }
 
         /// <summary>读取同格式历史并提前开始首轮推理.</summary>
@@ -41,13 +45,16 @@ namespace LSFramework.Ads.Decision
         /// <param name="model">可替换的异步模型.</param>
         /// <param name="runtime">真实设备和历史存储, 独立核心场景可省略.</param>
         /// <param name="changed">正式采用新目标时通知路由重新检查已有库存.</param>
-        internal AdDecision(AdFormat format, int count, AdTierModel model, IAdDecisionRuntime runtime, Action changed)
+        /// <param name="events">可选的生命周期采集入口.</param>
+        internal AdDecision(AdFormat format, int count, AdTierModel model, IAdDecisionRuntime runtime,
+            Action changed, AdLifecycleEvents events)
         {
             this._format = format;
             this._count = count;
             this._model = model;
             this._runtime = runtime;
             this._changed = changed;
+            this._events = events;
             this._revenue = new AdRevenueHistory(format, runtime);
         }
 
@@ -60,7 +67,8 @@ namespace LSFramework.Ads.Decision
 
         /// <summary>根据真实结果或已有缓存选择后继. 重复回调不产生新轮次.</summary>
         /// <param name="available">目标档已就绪或请求失败.</param>
-        internal void Resolve(bool available)
+        /// <param name="source">实际加载或复用库存的来源, 无关联请求时为空.</param>
+        private void Resolve(bool available, AdLoadContext source)
         {
             if (!Target.HasValue || this._available.HasValue || this._stopped)
             {
@@ -70,6 +78,7 @@ namespace LSFramework.Ads.Decision
             // 成败已知后只展开命中分支, 提前准备下一轮的两个候选.
             this._available = available;
             this._revenue.RecordTarget(Target.Value, available);
+            this._events?.Decision(this._format, DecisionId, Target.Value, available, source);
             this._next = PrepareAsync(available ? this._success : this._failure, this._revenue.Snapshot(), this._version);
             if (this._advanceRequested)
             {
@@ -88,7 +97,7 @@ namespace LSFramework.Ads.Decision
         }
 
         /// <summary>原目标失效或开始重试时丢弃旧预测, 保留历史和已收到的换轮请求.</summary>
-        internal void ResetTargetOutcome()
+        private void ResetTargetOutcome()
         {
             this._available = null;
             this._next = null;
@@ -114,6 +123,7 @@ namespace LSFramework.Ads.Decision
             this._available = null;
             this._advanceRequested = false;
             Target = null;
+            DecisionId = null;
             _ = AdoptAsync(next, this._version);
         }
 
@@ -124,14 +134,35 @@ namespace LSFramework.Ads.Decision
             this._version++;
         }
 
-        /// <summary>将加载反馈归入实际请求的档位.</summary>
-        /// <param name="tier">实际请求档位.</param>
-        /// <param name="success">真实平台结果.</param>
-        /// <param name="reason">失败详情.</param>
-        /// <param name="selected">在真实请求或展示发生时绑定的决策目标.</param>
-        internal void RecordLoad(AdTier? selected, AdTier tier, bool success, string reason)
+        /// <summary>加载历史使用请求时的目标, 分支选择只看当前目标.</summary>
+        /// <param name="result">库存确认的真实结果, 不依赖采集开关.</param>
+        internal void RecordLoad(AdLoadResult result)
         {
-            this._revenue.RecordLoad(selected, tier, success, reason);
+            var source = result.Source;
+            if (this._stopped || !source.ActualTier.HasValue)
+                return;
+
+            // 只把选档所需字段交给历史快照, 不保存事件、请求 ID 或任务引用.
+            var tier = source.ActualTier.Value;
+            AdsLog.Info($"加载反馈, format={source.Format}, target={source.TargetTier}, tier={tier}, id={source.AdUnitId}, success={result.Success}, reason={result.Reason}.");
+            this._revenue.RecordLoad(source.TargetTier, tier, result.Success, result.Reason);
+            ReportAvailability(tier, result.Success, source);
+        }
+
+        /// <summary>复用缓存、禁用或等待补货时只更新目标可用性, 不重复记录加载.</summary>
+        /// <param name="tier">实际单元档位.</param>
+        /// <param name="available">可用为 true, 不可用为 false, 等待补货为空.</param>
+        /// <param name="source">确认结果时关联的原请求.</param>
+        internal void ReportAvailability(AdTier tier, bool? available, AdLoadContext source)
+        {
+            if (this._stopped || tier != Target)
+                return;
+
+            // 等待补货只撤销旧结果, 实际失败后才能选择失败分支.
+            if (available.HasValue)
+                Resolve(available.Value, source);
+            else
+                ResetTargetOutcome();
         }
 
         /// <summary>保存平台确认的实际展示档. 收益独立到达时再计算 eCPM.</summary>
@@ -206,9 +237,12 @@ namespace LSFramework.Ads.Decision
                 return;
             }
             Target = plan.Target;
+            DecisionId = this._events?.NewDecisionId();
             this._success = plan.Success;
             this._failure = plan.Failure;
             AdsLog.Info($"采用本轮决策, format={this._format}, tier={(int)plan.Target}, ready={cached}, waitMs={timer.ElapsedMilliseconds}.");
+            // 路由收到通知后可能同步发单, 因此先记录正式决策.
+            this._events?.Decision(this._format, DecisionId, plan.Target);
             this._changed();
         }
 

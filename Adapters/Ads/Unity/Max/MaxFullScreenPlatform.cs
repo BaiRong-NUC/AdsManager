@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using LSFramework.Ads.Contracts;
 using LSFramework.Ads.Flow;
+using LSFramework.Ads.Flow.Show;
 using LSFramework.Ads.Utils.Logging;
 
 namespace LSFramework.Ads.Adapters.Ads.Unity.Max
@@ -293,7 +294,8 @@ namespace LSFramework.Ads.Adapters.Ads.Unity.Max
         private void OnLoadFailed(string id, MaxSdkBase.ErrorInfo error)
         {
             AdsLog.Warn($"MAX 激励加载失败, adUnitId={id}, error={error}.");
-            this._flow.OnAdLoadFailed(AdFormat.REWARDED, id, error?.ToString(), CanRetryLoad(error));
+            this._flow.OnAdLoadFailed(AdFormat.REWARDED, id, error?.ToString(), CanRetryLoad(error),
+                error == null ? (int?)null : (int)error.Code);
         }
 
         /// <summary>MAX 明确报告无效单元时停止本次运行的请求, 其他错误交给核心退避.</summary>
@@ -349,7 +351,8 @@ namespace LSFramework.Ads.Adapters.Ads.Unity.Max
         private void OnInterstitialLoadFailed(string id, MaxSdkBase.ErrorInfo error)
         {
             AdsLog.Warn($"MAX 插屏加载失败, adUnitId={id}, error={error}.");
-            this._flow.OnAdLoadFailed(AdFormat.INTER, id, error?.ToString(), CanRetryLoad(error));
+            this._flow.OnAdLoadFailed(AdFormat.INTER, id, error?.ToString(), CanRetryLoad(error),
+                error == null ? (int?)null : (int)error.Code);
         }
 
         /// <summary>关闭已匹配的插屏会话并由其路由安排补货.</summary>

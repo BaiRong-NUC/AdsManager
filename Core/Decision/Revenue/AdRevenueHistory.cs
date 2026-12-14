@@ -8,9 +8,9 @@ namespace LSFramework.Ads.Decision.Revenue
     /// <summary>按广告格式维护真实的目标、加载、展示和收益历史, 通过运行环境恢复与保存.</summary>
     internal sealed class AdRevenueHistory
     {
-        private readonly AdFormat _format;
-        private readonly IAdDecisionRuntime _runtime;
-        private readonly AdDecisionHistory _history;
+        private readonly AdFormat _format; // 决策快照所属的广告格式.
+        private readonly IAdDecisionRuntime _runtime; // 独立于事件接收器的快照读写接口.
+        private readonly AdDecisionHistory _history; // 当前选档需要的最新反馈, 不保存事件明细.
 
         /// <summary>恢复同格式的历史反馈, 无记录或读取失败时从空历史开始.</summary>
         /// <param name="format">记录所属的广告格式.</param>
@@ -21,7 +21,7 @@ namespace LSFramework.Ads.Decision.Revenue
             this._runtime = runtime;
             try
             {
-                this._history = runtime?.Read(format) ?? new AdDecisionHistory();
+                this._history = runtime?.Read(format)?.Copy() ?? new AdDecisionHistory();
             }
             catch (Exception exception)
             {

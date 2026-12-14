@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using LSFramework.Ads.Contracts;
-using LSFramework.Ads.Flow;
+using LSFramework.Ads.Flow.Show;
 using LSFramework.Ads.Utils.Logging;
 
 namespace LSFramework.Ads.Adapters.Ads.Simulated

@@ -1,4 +1,4 @@
-namespace LSFramework.Ads.Tracking
+namespace LSFramework.Ads.Tracking.Events
 {
     /// <summary>广告生命周期事件, 区分业务请求、平台调用与实际结果.</summary>
     public enum AdEventType

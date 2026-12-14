@@ -1,8 +1,12 @@
 using System;
 using LSFramework.Ads.Contracts;
 using LSFramework.Ads.Decision;
+using LSFramework.Ads.Flow.Show;
 using LSFramework.Ads.Inventory;
+using LSFramework.Ads.Inventory.Loading;
+using LSFramework.Ads.Inventory.Reservation;
 using LSFramework.Ads.Routing;
+using LSFramework.Ads.Tracking;
 using LSFramework.Ads.Utils.Scheduling;
 
 namespace LSFramework.Ads.Flow
@@ -16,6 +20,7 @@ namespace LSFramework.Ads.Flow
         private readonly AdPreloadRouter _interstitialRouter; // 插屏广告的预加载和重试路由.
         private readonly AdShowReservation _interstitialReservation; // 插屏广告展示前的库存占用入口.
         private readonly AdShowFlow _showFlow; // 跨格式共享的全屏展示与互斥流程.
+        private bool _disposed; // 退出后不再接收迟到的加载回调.
 
         /// <summary>为当前宿主建立共享库存, 并将预加载和全屏展示连接到注入的平台.</summary>
         /// <param name="config">预加载和展示共用的单元配置.</param>
@@ -25,6 +30,7 @@ namespace LSFramework.Ads.Flow
         /// <param name="model">两种格式共用的模型实现, 各自持有独立历史.</param>
         /// <param name="runtime">设备与持久化历史来源.</param>
         /// <param name="scheduler">宿主管理的延迟调度器, 未提供时保留手动预加载行为.</param>
+        /// <param name="tracker">当前运行周期两种格式共用的可选采集器.</param>
         public AdFlow(
             AdFlowConfig config,
             IAdLoader loader,
@@ -32,7 +38,8 @@ namespace LSFramework.Ads.Flow
             Func<AdFormat, string, bool> isReady,
             AdTierModel model = null,
             IAdDecisionRuntime runtime = null,
-            IScheduler scheduler = null)
+            IScheduler scheduler = null,
+            AdTracker tracker = null)
         {
             // 配置缺失时在接收请求前报告, 防止部分流程使用未配置的单元.
             if (config == null)
@@ -41,7 +48,7 @@ namespace LSFramework.Ads.Flow
             }
 
             // 路由、平台加载回调和展示占用共用同一份库存, 关闭后沿同一路由补货.
-            this._preloader = new AdPreloader(new AdInventory(), loader);
+            this._preloader = new AdPreloader(new AdInventory(), loader, tracker, scheduler);
             this._showFlow = new AdShowFlow(presenter);
 
             // 各格式独立绑定到共享库存, 仅为启用的格式创建加载和展示入口.
@@ -129,7 +136,17 @@ namespace LSFramework.Ads.Flow
         /// <param name="adUnitId">平台回传的广告单元 ID.</param>
         public void OnAdLoaded(AdFormat format, string adUnitId)
         {
-            this._preloader.OnAdLoaded(format, adUnitId);
+            OnAdLoaded(format, adUnitId, null);
+        }
+
+        /// <summary>将带原始请求标识的成功回调交给库存校验.</summary>
+        /// <param name="format">广告格式.</param>
+        /// <param name="adUnitId">广告单元.</param>
+        /// <param name="loadId">发单时的标识, 旧平台传空.</param>
+        public void OnAdLoaded(AdFormat format, string adUnitId, string loadId)
+        {
+            if (!this._disposed)
+                this._preloader.OnAdLoaded(format, adUnitId, loadId);
         }
 
         /// <summary>将平台加载失败事件交回原请求, 由决策层记录失败并准备对应的后继.</summary>
@@ -137,14 +154,19 @@ namespace LSFramework.Ads.Flow
         /// <param name="adUnitId">平台回传的广告单元 ID.</param>
         /// <param name="reason">平台报告的失败详情.</param>
         /// <param name="canRetry">平台确认单元配置不可用时传入 false.</param>
-        public void OnAdLoadFailed(AdFormat format, string adUnitId, string reason = null, bool canRetry = true)
+        /// <param name="errorCode">平台返回的可选错误码.</param>
+        /// <param name="loadId">支持请求关联的平台回传发单时的标识.</param>
+        public void OnAdLoadFailed(AdFormat format, string adUnitId, string reason = null,
+            bool canRetry = true, int? errorCode = null, string loadId = null)
         {
-            this._preloader.OnAdLoadFailed(format, adUnitId, reason, canRetry);
+            if (!this._disposed)
+                this._preloader.OnAdLoadFailed(format, adUnitId, reason, canRetry, errorCode, loadId);
         }
 
         /// <summary>停止已退出会话的路由, 使迟到推理无法请求广告.</summary>
         public void Dispose()
         {
+            this._disposed = true;
             this._rewardedRouter?.Stop();
             this._interstitialRouter?.Stop();
         }

@@ -3,7 +3,7 @@ using System.Globalization;
 using LSFramework.Ads.Contracts;
 using LSFramework.Ads.Decision.Data;
 
-namespace LSFramework.Ads.Tracking
+namespace LSFramework.Ads.Tracking.Events
 {
     /// <summary>调用方按事件填写的可选字段. 仅使用值类型和字符串, 采集时按值复制.</summary>
     public struct AdEventData

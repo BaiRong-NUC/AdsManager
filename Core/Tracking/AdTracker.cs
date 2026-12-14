@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Threading;
 using LSFramework.Ads.Contracts;
+using LSFramework.Ads.Tracking.Events;
 using LSFramework.Ads.Utils.Logging;
 
 namespace LSFramework.Ads.Tracking

@@ -1,9 +1,10 @@
 using System;
 using LSFramework.Ads.Contracts;
 using LSFramework.Ads.Inventory;
+using LSFramework.Ads.Inventory.Reservation;
 using LSFramework.Ads.Utils.Logging;
 
-namespace LSFramework.Ads.Flow
+namespace LSFramework.Ads.Flow.Show
 {
     /// <summary>协调全屏展示. 同一管理器的各业务版位和广告格式在同一调度线程上共用一个实例.</summary>
     public sealed class AdShowFlow

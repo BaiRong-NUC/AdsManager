@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using LSFramework.Ads.Contracts;
 using LSFramework.Ads.Tracking;
+using LSFramework.Ads.Tracking.Events;
 using LSFramework.Ads.Tests.Support;
 
 namespace LSFramework.Ads.Tests.AI.Test.Tracking

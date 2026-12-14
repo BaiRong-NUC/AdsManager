@@ -1,0 +1,114 @@
+using System;
+using LSFramework.Ads.Contracts;
+using LSFramework.Ads.Contracts.Loading;
+using LSFramework.Ads.Decision.Data;
+using LSFramework.Ads.Tracking.Events;
+
+namespace LSFramework.Ads.Tracking
+{
+    /// <summary>统一转换决策和库存事件, 不读取可变库存或参与业务决策.</summary>
+    internal sealed class AdLifecycleEvents
+    {
+        private readonly AdTracker _tracker; // 同一管理器内各格式共享的采集器.
+        private readonly Func<TimeSpan> _elapsed; // 与预加载器共用的单调时间来源.
+
+        /// <summary>绑定已启用的采集器和耗时计算所用的时钟.</summary>
+        /// <param name="tracker">事件编号与分发入口.</param>
+        /// <param name="elapsed">当前运行内的时间读数.</param>
+        internal AdLifecycleEvents(AdTracker tracker, Func<TimeSpan> elapsed)
+        {
+            this._tracker = tracker;
+            this._elapsed = elapsed;
+        }
+
+        /// <summary>仅在正式采用候选时分配编号.</summary>
+        /// <returns>本轮的决策标识.</returns>
+        internal string NewDecisionId() => this._tracker.NewDecisionId();
+
+        /// <summary>仅在取得加载权后分配编号.</summary>
+        /// <returns>本次请求的加载标识.</returns>
+        internal string NewLoadId() => this._tracker.NewLoadId();
+
+        /// <summary>记录正式决策或它的有效结果, 允许跨轮复用旧库存.</summary>
+        /// <param name="format">决策所属格式.</param>
+        /// <param name="decisionId">当前正式决策标识.</param>
+        /// <param name="target">该轮目标.</param>
+        /// <param name="available">实际目标可用性, 正式采用时为空.</param>
+        /// <param name="source">确定结果的加载或库存来源, 无真实请求时为空.</param>
+        internal void Decision(AdFormat format, string decisionId, AdTier target, bool? available = null, AdLoadContext source = null)
+        {
+            // 当前决策与库存来源分开保存, 禁止把旧库存重新归入本轮加载.
+            var data = source == null ? default : FromLoad(source);
+            data.DecisionId = decisionId;
+            data.TargetTier = target;
+            data.TargetAvailable = available;
+            var type = available.HasValue ? AdEventType.DecisionResolved : AdEventType.DecisionSelected;
+            this._tracker.Track(type, format, data);
+        }
+
+        /// <summary>在平台可能同步返回结果之前记录请求.</summary>
+        /// <param name="source">已绑定的真实加载.</param>
+        internal void LoadRequested(AdLoadContext source)
+        {
+            this._tracker.Track(AdEventType.LoadRequested, source.Format, FromLoad(source));
+        }
+
+        /// <summary>按首次有效结果计算耗时, 错误详情只使用受控分类.</summary>
+        /// <param name="result">真实终态, 原始失败说明不进入事件.</param>
+        internal void LoadCompleted(AdLoadResult result)
+        {
+            var data = FromLoad(result.Source);
+            data.LoadDurationMs = (long)result.Duration.TotalMilliseconds;
+            data.ErrorCode = result.ErrorCode;
+
+            // 只传固定分类, 避免平台错误文本混入分析数据.
+            if (!result.Success)
+                data.ErrorMessage = result.Threw ? "LoadException" : result.CanRetry ? "PlatformFailure" : "InvalidConfiguration";
+            var type = result.Success ? AdEventType.LoadSucceeded : AdEventType.LoadFailed;
+            this._tracker.Track(type, result.Source.Format, data);
+        }
+
+        /// <summary>记录失败请求实际登记或取消的退避任务.</summary>
+        /// <param name="source">触发退避的失败请求.</param>
+        /// <param name="delay">成功登记的等待时长, 取消时为空.</param>
+        internal void RetryChanged(AdLoadContext source, TimeSpan? delay)
+        {
+            var data = FromLoad(source);
+            data.RetryDelayMs = (long?)delay?.TotalMilliseconds;
+            var type = delay.HasValue ? AdEventType.LoadRetryScheduled : AdEventType.LoadRetryCancelled;
+            this._tracker.Track(type, source.Format, data);
+        }
+
+        /// <summary>记录平台确认失效的原库存及其缓存时长.</summary>
+        /// <param name="source">失效前的库存快照.</param>
+        /// <param name="decisionId">发现失效时的决策标识.</param>
+        /// <param name="target">发现失效时的目标档位.</param>
+        internal void InventoryExpired(AdLoadContext source, string decisionId, AdTier? target)
+        {
+            var data = FromLoad(source);
+            data.DecisionId = decisionId;
+            data.TargetTier = target;
+            data.CacheDurationMs = (long?)(this._elapsed() - source.LoadedAt)?.TotalMilliseconds;
+            this._tracker.Track(AdEventType.InventoryExpired, source.Format, data);
+        }
+
+        /// <summary>把一次加载的不可变来源转换为事件公共字段.</summary>
+        /// <param name="source">发单时已固定的关联信息.</param>
+        /// <returns>供各类事件补充结果字段的数据副本.</returns>
+        private static AdEventData FromLoad(AdLoadContext source)
+        {
+            return new AdEventData
+            {
+                DecisionId = source.DecisionId,
+                LoadDecisionId = source.DecisionId,
+                LoadId = source.LoadId,
+                ParentLoadId = source.ParentLoadId,
+                AdUnitId = source.AdUnitId,
+                ActualTier = source.ActualTier,
+                TargetTier = source.TargetTier,
+                LoadReason = source.LoadReason,
+                RetryCount = source.RetryCount
+            };
+        }
+    }
+}

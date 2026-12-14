@@ -1,4 +1,4 @@
-using LSFramework.Ads.Tracking;
+using LSFramework.Ads.Tracking.Events;
 
 namespace LSFramework.Ads.Contracts
 {

@@ -3,9 +3,10 @@ using LSFramework.Ads.Contracts;
 using LSFramework.Ads.Decision.Data;
 using LSFramework.Ads.Inventory;
 using LSFramework.Ads.Routing;
+using LSFramework.Ads.Tracking.Events;
 using LSFramework.Ads.Utils.Logging;
 
-namespace LSFramework.Ads.Flow
+namespace LSFramework.Ads.Flow.Show
 {
     /// <summary>区分正常换轮和需要恢复当前库存的两类失败.</summary>
     internal enum AdShowEndReason
@@ -154,7 +155,7 @@ namespace LSFramework.Ads.Flow
             else
             {
                 // 平台已经接收过展示请求, 本次不再尝试其他档位.
-                this._preloadRouter.ScheduleRefill(this._unit, this._actual);
+                this._preloadRouter.Maintenance.ScheduleRefill(this._unit, this._actual, AdLoadReason.DisplayFailed);
             }
 
             // 不等待加载完成, 允许调用方在关闭回调中发起独立请求.

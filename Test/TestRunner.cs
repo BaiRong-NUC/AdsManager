@@ -27,6 +27,17 @@ namespace LSFramework.Ads.Tests
             Run("采集并发顺序", AdTrackerTest.ConcurrentOrder);
             Run("采集配置", AdTrackerTest.SinkConfiguration);
 
+            // 通过真实业务入口验证加载关联, 包含异步决策、重试和跨轮库存.
+            Run("双档采集", AdLoadTrackingTest.DualLoadAndRetry);
+            Run("退避采集", AdLoadTrackingTest.RetryLimitAndExit);
+            Run("跨轮库存采集", AdLoadTrackingTest.CrossRoundExpiration);
+            Run("换档采集", AdLoadTrackingTest.ChangeTargetAndRecover);
+            Run("同步回调采集", AdLoadTrackingTest.SynchronousCallbacks);
+            Run("异步决策采集", AdLoadTrackingTest.DelayedDecision);
+            Run("可选采集", AdLoadTrackingTest.OptionalTracking);
+            Run("跨请求迟到回调", AdLoadIsolationTest.LateCallbacks);
+            Run("决策与事件历史隔离", AdLoadIsolationTest.SeparateHistories);
+
             Run("库存", AdUnitInventoryTest.LateTargetLoadDoesNotChangeReservedFallback);
             Run("库存", AdInventoryTest.LoadCallbackFindsFallbackById);
             Run("预加载", AdPreloaderTest.PreloadRetriesOnlyAfterFailure);

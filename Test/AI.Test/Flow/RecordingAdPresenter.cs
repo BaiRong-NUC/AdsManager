@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 using LSFramework.Ads.Contracts;
-using LSFramework.Ads.Flow;
+using LSFramework.Ads.Flow.Show;
 
 namespace LSFramework.Ads.Tests.AI.Test.Flow
 {

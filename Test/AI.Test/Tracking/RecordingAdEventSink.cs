@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 using LSFramework.Ads.Contracts;
-using LSFramework.Ads.Tracking;
+using LSFramework.Ads.Tracking.Events;
 
 namespace LSFramework.Ads.Tests.AI.Test.Tracking
 {

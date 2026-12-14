@@ -3,7 +3,7 @@ using LSFramework.Ads.Contracts;
 using LSFramework.Ads.Decision.Data;
 using LSFramework.Ads.Routing;
 
-namespace LSFramework.Ads.Inventory
+namespace LSFramework.Ads.Inventory.Reservation
 {
     /// <summary>在预加载和平台回调所在的调度线程上, 为一次展示请求占用同格式的一条可用广告.</summary>
     public sealed class AdShowReservation
@@ -42,13 +42,13 @@ namespace LSFramework.Ads.Inventory
             if (target.HasValue && (int)target.Value > 1 && TryReserveUnit(target.Value, out unit))
             {
                 // 直接加载的就绪库存也可命中成功分支, 保留其原加载统计.
-                PreloadRouter.Decision.Resolve(true);
+                PreloadRouter.Decision.ReportAvailability(target.Value, true, unit.LoadContext);
                 return true;
             }
             var reserved = TryReserveUnit(AdTier.Base, out unit);
             if (reserved && target == AdTier.Base)
             {
-                PreloadRouter.Decision.Resolve(true);
+                PreloadRouter.Decision.ReportAvailability(AdTier.Base, true, unit.LoadContext);
             }
             return reserved;
         }
@@ -69,7 +69,7 @@ namespace LSFramework.Ads.Inventory
             }
 
             // 平台明确报告无广告时释放过期库存, 使后续预加载可以补货. 查询异常时保留库存以便下次复核.
-            if (!unit.Expiration.Check(unit, this._isReady, () => PreloadRouter.ScheduleRefill(unit, tier)))
+            if (!PreloadRouter.Maintenance.Check(unit, tier, this._isReady))
             {
                 return false;
             }

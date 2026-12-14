@@ -1,9 +1,10 @@
 using System;
 using LSFramework.Ads.Contracts;
+using LSFramework.Ads.Contracts.Loading;
 using LSFramework.Ads.Utils.Logging;
 using LSFramework.Ads.Utils.Scheduling;
 
-namespace LSFramework.Ads.Inventory
+namespace LSFramework.Ads.Inventory.Maintenance
 {
     /// <summary>每个单元独立维护一次复核或补货任务, 由平台判断库存是否失效.</summary>
     internal sealed class AdExpiration
@@ -12,7 +13,6 @@ namespace LSFramework.Ads.Inventory
         private IDisposable _pending; // 当前库存的定时复核或失效后的延迟补货.
         private int _version; // 隔离取消后的回调和查询期间被替换的库存.
         private bool _checking; // 防止平台同步回调重复进入当前单元的复核.
-        private TimeSpan? _loadedAt; // 调度器记录的加载成功时刻, 仅用于诊断.
 
         internal bool Pending => this._pending != null; // 是否已安排本单元的维护任务.
 
@@ -22,13 +22,6 @@ namespace LSFramework.Ads.Inventory
             this._version++;
             this._pending?.Dispose();
             this._pending = null;
-        }
-
-        /// <summary>记录本次加载时间, 不按缓存年龄强制过期.</summary>
-        /// <param name="elapsed">共享时钟的当前读数.</param>
-        internal void RecordLoaded(TimeSpan elapsed)
-        {
-            this._loadedAt = elapsed;
         }
 
         /// <summary>就绪时等待一分钟复核, 失效后排队补货以避开展示选档过程.</summary>
@@ -66,7 +59,7 @@ namespace LSFramework.Ads.Inventory
         /// <param name="isReady">平台实时就绪查询.</param>
         /// <param name="expired">释放库存后通知路由安排补货.</param>
         /// <returns>查询确认当前库存仍可使用时返回 true.</returns>
-        internal bool Check(AdUnitInventory unit, Func<AdFormat, string, bool> isReady, Action expired)
+        internal bool Check(AdUnitInventory unit, Func<AdFormat, string, bool> isReady, Action<AdLoadContext> expired)
         {
             if (this._checking || unit.State != AdUnitInventoryState.Ready)
                 return false;
@@ -95,9 +88,11 @@ namespace LSFramework.Ads.Inventory
             if (ready)
                 return true;
 
+            // 释放库存前保留原始来源, 过期事件和缓存时长均对应原请求.
+            var source = unit.LoadContext;
             unit.MarkUnavailable();
-            AdsLog.Info($"平台库存失效, format={unit.Format}, id={unit.AdUnitId}, loadedAt={this._loadedAt}.");
-            expired();
+            AdsLog.Info($"平台库存失效, format={unit.Format}, id={unit.AdUnitId}, loadedAt={source?.LoadedAt}.");
+            expired(source);
             return false;
         }
     }
