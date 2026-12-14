@@ -1,5 +1,7 @@
 using System;
 using System.Threading;
+using LSFramework.Ads.Contracts.Statistics;
+using LSFramework.Ads.Statistics;
 using LSFramework.Ads.Adapters.Runtime.Tracking.Local;
 using LSFramework.Ads.Host.Unity.Tracking;
 #if UNITY_5_3_OR_NEWER
@@ -38,6 +40,8 @@ namespace LSFramework.Ads.Host.Unity
         private static AdsConfig _config; // 游戏初始化前提供的广告配置.
         private static AdFlow _flow; // 已开放给游戏调用的广告流程.
         private static AdJsonLinesSink _local; // 宿主退出时排空的本地队列.
+        private static AdStatisticsSink _statistics; // 由宿主创建和释放的统计接收器.
+        public static IAdStatisticsReader Statistics => _statistics; // 未启用本地统计时为空.
 #if UNITY_5_3_OR_NEWER
         private static MaxFullScreenPlatform _platform; // 本次运行订阅 MAX 事件的适配器.
         private static Scheduler _scheduler; // 绑定 Unity 主线程的共享调度器.
@@ -77,7 +81,8 @@ namespace LSFramework.Ads.Host.Unity
 
             // 先接入采集, 保留首轮决策和 SDK 首次就绪时的加载.
             _config.FlowConfig.Samples = _config.Tracking.BindSamples();
-            var tracker = _config.Tracking.Create(out _local);
+            var tracker = _config.Tracking.Create(out _local, out _statistics);
+            _config.FlowConfig.Statistics = _statistics;
             // 详细文件和远程采集分别受宿主控制, 未配置时不能把决策快照当作训练历史.
             if (_config.FlowConfig.HasEnabledFormats && !tracker.Enabled)
                 AdsLog.Warn("未配置广告事件接收器, 本次运行不会保留训练事件. 请检查 AdsConfig.Tracking.");
@@ -211,7 +216,11 @@ namespace LSFramework.Ads.Host.Unity
         }
 
         /// <summary>在宿主进入后台前请求尽快写入本地样本.</summary>
-        public static void FlushTracking() => _local?.Flush();
+        public static void FlushTracking()
+        {
+            _statistics?.Flush();
+            _local?.Flush();
+        }
 
 #if UNITY_5_3_OR_NEWER
         /// <summary>恢复焦点后通知已初始化的流程复核广告库存.</summary>
@@ -238,6 +247,8 @@ namespace LSFramework.Ads.Host.Unity
             _pendingFlow = null;
             _platform?.Dispose();
             _platform = null;
+            _statistics?.Dispose();
+            _statistics = null;
             _local?.Dispose();
             _local = null;
         }

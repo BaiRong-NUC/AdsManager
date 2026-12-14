@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Threading;
 using LSFramework.Ads.Host.Unity;
 using LSFramework.Ads.Tests.AI.Test.Tracking;
+using LSFramework.Ads.Tests.AI.Test.Statistics;
+using LSFramework.Ads.Contracts;
 using LSFramework.Ads.Tracking.Events;
 using LSFramework.Ads.Tests.Support;
 
@@ -30,6 +32,9 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
                     rewardedIds: new[] { "test-fallback", "test-target" },
                     interstitialIds: new[] { "inter-base" });
                 config.Tracking.LocalFiles = false;
+                var store = new MemoryStatisticsStore();
+                config.Tracking.LocalStatistics = true;
+                config.Tracking.StatisticsStore = store;
                 config.Tracking.Sink = sink;
                 UnityAdsManager.Configure(config);
                 TestAssert.That(UnityAdsManager.Init() && UnityAdsManager.Init(), "重复初始化应复用已启动的宿主.");
@@ -58,6 +63,12 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
                 context.Advance();
                 context.Advance();
                 TestAssert.That(rewards == 2 && closes == 5, "第二次展示也应各交付一次奖励和关闭.");
+
+                // 明细文件关闭时仍能读取和保存统计, 两次被拦截的有效请求进入分母.
+                UnityAdsManager.FlushTracking();
+                var stats = UnityAdsManager.Statistics.Read(AdFormat.REWARDED);
+                TestAssert.That(stats.Session.Requests == 4 && stats.Session.Rewarded == 2 && store.Saved?.Lifetime.Displayed == 2,
+                    "宿主应独立保存本地统计并保留被拦截的机会.");
             }
             finally
             {
