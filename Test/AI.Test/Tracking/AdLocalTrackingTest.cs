@@ -56,9 +56,9 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
                     "本地事件顺序不连续.");
                 var tiers = rows[0].GetProperty("Data").GetProperty("PredictionInput").GetProperty("Candidates");
                 TestAssert.That(tiers[0].GetProperty("FloorUsd").ValueKind == JsonValueKind.Null
-                    && tiers[1].GetProperty("FloorUsd").GetDouble() == 12.5, "候选底价丢失.");
+                    && Math.Abs(tiers[1].GetProperty("FloorUsd").GetDouble() - 12.5) < 1e-9, "候选底价丢失.");
                 var paid = rows.Single(row => row.GetProperty("EventType").GetString() == "RevenuePaid").GetProperty("Data");
-                TestAssert.That(paid.GetProperty("RevenueUsd").GetDouble() == 0.015 && paid.GetProperty("Placement").GetString() == "测试版位",
+                TestAssert.That(Math.Abs(paid.GetProperty("RevenueUsd").GetDouble() - 0.015) < 1e-9 && paid.GetProperty("Placement").GetString() == "测试版位",
                     "本地收益或版位丢失.");
 
                 // 将普通文件作为目录模拟不可写路径, 业务调用不抛错且丢弃数可见.

@@ -55,7 +55,12 @@ namespace LSFramework.Ads.Flow.Sampling
 
             // 未初始化过的候选是空闲单元, 不为了采集而创建库存.
             var route = format == AdFormat.INTER ? this._config.InterstitialRoute : this._config.RewardedRoute;
-            var candidates = new AdCandidate[route?.AdUnitIds.Count ?? 0];
+            if (route == null)
+            {
+                sample.Candidates = Array.Empty<AdCandidate>();
+                return sample;
+            }
+            var candidates = new AdCandidate[route.AdUnitIds.Count];
             for (var index = 0; index < candidates.Length; index++)
             {
                 var id = route.AdUnitIds[index];

@@ -29,6 +29,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
                 var config = new AdsConfig(
                     rewardedIds: new[] { "test-fallback", "test-target" },
                     interstitialIds: new[] { "inter-base" });
+                config.Tracking.LocalFiles = false;
                 config.Tracking.Sink = sink;
                 UnityAdsManager.Configure(config);
                 TestAssert.That(UnityAdsManager.Init() && UnityAdsManager.Init(), "重复初始化应复用已启动的宿主.");

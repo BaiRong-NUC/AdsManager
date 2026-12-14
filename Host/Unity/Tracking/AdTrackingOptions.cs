@@ -67,7 +67,7 @@ namespace LSFramework.Ads.Host.Unity.Tracking
 #if UNITY_5_3_OR_NEWER
             value.AppVersion ??= UnityEngine.Application.version;
             value.Platform ??= UnityEngine.Application.platform.ToString();
-            value.OSVersion ??= UnityEngine.SystemInfo.operatingSystem;
+            value.OsVersion ??= UnityEngine.SystemInfo.operatingSystem;
             value.DeviceModel ??= UnityEngine.SystemInfo.deviceModel;
             value.NetworkType ??= UnityEngine.Application.internetReachability.ToString();
             if (UnityEngine.Application.isEditor || UnityEngine.Debug.isDebugBuild)

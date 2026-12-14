@@ -133,7 +133,7 @@ namespace LSFramework.Ads.Adapters.Runtime.Tracking.Local
         {
             var directory = Directory.CreateDirectory(this._directory);
             var prefix = "ads-" + day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + "-";
-            var file = directory.GetFiles(prefix + "*.jsonl").Where(Owns).OrderBy(item => item.Name).LastOrDefault();
+            var file = directory.GetFiles(prefix + "*.jsonl").Where(Owns).OrderBy(item => item.Name, StringComparer.Ordinal).LastOrDefault();
             var serializer = new DataContractJsonSerializer(typeof(Row));
             using var buffer = new MemoryStream();
             using var lines = new MemoryStream();
@@ -162,7 +162,7 @@ namespace LSFramework.Ads.Adapters.Runtime.Tracking.Local
                 WriteVolume(file, lines);
 
             // 只保留最近三个 UTC 自然日, 并按最早分卷优先回收空间.
-            var files = directory.GetFiles("ads-*.jsonl").Where(Owns).OrderBy(item => item.Name).ToArray();
+            var files = directory.GetFiles("ads-*.jsonl").Where(Owns).OrderBy(item => item.Name, StringComparer.Ordinal).ToArray();
             var total = files.Sum(item => item.Length);
             var cutoff = "ads-" + DateTime.UtcNow.Date.AddDays(-2).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
             foreach (var old in files)

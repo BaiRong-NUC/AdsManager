@@ -226,8 +226,8 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
             config.Samples.FloorUsd = (_, _) => null;
             model.First.SetResult(AdTier.Base);
             var choice = sink.Events.Single(item => item.EventType == AdEventType.DecisionSelected).Data;
-            var input = choice.PredictionInput.Value;
-            var adopted = choice.Sample.Value;
+            var input = choice.PredictionInput ?? throw new InvalidOperationException("缺少预推输入.");
+            var adopted = choice.Sample ?? throw new InvalidOperationException("缺少采用快照.");
             TestAssert.That(input.ThroughSequence == 0 && input.Candidates.Single().State == "Idle"
                 && input.Candidates.Single().FloorUsd == 0 && input.Environment.ConfigVersion == "v1"
                 && adopted.ThroughSequence == 2 && adopted.Candidates.Single().State == "Ready"

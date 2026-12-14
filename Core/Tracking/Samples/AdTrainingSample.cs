@@ -11,7 +11,7 @@ namespace LSFramework.Ads.Tracking.Samples
         public string Country { get; set; } // 当时可用的国家或地区.
         public string DeviceBrand { get; set; } // 设备品牌.
         public string DeviceModel { get; set; } // 设备型号.
-        public string OSVersion { get; set; } // 操作系统版本.
+        public string OsVersion { get; set; } // 操作系统版本.
         public string DevicePerformance { get; set; } // 性能分级.
         public string NetworkType { get; set; } // 网络连接类型.
         public int? InstallDays { get; set; } // 安装天数.

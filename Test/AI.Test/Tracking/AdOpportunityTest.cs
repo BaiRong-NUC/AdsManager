@@ -50,7 +50,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
             // 五次机会只有两次提交, 一次成功. 未匹配收入单列, 不进入任何机会.
             var events = sink.Events;
             var offer = events.Single(item => item.EventType == AdEventType.ShowRequested && item.Data.Placement == "first");
-            var candidates = offer.Data.Sample.Value.Candidates;
+            var candidates = offer.Data.Sample?.Candidates ?? throw new InvalidOperationException("缺少机会库存.");
             TestAssert.That(candidates[0].State == "Ready" && candidates[1].IsRetrying && candidates[1].FloorUsd == null,
                 "展示前库存、退避或未知底价未保留.");
             TestAssert.That(events.Last(item => item.EventType == AdEventType.DecisionSelected).Data.PredictionInput?.AssumedAvailable == false,

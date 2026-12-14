@@ -78,6 +78,9 @@ namespace LSFramework.Ads.Host.Unity
             // 先接入采集, 保留首轮决策和 SDK 首次就绪时的加载.
             _config.FlowConfig.Samples = _config.Tracking.BindSamples();
             var tracker = _config.Tracking.Create(out _local);
+            // 详细文件和远程采集分别受宿主控制, 未配置时不能把决策快照当作训练历史.
+            if (_config.FlowConfig.HasEnabledFormats && !tracker.Enabled)
+                AdsLog.Warn("未配置广告事件接收器, 本次运行不会保留训练事件. 请检查 AdsConfig.Tracking.");
 #if UNITY_5_3_OR_NEWER
             // 在调用 MAX 前保存启动状态, 防止异步初始化期间重复订阅或更换配置.
             _platform = new MaxFullScreenPlatform();
