@@ -7,6 +7,8 @@ namespace LSFramework.Ads.Tracking.Samples
         public long? TotalPlayTime { get; set; } // 累计有效游戏秒数.
         public long? TodayPlayTime { get; set; } // 游戏当日有效游戏秒数.
         public int? ActiveDays { get; set; } // 累计活跃天数.
+        public int? ActiveDays7D { get; set; } // 含今日的近七天活跃天数.
+        public long? SessionSeconds { get; set; } // 宿主当前会话经过秒数.
         public bool? IsPayer { get; set; } // 是否曾付费.
         public double? TotalPurchaseUsd { get; set; } // 累计付费美元金额.
         public int? PurchaseCount { get; set; } // 累计付费次数.
@@ -25,6 +27,8 @@ namespace LSFramework.Ads.Tracking.Samples
                 TotalPlayTime = TotalPlayTime >= 0 ? TotalPlayTime : null,
                 TodayPlayTime = TodayPlayTime >= 0 ? TodayPlayTime : null,
                 ActiveDays = ActiveDays >= 0 ? ActiveDays : null,
+                ActiveDays7D = ActiveDays7D >= 0 && ActiveDays7D <= 7 ? ActiveDays7D : null,
+                SessionSeconds = SessionSeconds >= 0 ? SessionSeconds : null,
                 SessionCount = SessionCount >= 0 ? SessionCount : null,
                 AcquisitionChannel = !string.IsNullOrWhiteSpace(AcquisitionChannel) && AcquisitionChannel.Length <= 100
                     ? AcquisitionChannel : null,

@@ -69,9 +69,10 @@ namespace LSFramework.Ads.Tracking
         /// <param name="target">该轮目标.</param>
         /// <param name="available">实际目标可用性, 正式采用时为空.</param>
         /// <param name="source">确定结果的加载或库存来源, 无真实请求时为空.</param>
-        /// <param name="prediction">预推时冻结的输入, 仅正式采用时提供.</param>
+        /// <param name="prediction">预测前冻结的样本.</param>
+        /// <param name="predictedEcpm">预测输出, 单位为美元每千次展示.</param>
         internal void Decision(AdFormat format, string decisionId, AdTier target, bool? available = null,
-            AdLoadContext source = null, AdTrainingSample? prediction = null)
+            AdLoadContext source = null, AdTrainingSample? prediction = null, double? predictedEcpm = null)
         {
             // 当前决策与库存来源分开保存, 禁止把旧库存重新归入本轮加载.
             var data = source == null ? default : FromLoad(source);
@@ -81,6 +82,7 @@ namespace LSFramework.Ads.Tracking
             if (!available.HasValue)
             {
                 data.PredictionInput = prediction;
+                data.PredictedEcpm = predictedEcpm;
                 data.Sample = Sample(format);
             }
             var type = available.HasValue ? AdEventType.DecisionResolved : AdEventType.DecisionSelected;

@@ -1,5 +1,6 @@
 using System;
 using LSFramework.Ads.Contracts;
+using LSFramework.Ads.Utils.Logging;
 
 namespace LSFramework.Ads.Tracking.Samples
 {
@@ -12,6 +13,7 @@ namespace LSFramework.Ads.Tracking.Samples
         public string DeviceBrand { get; set; } // 设备品牌.
         public string DeviceModel { get; set; } // 设备型号.
         public string OsVersion { get; set; } // 操作系统版本.
+        public string Language { get; set; } // 系统语言代码.
         public string DevicePerformance { get; set; } // 性能分级.
         public string NetworkType { get; set; } // 网络连接类型.
         public int? InstallDays { get; set; } // 安装天数.
@@ -29,6 +31,31 @@ namespace LSFramework.Ads.Tracking.Samples
         public Func<AdEnvironment> Environment { get; set; } // 获取当前设备、配置及玩家分层.
         public Func<AdPlayerSnapshot?> Player { get; set; } // 游戏提供的当前统计, 未授权时返回空.
         public Func<AdFormat, string, double?> FloorUsd { get; set; } // 单元有效千次展示美元底价, 未知为空.
+
+        /// <summary>独立读取两组输入, 任一来源失败时保留另一组.</summary>
+        /// <param name="format">当前广告格式.</param>
+        /// <param name="sample">本轮快照.</param>
+        internal void Read(AdFormat format, ref AdTrainingSample sample)
+        {
+            try
+            {
+                sample.Environment = Environment?.Invoke() ?? default;
+            }
+            catch (Exception exception)
+            {
+                AdsLog.Warn($"读取环境失败, format={format}, 环境留空. {exception}");
+            }
+
+            // 玩家字段单独校验, 未授权时不复用旧数据.
+            try
+            {
+                sample.Player = Player?.Invoke()?.Normalize();
+            }
+            catch (Exception exception)
+            {
+                AdsLog.Warn($"读取游戏统计失败, format={format}, 玩家快照留空. {exception}");
+            }
+        }
     }
 
     /// <summary>候选档位只表示当时可选, 不代表真实发单.</summary>

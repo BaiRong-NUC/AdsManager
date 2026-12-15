@@ -42,28 +42,10 @@ namespace LSFramework.Ads.Flow.Sampling
                 SessionDurationMs = (long)(elapsed - this._started).TotalMilliseconds
             };
 
-            // 宿主数据失败只影响样本完整度, 不影响正式决策和广告展示.
             var source = this._config.Samples;
-            try
-            {
-                sample.Environment = source?.Environment?.Invoke() ?? default;
-            }
-            catch (Exception exception)
-            {
-                AdsLog.Warn($"读取样本环境失败, format={format}, 保留库存快照. {exception}");
-            }
+            source?.Read(format, ref sample);
 
-            // 每个时点独立取值, 游戏统计读取失败时仍保留环境与候选.
-            try
-            {
-                sample.Player = source?.Player?.Invoke()?.Normalize();
-            }
-            catch (Exception exception)
-            {
-                AdsLog.Warn($"读取游戏统计失败, format={format}, 玩家快照留空. {exception}");
-            }
-
-            // 未初始化过的候选是空闲单元, 不为了采集而创建库存.
+            // 记录已有候选, 不为了采集创建库存.
             var route = format == AdFormat.INTER ? this._config.InterstitialRoute : this._config.RewardedRoute;
             if (route == null)
             {

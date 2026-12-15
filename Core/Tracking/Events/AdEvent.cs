@@ -11,6 +11,7 @@ namespace LSFramework.Ads.Tracking.Events
     {
         public AdTrainingSample? Sample { get; set; } // 请求或正式采用时的可见状态.
         public AdTrainingSample? PredictionInput { get; set; } // 仅正式采用时记录产生该结果的原始输入.
+        public double? PredictedEcpm { get; set; } // 本轮输出的美元 eCPM, 未得到有效预测时为空.
         public string DecisionId { get; set; } // 事件发生时所属的决策.
         public string LoadDecisionId { get; set; } // 实际库存加载时的决策.
         public string LoadId { get; set; } // 本次真实加载的标识.
