@@ -19,11 +19,17 @@ flowchart TD
     Tracker[AdTracker] --> Local[本地明细]
     Tracker --> Stats[本地统计]
     Tracker --> Sink[已配置的外部接收器]
-    Sink --> Host[游戏检查授权并转发]
+    Sink --> Host[游戏授权转发]
+    Sink --> Reporter[UnityFirebaseReporter 检查授权并直报]
     Host --> Firebase[Firebase Analytics]
+    Reporter --> Firebase
     Firebase -->|已关联导出时| BQ[BigQuery]
 ```
 
-现有 `FirebaseEventSink` 把内部事件映射成 `ls_ad_event`，并按需拆成 `ls_ad_sample`、`ls_ad_environment`、`ls_ad_player`、`ls_ad_candidate`。这是**旧协议的现存代码**，不是数据组的新事件表。它没有自动接管游戏原有的 `ad_impression`。
+`FirebaseEventSink(log, impression)` 使用[四点位映射](../../Adapters/Runtime/Tracking/Firebase/FirebaseEventSink.AdEvents.cs)，`log` 接收三个新增事件，`impression` 接收原收益事实及补充字段。加载结果通过[响应编码器](../../Adapters/Runtime/Tracking/Firebase/NetworkResponseEncoder.cs)分片。单参数 `FirebaseEventSink(log)` 仅保留旧的 `ls_ad_event` 和样本映射。两种模式互斥。
 
-新接入以[数据组埋点协议](../Analyzes/广告埋点对接.md)为准。JSONL 和统计文件不整包上传。BigQuery 收到数据还需要游戏转发、授权和导出配置。
+`FirebaseEventSink.CreateMax(log)` 将已归属的 MAX 收益也交给 `log`。同一笔收益只选一个出口，见 [Host 配置](Host.md)。
+
+[UnityFirebaseReporter.LogEvent](../../Adapters/Runtime/Tracking/Firebase/UnityFirebaseReporter.cs) 是可复用的 Unity 发送方法。在 Unity 主线程调用，每次发送前检查游戏提供的就绪和授权条件。条件不满足时丢弃，不缓存补传。`null` 参数值省略，布尔值转 1/0，整数转 `long`，浮点转 `double`。参数超过 25 个、名称超长、字符串超过 100 字符、类型不支持或数值非有限时跳过整条事件并告警。此出口只控制经它发送的事件，不控制 Firebase 自动采集。
+
+JSONL 和统计文件不整包上传。BigQuery 到达情况取决于游戏配置、授权、Firebase 投递与导出设置。

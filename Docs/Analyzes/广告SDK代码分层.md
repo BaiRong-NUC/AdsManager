@@ -82,6 +82,6 @@ sequenceDiagram
 
 ## 数据与上线
 
-- [广告埋点对接](广告埋点对接.md)列出目标协议和接入缺口。内部记录事件不代表已上传到 Firebase 或 BigQuery。
+- [广告埋点对接](广告埋点对接.md)列出四个点位、完整 `LoadId` 关联和 Bidding 响应编码。[Host](../Layers/Host.md) 可配置 Unity Firebase 直报或游戏转发，同一笔收益只选一个入口。内部记录事件不代表已上传到 Firebase 或 BigQuery。
 - [固定数据与序列信息](PixelAntsColony-数据维度对齐.md) · [MAX 变现策略](AppLovin-MAX-广告变现策略总结.md) · [Pixel Ants Colony 收益分析](PixelAntsColony-广告收益数据分析.md)
 - [原分层文档](../Old/广告SDK代码分层.md)仅供回查历史方案。

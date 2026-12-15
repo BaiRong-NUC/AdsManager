@@ -4,16 +4,58 @@
 
 **输入**：决策、加载、库存和展示回调。**输出**：按发生顺序分发的 `AdEvent`。Tracking 不选档、不计算统计指标，也不直接调用 Firebase。
 
+## 四个广告埋点的数据流
+
+三个新增事件由 SDK 映射。`ad_impression` 优先沿用游戏已有入口，或显式选择 MAX 收益直报。两条收益路径互斥，见 [Host 配置](Host.md)和[埋点协议](../Analyzes/广告埋点对接.md)。
+
 ```mermaid
 flowchart TD
-    A[决策与库存] --> B[AdLifecycleEvents]
-    C[展示与收益] --> D[AdShowOpportunity]
-    B --> T[AdTracker · 编号与分发]
-    D --> T
-    T --> S[Decision/Features · AdStatisticsSink]
-    T --> L[AdJsonLinesSink · 明细文件]
-    T --> R[宿主指定的 IAdEventSink]
+    Game["游戏业务层<br/>提供关卡、对局、版位信息"] --> Host["Host<br/>绑定游戏数据与 Firebase 出口"]
+    MAX["Adapters/Ads · MAX Bidding<br/>提取广告信息与渠道响应"]
+
+    subgraph Core["Ads.Core"]
+        Decision["Decision · 决策<br/>提供预测 eCPM 和目标单元"]
+        Flow["Flow · 流程<br/>管理展示机会和展示会话"]
+        Inventory["Inventory · 库存<br/>管理加载 ID、结果和失败次数"]
+        Tracking["Tracking · 事件采集<br/>关联请求、加载、展示和收益"]
+        Contracts["Contracts · 接口<br/>定义平台回调与事件输出"]
+        Decision -->|预测价格与单元| Flow
+        Flow -->|加载需求| Inventory
+        Inventory -->|加载事件| Tracking
+        Flow -->|展示与收益事件| Tracking
+        Tracking --> Contracts
+    end
+
+    Host --> Flow
+    MAX -->|加载结果| Inventory
+    MAX -->|展示结果与收益| Flow
+    Contracts --> Local["本地 JSONL<br/>完整事件记录"]
+    Contracts --> Features["Decision/Features<br/>本地推理历史"]
+    Contracts --> Firebase["FirebaseEventSink<br/>数据组埋点映射"]
+    Firebase -->|收益二选一| Revenue{"谁负责计收？"}
+    Firebase --> Request["ls_ad_request"]
+    Firebase --> Load["ls_ad_load"]
+    Firebase --> Fail["ls_fail_display"]
+    Revenue -->|已有入口| Existing[游戏发送前合并字段]
+    Revenue -->|CreateMax| Direct[仅直报已归属收益]
+    Existing --> Impression["ad_impression"]
+    Direct --> Impression
+    Request --> BQ["Firebase Analytics → BigQuery"]
+    Load --> BQ
+    Fail --> BQ
+    Impression --> BQ
+
+    classDef core fill:#e8f5e9,stroke:#43a047,color:#17324d
+    classDef data fill:#e3f2fd,stroke:#4285f4,color:#17324d
+    classDef event fill:#fff3e0,stroke:#fb8c00,color:#604020
+    classDef cloud fill:#f3e5f5,stroke:#9575cd,color:#493669
+    class Decision,Flow,Inventory,Tracking,Contracts core
+    class Game,Host,MAX,Local,Features data
+    class Firebase,Revenue,Request,Load,Fail,Impression event
+    class BQ cloud
 ```
+
+`AdLifecycleEvents` 和 `AdShowOpportunity` 将回调转换为事件，`AdTracker` 通过 `IAdEventSink` 分发。图中 `Decision/Features` 是本地订阅方，与 JSONL 各自按配置启用。两者都不直接上传文件。MAX 的 Bidding 字段含义见[平台适配层](Ads.md)。
 
 ## Samples 的两种用途
 
@@ -53,7 +95,7 @@ flowchart TD
 
 ## 哪些是输入，哪些是结果
 
-[样本捕获](../../Core/Flow/Sampling/AdSampleCapture.cs)保留当时可见的候选和环境。`PredictionInput` 记录预测前样本，`Sample` 记录事件发生时的快照。模型读取的 [19 项特征](Decision.md) 包含由统计窗口计算的值，事件不逐项复制整个窗口。`DecisionSelected` 的 `PredictedEcpm` 和 `TargetTier` 是输出。当前 Firebase 映射未发送预测价，数据组的 `predicted_value` 仍需在请求映射中接入。
+[样本捕获](../../Core/Flow/Sampling/AdSampleCapture.cs)保留当时可见的候选和环境。`PredictionInput` 记录预测前样本，`Sample` 记录事件发生时的快照。模型读取的 [19 项特征](Decision.md) 包含由统计窗口计算的值，事件不逐项复制整个窗口。`DecisionSelected` 的 `PredictedEcpm` 和 `TargetTier` 是输出。真实梯度请求把原始预测价映射为 `ls_ad_request.predicted_value`，单位为美元/千次展示。
 
 游戏提供玩家快照，宿主补充环境与生效配置，核心采集广告行为。样本里存在字段不代表游戏已经赋值，更不代表已导出到 BigQuery。接收器异常被隔离，其他接收器继续处理；没有启用接收器就没有对应输出。
 

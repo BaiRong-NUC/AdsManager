@@ -33,7 +33,7 @@ flowchart TD
 
 | 阶段 | 如何处理 |
 | --- | --- |
-| 申请展示 | 先防止重入，再由 [Inventory](Inventory.md) 复核就绪状态。没有库存立即返回，不在界面上等待重试 |
+| 申请展示 | 冻结本次 `AdShowContext`，防止重入，再由 [Inventory](Inventory.md) 复核就绪状态。无库存记录 `is_ready=0`，取得库存则绑定真实 `LoadId` 供失败或迟到收益使用 |
 | 调用平台 | 先固定 `ShowId`、当前目标和实际库存来源，再调用 `Show`。同步回调也能找到原会话 |
 | 确认展示 | `ShowSucceeded` 才表示平台确认展示；`ShowSubmitted` 只表示即将调用平台 |
 | 奖励与关闭 | 首次有效奖励交给游戏。关闭不是奖励，也不证明已收到收益 |

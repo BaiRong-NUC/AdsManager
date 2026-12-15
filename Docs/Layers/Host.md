@@ -25,6 +25,53 @@ bool accepted = UnityAdsManager.Init();
 
 需要梯度加载失败逐档回退时，在 `Configure` 前设置 `config.LowerOnLoadFailure = true`。此开关对所有已启用格式生效，默认关闭。仅插屏实验时，激励可只配基准。
 
+## 接入四个广告埋点
+
+在上例 `Configure` **之前**选择一种接入方式。引入 `LSFramework.Ads.Adapters.Runtime.Tracking.Firebase` 和 `LSFramework.Ads.Contracts`。
+
+### Unity Firebase 直报
+
+安装 Firebase Unity SDK 的 Analytics 及依赖，在对应构建目标的 Scripting Define Symbols 添加 `ADS_FIREBASE_ANALYTICS`。自定义程序集需能引用 `Firebase.Analytics`。游戏负责检查 Firebase 依赖、初始化和用户授权。示例中的 `firebaseReady`、`analyticsAllowed` 为游戏维护的实时状态。
+
+```csharp
+var reporter = new UnityFirebaseReporter(() => firebaseReady && analyticsAllowed);
+```
+
+**已有游戏收益入口时推荐**让前三个事件直报，收益交给原方法。`ReportExistingImpression` 是游戏提供的回调，必须自行检查授权。
+
+```csharp
+config.Tracking.Sink = new FirebaseEventSink(reporter.LogEvent, ReportExistingImpression);
+```
+
+**仅当同一笔 MAX 收益没有其他上报来源时**，改用下面这一行，四个事件都通过同一方法发送。
+
+```csharp
+config.Tracking.Sink = FirebaseEventSink.CreateMax(reporter.LogEvent);
+```
+
+### 复用游戏自己的分析系统
+
+不启用编译宏也可绑定两个游戏方法。`CreateMax` 同样支持游戏提供的 `LogAuthorizedEvent`。
+
+```csharp
+config.Tracking.Sink = new FirebaseEventSink(LogAuthorizedEvent, ReportExistingImpression);
+```
+
+- `LogAuthorizedEvent(string name, IReadOnlyDictionary<string, object> parameters)` 按游戏授权状态转发 `ls_ad_request`、`ls_ad_load`、`ls_fail_display`，保留字符串、整数和浮点类型。
+- `ReportExistingImpression(AdEvent item, IReadOnlyDictionary<string, object> extra)` 使用 `item.Data.RevenueUsd` 和原收益字段，将 `extra` 合并到游戏已有 `ad_impression` 后发送一次。未归属时 `extra` 为空。切换到这个回调后，关闭同一笔收益的并行上报路径，避免重复计收。
+
+### 展示时传参
+
+两种接入方式都传入当前对局快照。以下两行分别用于对应的业务场景。
+
+```csharp
+var context = new AdShowContext { LevelId = levelId, UnitId = roundId, Flag = flag };
+UnityAdsManager.TryShowInterstitial("GameWin", context: context);
+UnityAdsManager.TryShowRewarded("Revive", onReward, context: context);
+```
+
+原直接调用可省略 `context`，此时缺少对局字段。按方法组绑定旧签名的调用方需用 lambda 转接。字段定义见[广告埋点对接](../Analyzes/广告埋点对接.md)。
+
 ## 返回值与回调
 
 | 方法 | 返回 `true` 表示 | 仍需注意 |

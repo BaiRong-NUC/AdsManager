@@ -6,12 +6,26 @@
 
 | 平台通知 | 当前交给核心的内容 | 对接限制 |
 | --- | --- | --- |
-| 加载成功 | 格式、单元 ID | 未把 `AdInfo` 的来源、报价和网络响应带入终态 |
+| 加载成功 | 格式、单元 ID、渠道、估值和响应 | [MaxAdDetails](../../Adapters/Ads/Unity/Max/MaxAdDetails.cs) 只提取可用字段 |
 | 加载失败 | 格式、单元、失败原因、可重试性、错误码 | `-5603` 按无效单元处理。当前采集的是错误分类，不是完整错误原文 |
 | 确认展示 | 原会话确认展示，记录可用的素材和渠道线索 | `Show` 正常返回不能代替本回调 |
-| 展示失败 | 取回原会话，传递错误码和错误说明 | 目前没有将失败时的报价、来源完整交给采集层 |
+| 展示失败 | 取回原会话，传递错误码、错误说明、渠道和估值 | 使用失败回调当时可见的信息 |
 | 奖励、关闭 | 转交匹配的激励或插屏会话 | 关闭不代替奖励，解绑后才通知游戏 |
 | 收益 | 美元金额、渠道、精度 | 匹配原会话或转入未归属收益，不得重复确认 |
+
+## MAX Bidding 的加载字段
+
+项目使用 Bidding。`WaterfallInfo` 是 [MAX Unity SDK](https://github.com/AppLovin/AppLovin-MAX-Unity-Plugin/blob/master/DemoApp/Assets/MaxSdk/Scripts/MaxSdkBase.cs) 的接口名。`NetworkResponses` 描述 SDK 返回的渠道加载状态，不能用列表顺序推断竞价排名，也不能据此还原所有参与方的出价。
+
+| `ls_ad_load` 参数 | 取值 |
+| --- | --- |
+| `ad_source` | 加载成功的广告来自哪个渠道。将 `AdInfo.NetworkName` 从 MAX 回调传给库存和采集层 |
+| `value` | 加载时可见的单次广告价值。需核实当前插件在 `OnAdLoaded` 时返回的 `AdInfo.Revenue` 及其精度。缺失或无效时省略，不能当作竞价原始出价或已结算收入 |
+| `network_responses` | 成功从 `AdInfo`、失败从 `ErrorInfo` 读取 `WaterfallInfo.NetworkResponses`，仅编码可用的渠道、加载状态、耗时和错误码。缺失不代表无人出价 |
+| `retry_times` | 由[库存](Inventory.md)按格式和单元维护，首败为 1，成功清零 |
+| `message` | 加载失败时的 `ErrorInfo.Message`。仅传可安全分享的原因，去除标识符、凭据和 URL 参数，无法安全提取时用错误分类 |
+
+完整编码及缺失值约定见[广告埋点对接](../Analyzes/广告埋点对接.md)。
 
 ## 迟到回调
 
@@ -19,4 +33,4 @@ MAX 当前实现 `IAdLoader`，不回传 SDK 自建的 `LoadId`。核心以格�
 
 展示关闭后仍可能收到收益。适配器按格式、单元及可用的版位、素材、渠道筛选等待记录，每个单元最多保留 32 条待归属会话。没有唯一匹配时不强行绑定。数据组需要的 `ad_unique_id` 也必须服从此规则。
 
-离线回归使用模拟平台。它能验证核心状态流转，不能证明真实 MAX 版本提供了所有[待对接字段](../Analyzes/广告埋点对接.md)。
+模拟回归验证状态流转。真实渠道的估值、精度和响应覆盖率仍需上线后核对。

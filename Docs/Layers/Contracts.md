@@ -2,6 +2,8 @@
 
 [架构总览](../Analyzes/广告SDK代码分层.md) · [接口目录](../../Core/Contracts/)
 
+[AdShowContext](../../Core/Contracts/AdShowContext.cs) 保存游戏传入的关卡、对局和类型。[AdPlatformInfo](../../Core/Contracts/Loading/AdPlatformInfo.cs) 传递渠道、单次美元估值、精度和可选响应数组。两者都不依赖 MAX 或 Firebase 类型。
+
 **输入**：核心发出的操作或读取请求。**输出**：约定的回调、快照或事件接收能力。这里只定义边界，不持有 Unity 对象，不直接调用 MAX 或存储服务。
 
 | 接口 | 调用方 → 实现方 | 输入 → 结果 |
