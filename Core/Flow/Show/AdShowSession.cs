@@ -2,9 +2,8 @@ using System;
 using LSFramework.Ads.Contracts;
 using LSFramework.Ads.Decision.Data;
 using LSFramework.Ads.Inventory;
-using LSFramework.Ads.Routing;
+using LSFramework.Ads.Flow.Preload;
 using LSFramework.Ads.Tracking;
-using LSFramework.Ads.Tracking.Events;
 using LSFramework.Ads.Utils.Logging;
 
 namespace LSFramework.Ads.Flow.Show
@@ -21,7 +20,7 @@ namespace LSFramework.Ads.Flow.Show
     public sealed class AdShowSession
     {
         private readonly AdUnitInventory _unit; // 本次展示实际占用的库存.
-        private readonly AdPreloadRouter _preloadRouter; // 负责本格式换轮与补货的路由.
+        private readonly AdPreloadFlow _preload; // 会话结束后接收结果的备货流程.
         private Action _onReward; // 尚未交付的奖励回调.
         private Action _onClose; // 本次请求结束时通知调用方的回调.
         private bool _displayed; // 是否已记录本次展示.
@@ -41,18 +40,19 @@ namespace LSFramework.Ads.Flow.Show
         /// <param name="placement">触发本次展示的业务版位.</param>
         /// <param name="onReward">激励广告收到奖励后执行一次的业务操作, 可为空.</param>
         /// <param name="onClose">取得库存的会话结束时执行的业务操作, 可为空.</param>
-        /// <param name="preloadRouter">本次展示所属的路由, 关闭后按其选档规则补充库存.</param>
+        /// <param name="preload">本格式的备货流程.</param>
         /// <param name="selected">本次占用前已采用的目标, 首轮推理中为 null.</param>
+        /// <param name="actual">实际占用的梯度或基准.</param>
         /// <param name="opportunity">业务请求时固定的展示机会.</param>
         internal AdShowSession(AdUnitInventory unit, string placement, Action onReward, Action onClose,
-            AdPreloadRouter preloadRouter, AdTier? selected, AdShowOpportunity opportunity)
+            AdPreloadFlow preload, AdTier? selected, AdTier actual, AdShowOpportunity opportunity)
         {
             // 后续回调始终使用本次绑定的数据, 包括在 Show 内同步到达的回调.
             this._unit = unit;
-            this._preloadRouter = preloadRouter;
+            this._preload = preload;
             this._selected = selected;
             this._opportunity = opportunity;
-            this._actual = unit.AdUnitId == preloadRouter.BaseId ? AdTier.Base : selected ?? throw new InvalidOperationException("占用非基准单元时缺少决策档位.");
+            this._actual = actual;
             Placement = placement;
             this._onReward = onReward;
             this._onClose = onClose;
@@ -160,15 +160,7 @@ namespace LSFramework.Ads.Flow.Show
             var close = this._onClose;
             this._onClose = null;
             this._opportunity?.End(reason == AdShowEndReason.Closed ? null : reason.ToString(), errorCode);
-            if (reason == AdShowEndReason.Closed)
-            {
-                this._preloadRouter.Refill();
-            }
-            else
-            {
-                // 平台已经接收过展示请求, 本次不再尝试其他档位.
-                this._preloadRouter.Maintenance.ScheduleRefill(this._unit, this._actual, AdLoadReason.DisplayFailed);
-            }
+            this._preload.EndShow(this._unit, this._actual, reason == AdShowEndReason.Closed);
 
             // 不等待加载完成, 允许调用方在关闭回调中发起独立请求.
             NotifyClosed(close, Placement);

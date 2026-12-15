@@ -46,16 +46,16 @@ namespace LSFramework.Ads.Flow.Sampling
             source?.Read(format, ref sample);
 
             // 记录已有候选, 不为了采集创建库存.
-            var route = format == AdFormat.INTER ? this._config.InterstitialRoute : this._config.RewardedRoute;
-            if (route == null)
+            var config = format == AdFormat.INTER ? this._config.Interstitial : this._config.Rewarded;
+            if (config == null)
             {
                 sample.Candidates = Array.Empty<AdCandidate>();
                 return sample;
             }
-            var candidates = new AdCandidate[route.AdUnitIds.Count];
+            var candidates = new AdCandidate[config.AdUnitIds.Count];
             for (var index = 0; index < candidates.Length; index++)
             {
-                var id = route.AdUnitIds[index];
+                var id = config.AdUnitIds[index];
                 this._inventory.TryGet(format, id, out var unit);
                 var loaded = unit?.State == AdUnitInventoryState.Ready ? unit.LoadContext?.LoadedAt : null;
                 candidates[index] = new AdCandidate

@@ -1,12 +1,11 @@
 using System;
 using LSFramework.Ads.Contracts;
-using LSFramework.Ads.Decision;
+using LSFramework.Ads.Decision.Model;
+using LSFramework.Ads.Flow.Preload;
 using LSFramework.Ads.Flow.Sampling;
 using LSFramework.Ads.Flow.Show;
 using LSFramework.Ads.Inventory;
 using LSFramework.Ads.Inventory.Loading;
-using LSFramework.Ads.Inventory.Reservation;
-using LSFramework.Ads.Routing;
 using LSFramework.Ads.Tracking;
 using LSFramework.Ads.Tracking.Events;
 using LSFramework.Ads.Utils.Scheduling;
@@ -17,10 +16,8 @@ namespace LSFramework.Ads.Flow
     public sealed class AdFlow : IDisposable
     {
         private readonly AdPreloader _preloader; // 两种格式共用的加载与结果分发入口.
-        private readonly AdPreloadRouter _rewardedRouter; // 激励广告的预加载和重试路由.
-        private readonly AdShowReservation _rewardedReservation; // 激励广告展示前的库存占用入口.
-        private readonly AdPreloadRouter _interstitialRouter; // 插屏广告的预加载和重试路由.
-        private readonly AdShowReservation _interstitialReservation; // 插屏广告展示前的库存占用入口.
+        private readonly AdPreloadFlow _rewarded; // 激励备货与展示选择.
+        private readonly AdPreloadFlow _interstitial; // 插屏备货与展示选择.
         private readonly AdShowFlow _showFlow; // 跨格式共享的全屏展示与互斥流程.
         private bool _disposed; // 退出后不再接收迟到的加载回调.
 
@@ -47,34 +44,27 @@ namespace LSFramework.Ads.Flow
                 throw new ArgumentNullException(nameof(config));
             }
 
-            // 路由、平台加载回调和展示占用共用同一份库存, 关闭后沿同一路由补货.
+            // 平台加载回调和展示占用共用同一份库存.
             this._preloader = new AdPreloader(new AdInventory(), loader, tracker, scheduler);
-            // 先绑定样本入口, 路由构造时可能立即完成第一次选档.
+            // 先绑定样本入口, 创建备货流程时可能立即完成第一次选档.
             var events = this._preloader.Events;
             if (events != null)
                 events.Capture = new AdSampleCapture(config, this._preloader.Inventory, tracker, events.Elapsed).Capture;
             this._showFlow = new AdShowFlow(presenter, this._preloader.Events);
 
-            // 各格式独立绑定到共享库存, 仅为启用的格式创建加载和展示入口.
-            if (config.RewardedRoute != null)
-            {
-                this._rewardedRouter = new AdPreloadRouter(this._preloader, config.RewardedRoute, model, scheduler, config.Statistics, config.Samples);
-                this._rewardedReservation = this._rewardedRouter.CreateShowReservation(isReady);
-            }
-
-            if (config.InterstitialRoute != null)
-            {
-                this._interstitialRouter = new AdPreloadRouter(this._preloader, config.InterstitialRoute, model, scheduler, config.Statistics, config.Samples);
-                this._interstitialReservation = this._interstitialRouter.CreateShowReservation(isReady);
-            }
+            // 各格式独立选档, 只为已启用的格式建立流程.
+            if (config.Rewarded != null)
+                this._rewarded = new AdPreloadFlow(this._preloader, config.Rewarded, isReady, model, scheduler, config);
+            if (config.Interstitial != null)
+                this._interstitial = new AdPreloadFlow(this._preloader, config.Interstitial, isReady, model, scheduler, config);
         }
 
         /// <summary>平台 SDK 就绪时, 分别启动已配置格式的首轮预加载. 重复通知只处理一次.</summary>
         public void PreloadOnSdkReady()
         {
-            // 仅启用的格式拥有路由, 各路由自行处理本格式的启动档位和加载异常.
-            this._rewardedRouter?.PreloadOnStartup();
-            this._interstitialRouter?.PreloadOnStartup();
+            // 各启用格式独立检查初始需求和加载异常.
+            this._rewarded?.PreloadOnStartup();
+            this._interstitial?.PreloadOnStartup();
         }
 
         /// <summary>恢复前台时复核两种格式, 跳过全屏展示引起的焦点切换.</summary>
@@ -84,22 +74,22 @@ namespace LSFramework.Ads.Flow
                 return;
 
             // 两种格式各自维护基准和目标, 不干扰已经开始的退避.
-            this._rewardedRouter?.ReviewInventory();
-            this._interstitialRouter?.ReviewInventory();
+            this._rewarded?.ReviewInventory();
+            this._interstitial?.ReviewInventory();
         }
 
-        /// <summary>请求准备激励广告, 由路由决定本轮是否发起加载及选用哪个单元.</summary>
+        /// <summary>请求准备激励广告, 检查基准和当前目标的缺口.</summary>
         /// <returns>发出新的目标加载请求时为 true, 复用在途请求或库存时为 false.</returns>
         public bool TryPreloadRewarded()
         {
-            return this._rewardedRouter?.TryPreload() == true;
+            return this._rewarded?.TryPreload() == true;
         }
 
-        /// <summary>按插屏路由预加载目标或复用已有库存.</summary>
+        /// <summary>预加载插屏单元或复用已有库存.</summary>
         /// <returns>此次实际发起插屏加载时为 true.</returns>
         public bool TryPreloadInterstitial()
         {
-            return this._interstitialRouter?.TryPreload() == true;
+            return this._interstitial?.TryPreload() == true;
         }
 
         /// <summary>申请全屏展示权并展示已就绪的插屏.</summary>
@@ -109,14 +99,14 @@ namespace LSFramework.Ads.Flow
         public bool TryShowInterstitial(string placement, Action onClose = null)
         {
             // 插屏停用时立即结束本次请求.
-            if (this._interstitialReservation == null)
+            if (this._interstitial == null)
             {
                 this._preloader.Events?.Request(AdFormat.INTER, placement).Reject(AdRejectReason.FormatDisabled);
                 AdShowSession.NotifyClosed(onClose, placement);
                 return false;
             }
 
-            return this._showFlow.TryShow(this._interstitialReservation, placement, null, onClose);
+            return this._showFlow.TryShow(this._interstitial, placement, null, onClose);
         }
 
         /// <summary>从当前激励库存申请展示, 将奖励和结束通知交给本次请求的调用方.</summary>
@@ -127,14 +117,14 @@ namespace LSFramework.Ads.Flow
         public bool TryShowRewarded(string placement, Action onReward, Action onClose = null)
         {
             // 激励停用时立即结束本次请求, 奖励只在平台确认后交付.
-            if (this._rewardedReservation == null)
+            if (this._rewarded == null)
             {
                 this._preloader.Events?.Request(AdFormat.REWARDED, placement).Reject(AdRejectReason.FormatDisabled);
                 AdShowSession.NotifyClosed(onClose, placement);
                 return false;
             }
 
-            return this._showFlow.TryShow(this._rewardedReservation, placement, onReward, onClose);
+            return this._showFlow.TryShow(this._rewarded, placement, onReward, onClose);
         }
 
         /// <summary>单独记录无法归属的有效收入, 不影响任何展示和选档.</summary>
@@ -181,12 +171,12 @@ namespace LSFramework.Ads.Flow
                 this._preloader.OnAdLoadFailed(format, adUnitId, reason, canRetry, errorCode, loadId);
         }
 
-        /// <summary>停止已退出会话的路由, 使迟到推理无法请求广告.</summary>
+        /// <summary>停止各格式的备货流程, 使迟到推理无法请求广告.</summary>
         public void Dispose()
         {
             this._disposed = true;
-            this._rewardedRouter?.Stop();
-            this._interstitialRouter?.Stop();
+            this._rewarded?.Stop();
+            this._interstitial?.Stop();
         }
     }
 }

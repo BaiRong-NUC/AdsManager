@@ -72,10 +72,10 @@ namespace LSFramework.Ads.Adapters.Ads.Unity.Max
 
         /// <summary>按格式请求对应的全屏广告单元.</summary>
         /// <param name="format">本轮请求的广告格式.</param>
-        /// <param name="adUnitId">本轮路由选定的单元 ID.</param>
+        /// <param name="adUnitId">本轮实际请求的单元 ID.</param>
         public void Load(AdFormat format, string adUnitId)
         {
-            // 路由配置错误时由预加载流程记录异常并释放在途状态.
+            // 单元配置错误时由预加载流程记录异常并释放在途状态.
             if (format == AdFormat.INTER)
             {
                 MaxSdk.LoadInterstitial(adUnitId);
@@ -348,7 +348,7 @@ namespace LSFramework.Ads.Adapters.Ads.Unity.Max
             this._flow.OnAdLoaded(AdFormat.INTER, id);
         }
 
-        /// <summary>插屏加载失败时将失败原因交给同格式路由.</summary>
+        /// <summary>插屏加载失败时将失败原因交给对应的加载流程.</summary>
         /// <param name="id">失败的单元 ID.</param>
         /// <param name="error">MAX 加载错误.</param>
         private void OnInterstitialLoadFailed(string id, MaxSdkBase.ErrorInfo error)
@@ -358,7 +358,7 @@ namespace LSFramework.Ads.Adapters.Ads.Unity.Max
                 error == null ? (int?)null : (int)error.Code);
         }
 
-        /// <summary>关闭已匹配的插屏会话并由其路由安排补货.</summary>
+        /// <summary>关闭已匹配的插屏会话并由备货流程安排补货.</summary>
         /// <param name="id">关闭的单元 ID.</param>
         /// <param name="info">MAX 返回的广告信息.</param>
         private void OnInterstitialHidden(string id, MaxSdkBase.AdInfo info)

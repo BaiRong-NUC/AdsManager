@@ -4,20 +4,21 @@ using System.Linq;
 using System.Threading.Tasks;
 using LSFramework.Ads.Adapters.Runtime.Statistics;
 using LSFramework.Ads.Contracts;
-using LSFramework.Ads.Decision;
+using LSFramework.Ads.Decision.Model;
 using LSFramework.Ads.Decision.Data;
 using LSFramework.Ads.Flow;
 using LSFramework.Ads.Decision.Features;
-using LSFramework.Ads.Tests.AI.Test.Flow;
 using LSFramework.Ads.Tests.AI.Test.Preload;
+using LSFramework.Ads.Tests.AI.Test.Scheduling;
+using LSFramework.Ads.Tests.AI.Test.Tracking;
 using LSFramework.Ads.Tests.Support;
 using LSFramework.Ads.Tracking;
 using LSFramework.Ads.Tracking.Events;
 using LSFramework.Ads.Tracking.Samples;
 
-namespace LSFramework.Ads.Tests.AI.Test.Routing
+namespace LSFramework.Ads.Tests.AI.Test.Flow
 {
-    internal static class AdPreloadRouterTest
+    internal static class AdPreloadFlowTest
     {
         private const AdFormat Format = AdFormat.REWARDED; // 用激励验证展示和补货.
         private static readonly AdFlowConfig Config = new(["base", "middle", "high"], rewardedBoundaries: [2]); // 两个有效价格区间.
@@ -60,6 +61,52 @@ namespace LSFramework.Ads.Tests.AI.Test.Routing
             TestAssert.That(calls == 3 && loader.Requests.Count == 6 && loader.Requests.Last().AdUnitId == "high", "重复补充已有基准.");
         }
 
+        /// <summary>逐档加载时保留预测来源, 退到基准时只复用基准自己的退避任务.</summary>
+        internal static void LowerAfterFailure()
+        {
+            foreach (var fallback in new[] { false, true })
+            {
+                // 高档失败后应立即改发中档, 重复的高档回调不能再次退档.
+                using var clock = new ManualScheduler();
+                var config = new AdFlowConfig(["base", "middle", "high"], rewardedBoundaries: [2]) { LowerOnLoadFailure = true };
+                var loader = new RecordingAdLoader();
+                var sink = new RecordingAdEventSink();
+                var presenter = new RecordingAdPresenter();
+                using var flow = new AdFlow(config, loader, presenter, (_, _) => true,
+                    _ => Task.FromResult<double?>(7), clock, new AdTracker(sink));
+                flow.PreloadOnSdkReady();
+                flow.OnAdLoadFailed(Format, "high");
+                flow.OnAdLoadFailed(Format, "high");
+                var loads = sink.Events.Where(item => item.EventType == AdEventType.LoadRequested).Select(item => item.Data).ToArray();
+                TestAssert.That(loads.Select(item => item.AdUnitId).SequenceEqual(new[] { "base", "high", "middle" }) &&
+                    loads[0].PredictedEcpm == null && loads[2].PredictedEcpm.Equals(7d) && loads[2].LoadReason == AdLoadReason.LowerTier &&
+                    loads[2].TargetTier == AdTier.High && loads[2].ActualTier == AdTier.Middle && loads[2].LoadId != loads[1].LoadId,
+                    "退档顺序或预测来源错误.");
+
+                // 中档失败时基准仍在途, 只有基准也失败并到达退避时间才可再次发单.
+                if (fallback)
+                {
+                    flow.OnAdLoadFailed(Format, "middle");
+                    flow.OnAdLoadFailed(Format, "base");
+                    TestAssert.That(!flow.TryPreloadRewarded() && loader.Requests.Count == 3, "退至基准重复发单.");
+                    clock.AdvanceBy(TimeSpan.FromSeconds(2));
+                    TestAssert.That(loader.Requests.Count == 4 && loader.Requests.Last().AdUnitId == "base", "基准退避或旧目标取消错误.");
+                }
+                else
+                    flow.OnAdLoaded(Format, "middle");
+
+                // 两条路径都让基准就绪, 核对实际消费的加载批次和本轮首次选档.
+                flow.OnAdLoaded(Format, "base");
+                TestAssert.That(flow.TryShowRewarded("slot", null), "未能使用降档后的库存.");
+                var show = sink.Events.Single(item => item.EventType == AdEventType.ShowSubmitted).Data;
+                var load = sink.Events.Single(item => item.EventType == AdEventType.LoadSucceeded && item.Data.LoadId == show.LoadId).Data;
+                TestAssert.That(show.TargetTier == AdTier.High && show.ActualTier == (fallback ? AdTier.Base : AdTier.Middle) &&
+                    show.IsFallback == fallback && show.DecisionId == loads[1].DecisionId && load.DecisionId == show.DecisionId &&
+                    sink.Events.Single(item => item.EventType == AdEventType.DecisionResolved).Data.TargetAvailable == false,
+                    "实际展示覆盖了原始目标或错误归属兜底.");
+            }
+        }
+
         /// <summary>跨轮和退出后返回的旧结果均不得触发新加载.</summary>
         internal static void StaleResults()
         {
@@ -82,7 +129,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Routing
                     presenter.Requests.Single().OnAdClosed();
                 }
 
-                // 最后返回首轮高价, 不得覆盖次轮中档或已释放的路由.
+                // 最后返回首轮高价, 不得覆盖次轮中档或重新启动已停止的流程.
                 pending.SetResult(10);
                 if (!stop)
                     flow.Dispose();

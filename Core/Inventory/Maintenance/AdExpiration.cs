@@ -27,7 +27,7 @@ namespace LSFramework.Ads.Inventory.Maintenance
         /// <summary>就绪时等待一分钟复核, 失效后排队补货以避开展示选档过程.</summary>
         /// <param name="scheduler">宿主线程调度器.</param>
         /// <param name="unit">持有该任务的库存.</param>
-        /// <param name="callback">到期后由路由复核需求并执行的操作.</param>
+        /// <param name="callback">到期后由库存维护流程复核需求并执行的操作.</param>
         internal void Schedule(IScheduler scheduler, AdUnitInventory unit, Action callback)
         {
             // 前台复核和重复预加载都不能推迟已登记的检查.
@@ -54,10 +54,10 @@ namespace LSFramework.Ads.Inventory.Maintenance
             }
         }
 
-        /// <summary>复核同一批库存, 只有明确失效才释放并通知路由.</summary>
+        /// <summary>复核同一批库存, 只有明确失效才释放并通知维护流程.</summary>
         /// <param name="unit">待复核的单元.</param>
         /// <param name="isReady">平台实时就绪查询.</param>
-        /// <param name="expired">释放库存后通知路由安排补货.</param>
+        /// <param name="expired">释放库存后通知维护流程安排补货.</param>
         /// <returns>查询确认当前库存仍可使用时返回 true.</returns>
         internal bool Check(AdUnitInventory unit, Func<AdFormat, string, bool> isReady, Action<AdLoadContext> expired)
         {

@@ -2,136 +2,254 @@ using System;
 using LSFramework.Ads.Contracts;
 using LSFramework.Ads.Contracts.Loading;
 using LSFramework.Ads.Decision.Data;
-using LSFramework.Ads.Tracking;
+using LSFramework.Ads.Inventory.Loading;
 using LSFramework.Ads.Tracking.Events;
+using LSFramework.Ads.Utils.Logging;
 using LSFramework.Ads.Utils.Scheduling;
 
 namespace LSFramework.Ads.Inventory.Maintenance
 {
-    /// <summary>按格式协调库存复核、重试和补货. 每个单元独立持有自己的任务.</summary>
+    /// <summary>按流程层声明的单元需求复核库存, 重试和补货均在库存内完成.</summary>
     internal sealed class AdInventoryMaintenance
     {
-        private readonly IAdInventoryPolicy _policy; // 重新确认需求并向策略层申请加载.
-        private readonly IScheduler _scheduler; // 未注入时仅支持手动加载和展示前复核.
-        private readonly AdLifecycleEvents _events; // 可选的重试和过期事件入口.
-        internal Func<AdFormat, string, bool> IsReady { private get; set; } // 平台就绪查询.
+        private readonly AdPreloader _loader; // 共享的实际发单入口.
+        private readonly IScheduler _scheduler; // 缺省时仅手动备货.
+        private readonly Func<AdFormat, string, bool> _isReady; // 平台就绪查询.
+        private readonly Func<AdTier, bool> _onFailure; // 开启退档时向流程报告目标失败.
+        private AdTier? _originalTarget; // 首次选档, 不随梯度降低而变化.
+        private double? _predictedEcpm; // 梯度请求使用的原始预测价.
+        private AdUnitInventory _baseline; // 已启动维护的基准单元.
+        private AdUnitInventory _target; // 最近维护的非基准单元.
+        private AdTier? _tier; // 本轮需要的目标, 等待预测时为空.
+        private string _decisionId; // 当前决策的事件标识.
+        private bool? _reported; // 过滤同一目标重复的可用性通知.
 
-        /// <summary>绑定当前格式的策略和共享服务.</summary>
-        /// <param name="policy">查询需求与反馈可用性的接口.</param>
-        /// <param name="scheduler">宿主调度器.</param>
-        /// <param name="events">可选采集入口.</param>
-        internal AdInventoryMaintenance(IAdInventoryPolicy policy, IScheduler scheduler, AdLifecycleEvents events)
+        /// <summary>绑定同一格式共用的加载与维护能力.</summary>
+        /// <param name="loader">实际发单入口.</param>
+        /// <param name="isReady">平台实时查询.</param>
+        /// <param name="scheduler">可选调度器.</param>
+        /// <param name="onFailure">需要切换梯度时的失败通知, 为空时按同档退避.</param>
+        internal AdInventoryMaintenance(AdPreloader loader, Func<AdFormat, string, bool> isReady,
+            IScheduler scheduler, Func<AdTier, bool> onFailure)
         {
-            this._policy = policy;
+            this._loader = loader;
+            this._isReady = isReady ?? throw new ArgumentNullException(nameof(isReady));
             this._scheduler = scheduler;
-            this._events = events;
+            this._onFailure = onFailure;
         }
 
-        /// <summary>换档或退出时撤销单元任务, 保留已加载的缓存.</summary>
-        /// <param name="unit">不再需要维护的单元.</param>
-        internal static void Cancel(AdUnitInventory unit)
+        /// <summary>换轮时暂停旧目标, 确认换档才撤销原单元的等待.</summary>
+        /// <param name="tier">本轮目标.</param>
+        /// <param name="id">已映射的单元 ID.</param>
+        /// <param name="decisionId">本轮标识.</param>
+        /// <param name="originalTarget">首次选档.</param>
+        /// <param name="predictedEcpm">本轮预测价.</param>
+        internal void SetTarget(AdTier? tier, string id, string decisionId, AdTier? originalTarget, double? predictedEcpm)
         {
-            unit?.Expiration.Cancel();
-            unit?.Retry.Reset();
+            this._originalTarget = originalTarget;
+            this._predictedEcpm = predictedEcpm;
+            this._tier = tier;
+            this._decisionId = decisionId;
+            this._reported = null;
+            if (!tier.HasValue || this._target == null)
+                return;
+
+            // 相同单元保留已开始的退避, 已退出的单元仅保留缓存.
+            if (this._target.AdUnitId == id)
+                this._target.Retry.BeginRound();
+            else
+                Cancel(ref this._target);
         }
 
-        /// <summary>检查能否发出新请求, 复用库存时单独反馈可用性.</summary>
-        /// <param name="unit">当前候选单元.</param>
+        /// <summary>先解除单元需求, 再取消可能同步通知接收器的任务.</summary>
+        /// <param name="unit">待解除维护的单元.</param>
+        private static void Cancel(ref AdUnitInventory unit)
+        {
+            var previous = unit;
+            unit = null;
+            previous?.Expiration.Cancel();
+            previous?.Retry.Reset();
+        }
+
+        /// <summary>退出后在途结果不能重新建立任务.</summary>
+        internal void Stop()
+        {
+            this._tier = null;
+            Cancel(ref this._baseline);
+            Cancel(ref this._target);
+        }
+
+        /// <summary>绑定单元并检查是否需要真实发单.</summary>
+        /// <param name="unit">本次需要的库存.</param>
         /// <param name="tier">实际档位.</param>
-        /// <returns>空闲且没有退避或禁用限制时为 true.</returns>
-        internal bool CanLoad(AdUnitInventory unit, AdTier tier)
+        /// <param name="reason">备货原因.</param>
+        /// <returns>是否实际发单.</returns>
+        internal bool Ensure(AdUnitInventory unit, AdTier tier, AdLoadReason reason)
         {
-            // 换回旧目标时复核已停止维护的缓存, 不重复记录加载成功.
+            if (tier == AdTier.Base)
+                this._baseline = unit;
+            else if (tier == this._tier)
+                this._target = unit;
+            else
+                return false;
+            return Request(unit, tier, reason);
+        }
+
+        /// <summary>延迟回调执行时核对单元和档位是否仍在维护.</summary>
+        /// <param name="unit">原库存单元.</param>
+        /// <param name="tier">原档位.</param>
+        /// <returns>当前是否仍有需求.</returns>
+        private bool Needs(AdUnitInventory unit, AdTier tier) => tier == AdTier.Base
+            ? unit == this._baseline : tier == this._tier && unit == this._target;
+
+        /// <summary>主动加载和自动补货共享库存、禁用和退避检查.</summary>
+        /// <param name="unit">待加载的单元.</param>
+        /// <param name="tier">实际档位.</param>
+        /// <param name="reason">请求原因.</param>
+        /// <param name="parent">重试的父请求.</param>
+        /// <returns>是否发起新的平台请求.</returns>
+        private bool Request(AdUnitInventory unit, AdTier tier, AdLoadReason reason, AdLoadContext parent = null)
+        {
+            if (!Needs(unit, tier))
+                return false;
             if (unit.State == AdUnitInventoryState.Ready)
             {
-                if (!unit.Expiration.Pending && this._scheduler != null && IsReady != null)
+                if (!unit.Expiration.Pending && this._scheduler != null)
                     Review(unit, tier);
                 else
-                    this._policy.Report(tier, true, unit.LoadContext);
+                    Report(unit, tier, true, unit.LoadContext);
                 return false;
             }
 
-            // 在途、已占用和退避中的请求不改变决策, 配置禁用才明确反馈失败.
-            if (unit.State != AdUnitInventoryState.Idle)
-                return false;
+            // 已禁用的单元不向平台重复发单, 启用退档时允许继续选择较低档位.
             if (unit.Retry.Disabled)
-                this._policy.Report(tier, false, null);
-            return !unit.Retry.Blocked;
+            {
+                Report(unit, tier, false, null);
+                if (tier != AdTier.Base && Needs(unit, tier))
+                    return this._onFailure?.Invoke(tier) == true;
+                return false;
+            }
+            if (unit.State != AdUnitInventoryState.Idle || unit.Retry.Blocked)
+                return false;
+
+            // 固定真实请求的来源, 后续换轮不会修改该请求的归属.
+            if (tier == this._tier)
+                this._reported = null;
+            var plan = new AdLoadPlan(reason, this._decisionId, this._originalTarget, tier, parent,
+                tier == AdTier.Base ? null : this._predictedEcpm);
+            try
+            {
+                return this._loader.TryPreload(unit, plan, result => Complete(unit, tier, result));
+            }
+            catch (Exception exception)
+            {
+                AdsLog.Warn($"单元加载中断, format={unit.Format}, id={unit.AdUnitId}, 继续检查其他库存. {exception}");
+                return false;
+            }
         }
 
-        /// <summary>仅为仍有需求的单元登记过期复核或加载重试.</summary>
-        /// <param name="unit">实际加载的单元.</param>
-        /// <param name="tier">实际档位.</param>
-        /// <param name="result">真实加载的终态.</param>
-        internal void OnLoadCompleted(AdUnitInventory unit, AdTier tier, AdLoadResult result)
+        /// <summary>成功维护过期检查, 失败选择同档重试或通知流程切换目标.</summary>
+        /// <param name="unit">已更新状态的单元.</param>
+        /// <param name="tier">实际加载档位.</param>
+        /// <param name="result">本次唯一终态.</param>
+        private void Complete(AdUnitInventory unit, AdTier tier, AdLoadResult result)
         {
-            if (this._scheduler == null || !this._policy.Needs(tier))
+            if (!Needs(unit, tier))
                 return;
-
-            // 成功后定时检查, 可恢复失败则交给单元自己的退避计数器.
+            var lower = !result.Success && tier != AdTier.Base && this._onFailure != null;
             if (result.Success)
                 ScheduleReview(unit, tier);
-            else if (result.CanRetry)
-                unit.Retry.Schedule(this._scheduler, unit, tier == AdTier.Base, result.Source, this._events,
-                    () => this._policy.Request(tier, AdLoadReason.Retry, result.Source));
+            else if (!lower && result.CanRetry && this._scheduler != null)
+                unit.Retry.Schedule(this._scheduler, unit, tier == AdTier.Base, result.Source, this._loader.Events,
+                    () => Request(unit, tier, AdLoadReason.Retry, result.Source));
+
+            // 先记录失败单元, 再允许同步加载下一档.
+            Report(unit, tier, result.Success, result.Source);
+            if (lower && Needs(unit, tier))
+                this._onFailure(tier);
         }
 
-        /// <summary>为仍有需求的就绪单元安排下一次检查.</summary>
-        /// <param name="unit">待维护单元.</param>
-        /// <param name="tier">实际档位.</param>
+        /// <summary>复核所有仍有需求的就绪库存.</summary>
+        internal void ReviewInventory()
+        {
+            if (this._baseline != null)
+                Review(this._baseline, AdTier.Base);
+            if (this._target != null && this._tier.HasValue)
+                Review(this._target, this._tier.Value);
+        }
+
+        /// <summary>为仍有需求的库存安排下一次复核.</summary>
+        /// <param name="unit">已就绪单元.</param>
+        /// <param name="tier">对应档位.</param>
         private void ScheduleReview(AdUnitInventory unit, AdTier tier)
         {
-            if (IsReady != null && unit.State == AdUnitInventoryState.Ready && this._policy.Needs(tier))
+            if (this._scheduler != null && unit.State == AdUnitInventoryState.Ready && Needs(unit, tier))
                 unit.Expiration.Schedule(this._scheduler, unit, () => Review(unit, tier));
         }
 
-        /// <summary>定时、恢复前台或重新启用库存时复核, 查询异常后保留下一次检查.</summary>
-        /// <param name="unit">已存在的库存.</param>
-        /// <param name="tier">实际档位.</param>
-        internal void Review(AdUnitInventory unit, AdTier tier)
+        /// <summary>查询异常时保留库存并继续定时检查.</summary>
+        /// <param name="unit">原库存单元.</param>
+        /// <param name="tier">对应档位.</param>
+        private void Review(AdUnitInventory unit, AdTier tier)
         {
-            if (this._scheduler == null || IsReady == null || !this._policy.Needs(tier) || unit.State != AdUnitInventoryState.Ready)
+            if (this._scheduler == null || !Needs(unit, tier) || unit.State != AdUnitInventoryState.Ready)
                 return;
-
-            // 失效时 Check 已排队补货, 查询异常时仍为 Ready 但不能确认本轮成功.
-            var ready = Check(unit, tier, IsReady);
+            var ready = Check(unit, tier);
             ScheduleReview(unit, tier);
             if (ready)
-                this._policy.Report(tier, true, unit.LoadContext);
+                Report(unit, tier, true, unit.LoadContext);
         }
 
-        /// <summary>展示前与定时复核使用相同的失效处理.</summary>
+        /// <summary>展示前仅复核指定单元, 占用顺序由流程层决定.</summary>
+        /// <param name="unit">候选库存.</param>
+        /// <param name="tier">候选档位.</param>
+        /// <returns>是否取得占用权.</returns>
+        internal bool TryReserve(AdUnitInventory unit, AdTier tier)
+        {
+            if (!Check(unit, tier) || !unit.TryReserve())
+                return false;
+            Report(unit, tier, true, unit.LoadContext);
+            return true;
+        }
+
+        /// <summary>复核和展示共享相同的失效处理.</summary>
         /// <param name="unit">待检查单元.</param>
         /// <param name="tier">实际档位.</param>
-        /// <param name="isReady">本次平台就绪查询.</param>
-        /// <returns>平台确认该库存仍有效时为 true.</returns>
-        internal bool Check(AdUnitInventory unit, AdTier tier, Func<AdFormat, string, bool> isReady)
+        /// <returns>平台是否确认可用.</returns>
+        private bool Check(AdUnitInventory unit, AdTier tier)
         {
-            return unit.Expiration.Check(unit, isReady, source =>
+            return unit.Expiration.Check(unit, this._isReady, source =>
             {
-                // 失效同时关联原库存和当前决策, 新的补货不继承旧请求 ID.
-                if (source != null && this._policy.Needs(tier))
-                    this._events?.InventoryExpired(source, this._policy.DecisionId, this._policy.Target);
+                if (source != null && Needs(unit, tier))
+                    this._loader.Events?.InventoryExpired(source, this._decisionId, this._originalTarget);
                 ScheduleRefill(unit, tier, AdLoadReason.Expired);
             });
         }
 
-        /// <summary>过期和展示失败共用异步补货, 实际发单前再次核对需求.</summary>
+        /// <summary>过期和展示失败后异步补货, 到期再次检查需求.</summary>
         /// <param name="unit">已释放的单元.</param>
         /// <param name="tier">实际档位.</param>
         /// <param name="reason">补货原因.</param>
         internal void ScheduleRefill(AdUnitInventory unit, AdTier tier, AdLoadReason reason)
         {
-            if (this._scheduler == null || !this._policy.Needs(tier) || unit.State != AdUnitInventoryState.Idle || unit.Retry.Blocked)
+            if (this._scheduler == null || !Needs(unit, tier) || unit.State != AdUnitInventoryState.Idle || unit.Retry.Blocked)
                 return;
+            if (tier == this._tier)
+                this._reported = null;
+            unit.Expiration.Schedule(this._scheduler, unit, () => Request(unit, tier, reason));
+        }
 
-            // 失效只清除原可用结果, 不计为加载失败. 抢先手动加载会撤销此任务.
-            this._policy.Report(tier, null, null);
-            unit.Expiration.Schedule(this._scheduler, unit, () =>
-            {
-                if (unit.State == AdUnitInventoryState.Idle)
-                    this._policy.Request(tier, reason, null);
-            });
+        /// <summary>只记录本轮目标的可用性变化.</summary>
+        /// <param name="unit">实际单元.</param>
+        /// <param name="tier">实际档位.</param>
+        /// <param name="available">当前可用性.</param>
+        /// <param name="source">库存的原请求.</param>
+        private void Report(AdUnitInventory unit, AdTier tier, bool available, AdLoadContext source)
+        {
+            if (tier != this._originalTarget || tier != this._tier || this._reported == available)
+                return;
+            this._reported = available;
+            this._loader.Events?.Decision(unit.Format, this._decisionId, tier, available, source);
         }
     }
 }

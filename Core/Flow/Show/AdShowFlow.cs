@@ -1,7 +1,8 @@
 using System;
 using LSFramework.Ads.Contracts;
+using LSFramework.Ads.Decision.Data;
 using LSFramework.Ads.Inventory;
-using LSFramework.Ads.Inventory.Reservation;
+using LSFramework.Ads.Flow.Preload;
 using LSFramework.Ads.Tracking;
 using LSFramework.Ads.Tracking.Events;
 using LSFramework.Ads.Utils.Logging;
@@ -40,7 +41,7 @@ namespace LSFramework.Ads.Flow.Show
         /// <param name="onClose">请求被拦截、广告关闭或展示失败时执行一次, 可为空.</param>
         /// <returns>平台 Show 正常返回时为 true, 被拦截或调用失败时为 false.</returns>
         public bool TryShow(
-            AdShowReservation reservation,
+            AdPreloadFlow reservation,
             string placement,
             Action onReward = null,
             Action onClose = null)
@@ -49,8 +50,8 @@ namespace LSFramework.Ads.Flow.Show
             if (IsFullScreenBusy)
             {
                 if (reservation != null)
-                    this._events?.Request(reservation.Format, placement, reservation.PreloadRouter.DecisionId,
-                        reservation.PreloadRouter.Target).Reject(AdRejectReason.FullScreenBusy);
+                    this._events?.Request(reservation.Format, placement, reservation.DecisionId,
+                        reservation.OriginalTarget).Reject(AdRejectReason.FullScreenBusy);
                 AdShowSession.NotifyClosed(onClose, placement);
                 return false;
             }
@@ -68,14 +69,15 @@ namespace LSFramework.Ads.Flow.Show
 
             // 查询 SDK 就绪状态也可能同步重入. 选档期间先拦住其他入口, 两档都不可用时立即放行下次请求.
             // 将点击时的决策绑定到本次会话. 后续平台查询或占用可能推进下一轮.
-            var selected = reservation.PreloadRouter.Target;
+            var selected = reservation.OriginalTarget;
+            AdTier actual;
             AdShowOpportunity opportunity;
             AdUnitInventory unit;
             this._isReserving = true;
             try
             {
-                opportunity = this._events?.Request(reservation.Format, placement, reservation.PreloadRouter.DecisionId, selected);
-                reservation.TryReserveForShow(out unit);
+                opportunity = this._events?.Request(reservation.Format, placement, reservation.DecisionId, selected);
+                reservation.TryReserveForShow(out unit, out actual);
             }
             finally
             {
@@ -91,7 +93,7 @@ namespace LSFramework.Ads.Flow.Show
             }
 
             // 在同一调度线程上先绑定实际单元再调用平台, 同步和迟到事件都由原会话处理.
-            var session = new AdShowSession(unit, placement, onReward, onClose, reservation.PreloadRouter, selected, opportunity);
+            var session = new AdShowSession(unit, placement, onReward, onClose, reservation, selected, actual, opportunity);
             this._currentShow = session;
             session.RecordSubmission();
             try

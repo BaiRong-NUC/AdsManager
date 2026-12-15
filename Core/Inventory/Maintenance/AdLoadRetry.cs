@@ -49,7 +49,7 @@ namespace LSFramework.Ads.Inventory.Maintenance
             this._exhausted = false;
         }
 
-        /// <summary>仅在确认加载失败后登记一次退避, 到期交回路由核实需求.</summary>
+        /// <summary>仅在确认加载失败后登记一次退避, 到期交回库存维护流程核实需求.</summary>
         /// <param name="scheduler">宿主提供的可取消调度器.</param>
         /// <param name="unit">失败的实际单元, 用于日志定位.</param>
         /// <param name="isBase">基准档持续补货, 其他档位每轮限制两次自动重试.</param>

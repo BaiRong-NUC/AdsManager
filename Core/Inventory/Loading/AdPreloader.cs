@@ -2,7 +2,6 @@ using System;
 using System.Diagnostics;
 using LSFramework.Ads.Contracts;
 using LSFramework.Ads.Contracts.Loading;
-using LSFramework.Ads.Inventory.Maintenance;
 using LSFramework.Ads.Tracking;
 using LSFramework.Ads.Tracking.Events;
 using LSFramework.Ads.Utils.Logging;
@@ -50,17 +49,15 @@ namespace LSFramework.Ads.Inventory.Loading
         public bool TryPreload(AdFormat format, string adUnitId)
         {
             // 单独请求一个单元时, 平台报告失败后只释放库存.
-            return TryPreload(this._inventory.GetOrCreate(format, adUnitId), new AdLoadPlan(AdLoadReason.Preload), null, null);
+            return TryPreload(this._inventory.GetOrCreate(format, adUnitId), new AdLoadPlan(AdLoadReason.Preload), null);
         }
 
         /// <summary>发起单元预加载, 并为此次实际发出的请求登记失败处理.</summary>
         /// <param name="unit">本次请求的实际库存单元.</param>
-        /// <param name="plan">路由提交的加载计划, 包括重试来源.</param>
-        /// <param name="maintenance">当前格式的维护入口, 直接加载时为空.</param>
+        /// <param name="plan">本次加载计划, 包括重试来源.</param>
         /// <param name="completed">结束后报告成功或失败及原因, 仅对本次受理的请求调用.</param>
         /// <returns>本次已向平台发出请求时返回 true, 已有库存阻止请求时返回 false.</returns>
-        internal bool TryPreload(AdUnitInventory unit, AdLoadPlan plan,
-            AdInventoryMaintenance maintenance, Action<AdLoadResult> completed)
+        internal bool TryPreload(AdUnitInventory unit, AdLoadPlan plan, Action<AdLoadResult> completed)
         {
             // 先在共享库存中取得加载资格. 同一单元再次进入这里时会看到已有状态, 避免多发平台请求.
             if (!unit.TryBeginLoad())
@@ -75,18 +72,7 @@ namespace LSFramework.Ads.Inventory.Loading
                 loadId = Guid.NewGuid().ToString("N");
             var source = new AdLoadContext(unit.Format, unit.AdUnitId, plan, loadId, this._elapsed());
             unit.LoadContext = source;
-            if (maintenance != null && plan.Actual.HasValue)
-            {
-                // 先登记任务, 再回传决策. 若同步换档, 路由可以撤销刚登记的等待.
-                var tier = plan.Actual.Value;
-                unit.LoadCompleted = result =>
-                {
-                    maintenance.OnLoadCompleted(unit, tier, result);
-                    completed?.Invoke(result);
-                };
-            }
-            else
-                unit.LoadCompleted = completed;
+            unit.LoadCompleted = completed;
             Events?.LoadRequested(source);
 
             // 调用平台前单元已进入 Loading, 即使适配器在 Load 内同步回调, 也能找到这次在途请求.

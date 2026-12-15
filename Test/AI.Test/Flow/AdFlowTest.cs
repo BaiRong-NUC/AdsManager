@@ -23,7 +23,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Flow
             TestAssert.That(closes == 2 && rewards == 0 && loader.Requests.Count == 0 && presenter.Requests.Count == 0,
                 "停用期间应仅收到各自的关闭回调.");
 
-            // 只配置插屏. 修改调用方数组后采用决策中档, 路由仍使用配置时的 ID 并合并跨档重复请求.
+            // 只配置插屏. 修改调用方数组后采用决策中档, 仍使用配置时的 ID 并合并跨档重复请求.
             var ids = new[] { "base", "middle", "high" };
             var flow = new AdFlow(new AdFlowConfig(interstitialIds: ids, interstitialBoundaries: new[] { 2d }),
                 loader, presenter, (_, _) => true, TestPrices.First);

@@ -1,22 +1,23 @@
 using System;
 using System.Collections.Generic;
 using LSFramework.Ads.Contracts;
+using LSFramework.Ads.Decision.Data;
 using LSFramework.Ads.Utils.Logging;
 
-namespace LSFramework.Ads.Routing
+namespace LSFramework.Ads.Decision.Configuration
 {
     /// <summary>同一格式的预加载和展示占用共用的单元配置.</summary>
-    public sealed class AdUnitRoute
+    public sealed class AdUnitConfig
     {
-        public AdFormat Format { get; }
-        public IReadOnlyList<string> AdUnitIds { get; }
+        public AdFormat Format { get; } // 当前配置所属格式.
+        public IReadOnlyList<string> AdUnitIds { get; } // 基准在前, 其后按价格升序排列.
         internal IReadOnlyList<double> PriceBoundaries { get; } // 非基准梯度之间的 eCPM 分界, 空引用表示停用预测.
 
         /// <summary>为启用的格式绑定按档位排列的广告单元.</summary>
         /// <param name="format">各档所属的广告格式.</param>
         /// <param name="adUnitIds">从基准到最高档排列的单元 ID.</param>
         /// <param name="priceBoundaries">依次为第二个及以后价格梯度的美元 eCPM 下界.</param>
-        public AdUnitRoute(
+        public AdUnitConfig(
             AdFormat format,
             string[] adUnitIds, double[] priceBoundaries = null)
         {
@@ -61,5 +62,10 @@ namespace LSFramework.Ads.Routing
             }
             PriceBoundaries = Array.AsReadOnly((double[])boundaries.Clone());
         }
+
+        /// <summary>把已选定的有效档位转换为本格式的广告单元.</summary>
+        /// <param name="tier">从基准开始编号的档位.</param>
+        /// <returns>配置冻结时的单元 ID.</returns>
+        internal string UnitId(AdTier tier) => AdUnitIds[(int)tier - 1];
     }
 }

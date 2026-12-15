@@ -3,7 +3,6 @@ using LSFramework.Ads.Tests.AI.Test.Flow;
 using LSFramework.Ads.Tests.AI.Test.Unity;
 using LSFramework.Ads.Tests.AI.Test.Inventory;
 using LSFramework.Ads.Tests.AI.Test.Preload;
-using LSFramework.Ads.Tests.AI.Test.Routing;
 using LSFramework.Ads.Tests.AI.Test.Scheduling;
 using LSFramework.Ads.Tests.AI.Test.Tracking;
 using LSFramework.Ads.Tests.AI.Test.Statistics;
@@ -69,11 +68,12 @@ namespace LSFramework.Ads.Tests
             Run("前台复核", AdExpirationTest.ForegroundAndExit);
 
             // 真实目标结果决定下一轮, 候选本身不会向平台发请求.
-            Run("每轮只预测一次", AdPreloadRouterTest.OncePerRound);
-            Run("迟到预测与退出", AdPreloadRouterTest.StaleResults);
-            Run("十梯度价格分界", AdPreloadRouterTest.Bands);
-            Run("异常回退基准", AdPreloadRouterTest.InvalidPrediction);
-            Run("特征与历史恢复", AdPreloadRouterTest.RestoreLocalHistory);
+            Run("每轮只预测一次", AdPreloadFlowTest.OncePerRound);
+            Run("退档和基准兜底归因", AdPreloadFlowTest.LowerAfterFailure);
+            Run("迟到预测与退出", AdPreloadFlowTest.StaleResults);
+            Run("十梯度价格分界", AdPreloadFlowTest.Bands);
+            Run("异常回退基准", AdPreloadFlowTest.InvalidPrediction);
+            Run("特征与历史恢复", AdPreloadFlowTest.RestoreLocalHistory);
             Run("旧统计存档迁移", AdStatisticsTest.Legacy);
 
             // 模拟玩家点击时的选档、平台复核和重复占用, 核对实际交给展示流程的 ID.

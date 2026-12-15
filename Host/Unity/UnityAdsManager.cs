@@ -11,7 +11,7 @@ using LSFramework.Ads.Utils.Scheduling;
 using LSFramework.Ads.Adapters.Ads.Simulated;
 #endif
 using LSFramework.Ads.Flow;
-using LSFramework.Ads.Decision;
+using LSFramework.Ads.Decision.Model;
 using LSFramework.Ads.Utils.Logging;
 
 namespace LSFramework.Ads.Host.Unity
@@ -20,6 +20,11 @@ namespace LSFramework.Ads.Host.Unity
     public sealed class AdsConfig
     {
         public AdTierModel Model { get; set; } // 启动前注入的价格预测函数, 缺省时只用基准.
+        public bool LowerOnLoadFailure // 是否替代目标档原有的同档重试.
+        {
+            get => FlowConfig.LowerOnLoadFailure;
+            set => FlowConfig.LowerOnLoadFailure = value;
+        }
         internal AdFlowConfig FlowConfig { get; } // 传给核心的分格式广告单元配置.
         public AdTrackingOptions Tracking { get; } = new AdTrackingOptions(); // 在 Init 前设置本地开关、样本和接收器.
 
@@ -51,7 +56,7 @@ namespace LSFramework.Ads.Host.Unity
         private static AdFlow _pendingFlow; // 从初始化开始持有的流程, 供启动失败或退出时清理.
 #endif
 
-        /// <summary>在 Init 前保存游戏配置, 初始化后继续使用该次运行绑定的路由.</summary>
+        /// <summary>在 Init 前保存游戏配置, 初始化后继续使用该次运行绑定的备货流程.</summary>
         /// <param name="config">游戏提供的广告单元配置.</param>
         public static void Configure(AdsConfig config)
         {
@@ -242,7 +247,7 @@ namespace LSFramework.Ads.Host.Unity
             _scheduler?.Dispose();
             _scheduler = null;
 
-            // 停止路由后再解绑平台回调.
+            // 停止备货后再解绑平台回调.
             _pendingFlow?.Dispose();
             _pendingFlow = null;
             _platform?.Dispose();
