@@ -7,7 +7,7 @@ using LSFramework.Ads.Contracts;
 using LSFramework.Ads.Decision;
 using LSFramework.Ads.Decision.Data;
 using LSFramework.Ads.Flow;
-using LSFramework.Ads.Statistics;
+using LSFramework.Ads.Decision.Features;
 using LSFramework.Ads.Tests.AI.Test.Flow;
 using LSFramework.Ads.Tests.AI.Test.Preload;
 using LSFramework.Ads.Tests.Support;

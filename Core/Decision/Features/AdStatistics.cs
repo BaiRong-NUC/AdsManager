@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Runtime.Serialization;
 using LSFramework.Ads.Tracking.Events;
 
-namespace LSFramework.Ads.Statistics
+namespace LSFramework.Ads.Decision.Features
 {
     /// <summary>仅关联平台提交、展示确认与有效收益, 允许收益早到或迟到.</summary>
     [DataContract]

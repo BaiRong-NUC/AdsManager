@@ -6,7 +6,7 @@ using LSFramework.Ads.Contracts;
 using LSFramework.Ads.Contracts.Statistics;
 using LSFramework.Ads.Utils.Logging;
 
-namespace LSFramework.Ads.Statistics.Persistence
+namespace LSFramework.Ads.Decision.Features.Persistence
 {
     /// <summary>按格式合并变更, 写盘期间不持有统计锁.</summary>
     internal sealed class AdStatisticsPersistence : IDisposable

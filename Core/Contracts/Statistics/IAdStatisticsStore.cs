@@ -1,4 +1,4 @@
-using LSFramework.Ads.Statistics;
+using LSFramework.Ads.Decision.Features;
 
 namespace LSFramework.Ads.Contracts.Statistics
 {

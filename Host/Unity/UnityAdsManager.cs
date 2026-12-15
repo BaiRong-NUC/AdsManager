@@ -1,7 +1,7 @@
 using System;
 using System.Threading;
 using LSFramework.Ads.Contracts.Statistics;
-using LSFramework.Ads.Statistics;
+using LSFramework.Ads.Decision.Features;
 using LSFramework.Ads.Adapters.Runtime.Tracking.Local;
 using LSFramework.Ads.Host.Unity.Tracking;
 #if UNITY_5_3_OR_NEWER

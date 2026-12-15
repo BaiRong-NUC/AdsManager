@@ -1,7 +1,7 @@
 using System;
 using System.Linq;
 using LSFramework.Ads.Contracts;
-using LSFramework.Ads.Statistics;
+using LSFramework.Ads.Decision.Features;
 using LSFramework.Ads.Tracking.Samples;
 
 namespace LSFramework.Ads.Decision.Data

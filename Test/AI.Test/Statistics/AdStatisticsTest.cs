@@ -6,7 +6,7 @@ using System.Threading;
 using LSFramework.Ads.Adapters.Runtime.Statistics;
 using LSFramework.Ads.Contracts;
 using LSFramework.Ads.Contracts.Statistics;
-using LSFramework.Ads.Statistics;
+using LSFramework.Ads.Decision.Features;
 using LSFramework.Ads.Tests.Support;
 using LSFramework.Ads.Tracking;
 using LSFramework.Ads.Tracking.Events;

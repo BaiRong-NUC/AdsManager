@@ -2,11 +2,11 @@ using System;
 using System.Collections.Generic;
 using LSFramework.Ads.Contracts;
 using LSFramework.Ads.Contracts.Statistics;
-using LSFramework.Ads.Statistics.Persistence;
+using LSFramework.Ads.Decision.Features.Persistence;
 using LSFramework.Ads.Tracking.Events;
 using LSFramework.Ads.Utils.Logging;
 
-namespace LSFramework.Ads.Statistics
+namespace LSFramework.Ads.Decision.Features
 {
     /// <summary>与 JSONL 和远程接收器并列的本地增量统计入口.</summary>
     public sealed class AdStatisticsSink : IAdEventSink, IAdStatisticsReader, IDisposable

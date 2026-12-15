@@ -3,7 +3,7 @@ using System.Linq;
 using System.Runtime.Serialization;
 using LSFramework.Ads.Contracts;
 
-namespace LSFramework.Ads.Statistics
+namespace LSFramework.Ads.Decision.Features
 {
     /// <summary>单格式推理摘要, 只持久化跨会话需要的值.</summary>
     [DataContract]
