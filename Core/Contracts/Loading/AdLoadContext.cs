@@ -4,7 +4,7 @@ using LSFramework.Ads.Tracking.Events;
 
 namespace LSFramework.Ads.Contracts.Loading
 {
-    /// <summary>路由提交的加载意图, 尚未取得库存加载权, 不分配请求 ID.</summary>
+    /// <summary>取得库存加载权前的备货意图, 不分配请求 ID.</summary>
     internal readonly struct AdLoadPlan
     {
         internal string DecisionId { get; } // 请求所属决策, 异步推理期间允许为空.
@@ -13,30 +13,35 @@ namespace LSFramework.Ads.Contracts.Loading
         internal AdLoadReason Reason { get; } // 触发备货的来源.
         internal AdLoadContext Parent { get; } // 自动重试前的失败请求, 仅发单时读取.
 
-        /// <summary>固定发单前的路由选择, 直接按单元预加载时可省略决策字段.</summary>
+        internal double? PredictedEcpm { get; } // 预测梯度的原始价格, 基准为空.
+
+        /// <summary>固定发单前的单元选择, 直接按单元预加载时可省略决策字段.</summary>
         /// <param name="reason">备货原因.</param>
         /// <param name="decisionId">已采用的决策标识.</param>
         /// <param name="target">目标档位.</param>
         /// <param name="actual">单元对应的实际档位.</param>
         /// <param name="parent">本次重试对应的原始失败请求.</param>
+        /// <param name="predictedEcpm">梯度预测价, 美元每千次展示.</param>
         internal AdLoadPlan(AdLoadReason reason, string decisionId = null, AdTier? target = null,
-            AdTier? actual = null, AdLoadContext parent = null)
+            AdTier? actual = null, AdLoadContext parent = null, double? predictedEcpm = null)
         {
             Reason = reason;
             DecisionId = decisionId;
             Target = target;
             Actual = actual;
             Parent = parent;
+            PredictedEcpm = predictedEcpm;
         }
     }
 
-    /// <summary>一次真实加载的来源快照, 不引用库存、路由或上一次请求对象.</summary>
+    /// <summary>一次真实加载的来源快照, 不引用库存、流程或上一次请求对象.</summary>
     internal sealed class AdLoadContext
     {
         internal AdFormat Format { get; } // 本次请求的广告格式.
         internal string AdUnitId { get; } // 实际请求的广告单元.
         internal string DecisionId { get; } // 发单时的正式决策, 尚未采用时为空.
         internal AdTier? TargetTier { get; } // 发单时的目标档位.
+        internal double? PredictedEcpm { get; } // 发单时记录的预测价.
         internal AdTier? ActualTier { get; } // 实际加载档位, 直接按 ID 加载时未知.
         internal AdLoadReason LoadReason { get; } // 触发本次加载的业务原因.
         internal string LoadId { get; } // 已取得加载权的请求标识.
@@ -48,7 +53,7 @@ namespace LSFramework.Ads.Contracts.Loading
         /// <summary>取得加载资格后固定当时的决策与重试来源.</summary>
         /// <param name="format">请求格式.</param>
         /// <param name="adUnitId">实际单元 ID.</param>
-        /// <param name="plan">路由计划, 只复制必要字段.</param>
+        /// <param name="plan">备货计划, 只复制必要字段.</param>
         /// <param name="loadId">采集或平台请求关联需要的唯一 ID.</param>
         /// <param name="startedAt">本次加载的起始时刻.</param>
         internal AdLoadContext(AdFormat format, string adUnitId, AdLoadPlan plan, string loadId, TimeSpan startedAt)
@@ -57,6 +62,7 @@ namespace LSFramework.Ads.Contracts.Loading
             AdUnitId = adUnitId;
             DecisionId = plan.DecisionId;
             TargetTier = plan.Target;
+            PredictedEcpm = plan.PredictedEcpm;
             ActualTier = plan.Actual;
             LoadReason = plan.Reason;
 

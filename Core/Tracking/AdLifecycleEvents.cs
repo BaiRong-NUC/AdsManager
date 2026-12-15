@@ -151,6 +151,7 @@ namespace LSFramework.Ads.Tracking
                 AdUnitId = source.AdUnitId,
                 ActualTier = source.ActualTier,
                 TargetTier = source.TargetTier,
+                PredictedEcpm = source.PredictedEcpm,
                 LoadReason = source.LoadReason,
                 RetryCount = source.RetryCount
             };

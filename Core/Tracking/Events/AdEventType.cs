@@ -31,7 +31,8 @@ namespace LSFramework.Ads.Tracking.Events
         Closed, // 正常关闭后补货.
         Expired, // 库存过期后补货.
         DisplayFailed, // 展示失败后补货.
-        Retry // 加载失败后重试.
+        Retry, // 加载失败后重试.
+        LowerTier // 当前预测轮次尝试更低的价格梯度.
     }
 
     /// <summary>展示请求未提交平台的原因.</summary>
