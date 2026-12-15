@@ -1,0 +1,29 @@
+# Inventory · 库存、重试与过期
+
+[架构总览](../Analyzes/广告SDK代码分层.md) · [AdUnitInventory](../../Core/Inventory/AdUnitInventory.cs) · [AdPreloader](../../Core/Inventory/Loading/AdPreloader.cs) · [AdShowReservation](../../Core/Inventory/Reservation/AdShowReservation.cs)
+
+**输入**：格式、实际单元 ID、加载计划、平台就绪状态和回调。**输出**：真实加载结果、一次展示占用，或可取消的补货任务。库存按格式和单元管理，不按业务版位重复创建。
+
+```mermaid
+stateDiagram-v2
+    [*] --> Idle
+    Idle --> Loading: 仍需备货且允许发单
+    Loading --> Ready: 加载成功
+    Loading --> Idle: 加载失败或调用异常
+    Ready --> Reserved: 展示前复核通过并占用
+    Ready --> Idle: 确认失效
+    Reserved --> Idle: 正常关闭或展示失败
+```
+
+**`Idle` 不一定可以发单**。退避、禁用、本轮额度耗尽是额外限制。`Loading` 复用在途请求，`Ready` 复用已有库存，`Reserved` 等会话结束。复用不会生成新加载 ID。
+
+## 谁负责再次加载
+
+| 触发 | 执行逻辑 | 终止条件 |
+| --- | --- | --- |
+| [加载失败](../../Core/Inventory/Maintenance/AdLoadRetry.cs) | 可重试失败第 n 次等待 `2^min(n,6)` 秒，即 2、4、8、16、32、64 秒，之后保持 64 秒 | 非基准目标每轮最多自动重试两次，基准仍有需求时继续。配置被明确禁用后本次运行不再请求 |
+| [过期复核](../../Core/Inventory/Maintenance/AdExpiration.cs) | 每分钟复核就绪库存；回前台和展示前也会检查 | 仅确认失效才释放。1 分钟是检查周期，不是广告有效期 |
+| [展示失败](../../Core/Inventory/Maintenance/AdInventoryMaintenance.cs) | 释放实际占用后异步检查该单元；加载再失败才走退避 | 已换档、已停止或已有可复用库存时不重复发单 |
+| 正常关闭 | 由 [Routing](Routing.md) 按下一轮计划检查缺口 | 不为已退出的旧目标无条件补货 |
+
+重试到期先解除等待，再核实需求。成功后清除退避。自动重试有新的 `LoadId`，`ParentLoadId` 指向上次失败；过期后的新备货不是原失败的重试。只有支持回传请求标识的平台才能严格校验每次加载归属，详见 [Ads](Ads.md)。
