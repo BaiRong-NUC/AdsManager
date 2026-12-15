@@ -42,14 +42,14 @@ namespace LSFramework.Ads.Inventory.Reservation
             var target = PreloadRouter.Target;
             if (target.HasValue && (int)target.Value > 1 && TryReserveUnit(target.Value, out unit))
             {
-                // 直接加载的就绪库存也可命中成功分支, 保留其原加载统计.
-                PreloadRouter.Decision.ReportAvailability(target.Value, true, unit.LoadContext);
+                // 直接加载的库存也要关联原请求.
+                PreloadRouter.Report(target.Value, true, unit.LoadContext);
                 return true;
             }
             var reserved = TryReserveUnit(AdTier.Base, out unit);
             if (reserved && target == AdTier.Base)
             {
-                PreloadRouter.Decision.ReportAvailability(AdTier.Base, true, unit.LoadContext);
+                PreloadRouter.Report(AdTier.Base, true, unit.LoadContext);
             }
             return reserved;
         }

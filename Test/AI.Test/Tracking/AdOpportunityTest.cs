@@ -21,7 +21,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
             var presenter = new RecordingAdPresenter();
             using var clock = new ManualScheduler();
             using var flow = new AdFlow(new AdFlowConfig(new[] { "base", "target" }), new RecordingAdLoader(),
-                presenter, (_, _) => true, scheduler: clock, tracker: new AdTracker(sink));
+                presenter, (_, _) => true, TestPrices.First, scheduler: clock, tracker: new AdTracker(sink));
             flow.PreloadOnSdkReady();
             flow.TryShowRewarded("empty", null);
             flow.TryShowInterstitial("disabled");
@@ -53,8 +53,8 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
             var candidates = offer.Data.Sample?.Candidates ?? throw new InvalidOperationException("缺少机会库存.");
             TestAssert.That(candidates[0].State == "Ready" && candidates[1].IsRetrying && candidates[1].FloorUsd == null,
                 "展示前库存、退避或未知底价未保留.");
-            TestAssert.That(events.Last(item => item.EventType == AdEventType.DecisionSelected).Data.PredictionInput?.AssumedAvailable == false,
-                "失败预推分支未绑定到正式采用的决策.");
+            TestAssert.That(events.Last(item => item.EventType == AdEventType.DecisionSelected).Data.PredictedEcpm.Equals(1d),
+                "新一轮应使用实际预测价格.");
             TestAssert.That(events.Where(item => item.EventType == AdEventType.ShowRequested)
                 .Select(item => item.Data.ShowId).Distinct().Count() == 5, "机会分母错误.");
             TestAssert.That(events.Where(item => item.EventType == AdEventType.ShowRejected)

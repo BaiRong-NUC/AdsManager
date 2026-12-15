@@ -29,8 +29,7 @@ namespace LSFramework.Ads.Flow
         /// <param name="loader">按格式和单元 ID 发起加载的平台接口.</param>
         /// <param name="presenter">接收实际展示会话的平台接口.</param>
         /// <param name="isReady">占用库存前复核平台就绪状态的查询.</param>
-        /// <param name="model">两种格式共用的模型实现, 各自持有独立历史.</param>
-        /// <param name="runtime">设备与持久化历史来源.</param>
+        /// <param name="model">按格式输入预测美元 eCPM, 未设置时只请求基准.</param>
         /// <param name="scheduler">宿主管理的延迟调度器, 未提供时保留手动预加载行为.</param>
         /// <param name="tracker">当前运行周期两种格式共用的可选采集器.</param>
         public AdFlow(
@@ -39,7 +38,6 @@ namespace LSFramework.Ads.Flow
             IAdPresenter presenter,
             Func<AdFormat, string, bool> isReady,
             AdTierModel model = null,
-            IAdDecisionRuntime runtime = null,
             IScheduler scheduler = null,
             AdTracker tracker = null)
         {
@@ -60,13 +58,13 @@ namespace LSFramework.Ads.Flow
             // 各格式独立绑定到共享库存, 仅为启用的格式创建加载和展示入口.
             if (config.RewardedRoute != null)
             {
-                this._rewardedRouter = new AdPreloadRouter(this._preloader, config.RewardedRoute, model, runtime, scheduler, config.Statistics);
+                this._rewardedRouter = new AdPreloadRouter(this._preloader, config.RewardedRoute, model, scheduler, config.Statistics, config.Samples);
                 this._rewardedReservation = this._rewardedRouter.CreateShowReservation(isReady);
             }
 
             if (config.InterstitialRoute != null)
             {
-                this._interstitialRouter = new AdPreloadRouter(this._preloader, config.InterstitialRoute, model, runtime, scheduler, config.Statistics);
+                this._interstitialRouter = new AdPreloadRouter(this._preloader, config.InterstitialRoute, model, scheduler, config.Statistics, config.Samples);
                 this._interstitialReservation = this._interstitialRouter.CreateShowReservation(isReady);
             }
         }

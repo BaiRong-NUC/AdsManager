@@ -14,7 +14,7 @@ using LSFramework.Ads.Utils.Scheduling;
 
 namespace LSFramework.Ads.Routing
 {
-    /// <summary>选择当前需要的基准和目标, 映射单元并向决策层反馈结果.</summary>
+    /// <summary>映射基准与目标, 记录库存可用性, 不驱动额外推理.</summary>
     public sealed class AdPreloadRouter : IAdInventoryPolicy
     {
         private readonly AdPreloader _preloader; // 共享的真实加载入口.
@@ -23,31 +23,33 @@ namespace LSFramework.Ads.Routing
         private bool _ready; // 是否允许异步目标发布后自动补货.
         private AdLoadReason _pendingReason; // 等待异步目标时保留的备货原因.
         private bool _stopped; // 退出后忽略迟到请求与结果.
-        internal AdDecision Decision { get; } // 当前格式独立的选档决策.
+        private bool? _reported; // 本轮已采集的库存可用性, 用于过滤重复复核.
+        private AdDecision Decision { get; } // 当前格式独立的选档决策.
         internal AdInventoryMaintenance Maintenance { get; } // 库存复核与补货入口.
         internal AdTier? Target => Decision.Target; // 当前正式采用的目标档位.
         internal string BaseId => this._route.AdUnitIds[0]; // 基准单元 ID.
         AdTier? IAdInventoryPolicy.Target => Target; // 复核时采用的目标.
-        string IAdInventoryPolicy.DecisionId => Decision.DecisionId; // 复核时采用的决策.
+        internal string DecisionId => Decision.DecisionId; // 展示和库存共用的当前决策标识.
+        string IAdInventoryPolicy.DecisionId => DecisionId; // 复核时采用的决策.
 
         /// <summary>按广告格式组装选档和维护入口, 平台就绪前只进行推理.</summary>
         /// <param name="preloader">共享的预加载器.</param>
         /// <param name="route">档位映射.</param>
         /// <param name="model">选档模型.</param>
-        /// <param name="runtime">设备与历史来源.</param>
+        /// <param name="samples">宿主提供的设备与游戏输入.</param>
         /// <param name="scheduler">未提供时停用自动维护.</param>
         /// <param name="statistics">只传递给决策层的统计读取接口.</param>
         public AdPreloadRouter(AdPreloader preloader, AdUnitRoute route, AdTierModel model = null,
-            IAdDecisionRuntime runtime = null, IScheduler scheduler = null, IAdStatisticsReader statistics = null)
+            IScheduler scheduler = null, IAdStatisticsReader statistics = null, Tracking.Samples.AdSampleSource samples = null)
         {
             this._preloader = preloader ?? throw new ArgumentNullException(nameof(preloader));
             this._route = route ?? throw new ArgumentNullException(nameof(route));
 
             // 预测可能同步发布结果, 先绑定全部依赖.
             Maintenance = new AdInventoryMaintenance(this, scheduler, preloader.Events);
-            Decision = new AdDecision(route.Format, route.AdUnitIds.Count, model ?? new AdTierModel(),
-                runtime, OnTargetChanged, preloader.Events, statistics, BaseId);
-            Decision.Start();
+            Decision = new AdDecision(route.Format, route.PriceBoundaries, model, statistics, samples,
+                preloader.Events, OnTargetChanged);
+            Decision.Advance();
         }
 
         /// <summary>将展示前和定时复核绑定到同一平台查询.</summary>
@@ -96,13 +98,11 @@ namespace LSFramework.Ads.Routing
             if (this._stopped)
                 return;
 
-            // 同步采用时由 OnTargetChanged 备货, 异步等待时取消旧档维护.
+            // 等待期间只补基准, 旧档任务到期会复核需求, 保留未到期的同档退避.
             this._ready = true;
             this._pendingReason = AdLoadReason.Closed;
             Decision.Advance();
             if (!Target.HasValue)
-                ClearTarget();
-            if (!Target.HasValue || Decision.WaitingForOutcome)
                 Ensure(AdTier.Base, AdLoadReason.Closed);
         }
 
@@ -129,6 +129,7 @@ namespace LSFramework.Ads.Routing
         /// <summary>新一轮沿用同一单元时保留等待, 换档时停止旧单元维护.</summary>
         private void OnTargetChanged()
         {
+            this._reported = null;
             if (this._activeTarget != null)
             {
                 if (Target.HasValue && this._route.AdUnitIds[(int)Target.Value - 1] == this._activeTarget.AdUnitId)
@@ -158,10 +159,10 @@ namespace LSFramework.Ads.Routing
             if (!Maintenance.CanLoad(unit, tier))
                 return false;
             if (tier == Target)
-                Decision.BeginTargetRetry();
+                this._reported = null;
 
             // 发单前固定目标, 失败时允许其他单元继续备货.
-            var plan = new AdLoadPlan(reason, Decision.DecisionId, Target, tier, parent);
+            var plan = new AdLoadPlan(reason, DecisionId, Target, tier, parent);
             try
             {
                 return this._preloader.TryPreload(unit, plan, Maintenance, OnLoadCompleted);
@@ -173,13 +174,12 @@ namespace LSFramework.Ads.Routing
             }
         }
 
-        /// <summary>转交真实结果, 异步换轮期间撤销旧目标.</summary>
+        /// <summary>记录当前目标真实结果, 不修改预测.</summary>
         /// <param name="result">本次加载的唯一终态.</param>
         private void OnLoadCompleted(AdLoadResult result)
         {
-            Decision.RecordLoad(result);
-            if (!Target.HasValue)
-                ClearTarget();
+            if (result.Source.ActualTier.HasValue)
+                Report(result.Source.ActualTier.Value, result.Success, result.Source);
         }
 
         /// <summary>回到前台时只复核基准和实际采用的目标.</summary>
@@ -207,9 +207,19 @@ namespace LSFramework.Ads.Routing
         }
 
         /// <inheritdoc/>
-        void IAdInventoryPolicy.Report(AdTier tier, bool? available, AdLoadContext source)
+        void IAdInventoryPolicy.Report(AdTier tier, bool? available, AdLoadContext source) => Report(tier, available, source);
+
+        /// <summary>仅为当前目标记录可用性变化.</summary>
+        /// <param name="tier">被复核的实际档位.</param>
+        /// <param name="available">库存失效时用空值清除去重标记.</param>
+        /// <param name="source">原库存的请求关联.</param>
+        internal void Report(AdTier tier, bool? available, AdLoadContext source)
         {
-            Decision.ReportAvailability(tier, available, source);
+            if (this._stopped || tier != Target || this._reported == available)
+                return;
+            this._reported = available;
+            if (available.HasValue)
+                this._preloader.Events?.Decision(this._route.Format, DecisionId, tier, available, source);
         }
     }
 }

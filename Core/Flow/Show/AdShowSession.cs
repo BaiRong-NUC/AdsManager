@@ -70,7 +70,6 @@ namespace LSFramework.Ads.Flow.Show
             }
             this._displayed = true;
             this._opportunity?.Display();
-            this._preloadRouter.Decision.RecordDisplay(this._selected, this._actual);
             AdsLog.Info($"展示反馈, format={Format}, target={this._selected}, tier={this._actual}, id={AdUnitId}, placement={Placement}.");
         }
 
@@ -86,7 +85,6 @@ namespace LSFramework.Ads.Flow.Show
             }
             this._paid = true;
             this._opportunity?.Pay(usd, network, precision);
-            this._preloadRouter.Decision.RefreshAfterRevenue();
             AdsLog.Info($"展示收益, format={Format}, target={this._selected}, tier={this._actual}, id={AdUnitId}, placement={Placement}, USD={usd}, eCPM={usd * 1000}, network={network}, precision={precision}.");
         }
 

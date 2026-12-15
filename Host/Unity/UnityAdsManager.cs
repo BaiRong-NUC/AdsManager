@@ -6,12 +6,12 @@ using LSFramework.Ads.Adapters.Runtime.Tracking.Local;
 using LSFramework.Ads.Host.Unity.Tracking;
 #if UNITY_5_3_OR_NEWER
 using LSFramework.Ads.Adapters.Ads.Unity.Max;
-using LSFramework.Ads.Adapters.Runtime.Decision;
 using LSFramework.Ads.Utils.Scheduling;
 #else
 using LSFramework.Ads.Adapters.Ads.Simulated;
 #endif
 using LSFramework.Ads.Flow;
+using LSFramework.Ads.Decision;
 using LSFramework.Ads.Utils.Logging;
 
 namespace LSFramework.Ads.Host.Unity
@@ -19,18 +19,21 @@ namespace LSFramework.Ads.Host.Unity
     /// <summary>游戏在启动时提供的分格式广告配置.</summary>
     public sealed class AdsConfig
     {
+        public AdTierModel Model { get; set; } // 启动前注入的价格预测函数, 缺省时只用基准.
         internal AdFlowConfig FlowConfig { get; } // 传给核心的分格式广告单元配置.
         public AdTrackingOptions Tracking { get; } = new AdTrackingOptions(); // 在 Init 前设置本地开关、样本和接收器.
 
         /// <summary>分别配置激励和插屏, 省略单元或传入空数组时停用对应格式.</summary>
         /// <param name="rewardedIds">激励单元数组, 下标 0 为基准.</param>
         /// <param name="interstitialIds">插屏单元数组, 下标 0 为基准.</param>
+        /// <param name="rewardedBoundaries">激励梯度间的美元 eCPM 分界.</param>
+        /// <param name="interstitialBoundaries">插屏梯度间的美元 eCPM 分界.</param>
         public AdsConfig(
             string[] rewardedIds = null,
-            string[] interstitialIds = null)
+            string[] interstitialIds = null, double[] rewardedBoundaries = null, double[] interstitialBoundaries = null)
         {
             // 启用条件和各档 ID 的校验统一由核心配置处理.
-            FlowConfig = new AdFlowConfig(rewardedIds, interstitialIds);
+            FlowConfig = new AdFlowConfig(rewardedIds, interstitialIds, rewardedBoundaries, interstitialBoundaries);
         }
     }
 
@@ -94,15 +97,12 @@ namespace LSFramework.Ads.Host.Unity
                 // 每次启动只绑定一次 Unity 主线程, 所有格式共用本次运行的调度器.
                 _scheduler = new Scheduler(context);
 
-                // 各广告格式共用本次采集的设备信息, 在启动选档前统一打印一次.
-                var runtime = new AdDecisionRuntime();
-                AdsLog.Info($"初始化设备信息, device={runtime.Device}.");
                 var flow = new AdFlow(
                     _config.FlowConfig,
                     _platform,
                     _platform,
                     _platform.IsReady,
-                    runtime: runtime,
+                    model: _config.Model,
                     scheduler: _scheduler,
                     tracker: tracker);
                 _pendingFlow = flow;
@@ -128,7 +128,7 @@ namespace LSFramework.Ads.Host.Unity
 #else
             // 独立 .NET 测试进程使用可单步推进的模拟平台.
             var platform = new SimulatedAdPlatform(context, CancellationToken.None);
-            var flow = new AdFlow(_config.FlowConfig, platform, platform, platform.IsReady, tracker: tracker);
+            var flow = new AdFlow(_config.FlowConfig, platform, platform, platform.IsReady, _config.Model, tracker: tracker);
 
             // 先绑定模拟平台的成功事件再发起首轮预加载, 即使同步回调也能找到本轮流程.
             platform.AdLoaded += flow.OnAdLoaded;

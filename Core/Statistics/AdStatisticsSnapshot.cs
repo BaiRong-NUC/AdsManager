@@ -2,71 +2,76 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.Serialization;
 using LSFramework.Ads.Contracts;
-using LSFramework.Ads.Decision.Data;
-using LSFramework.Ads.Statistics.Metrics;
 
 namespace LSFramework.Ads.Statistics
 {
-    /// <summary>单格式统计摘要, 对外只读, 不包含业务事件明细.</summary>
+    /// <summary>单格式推理摘要, 只持久化跨会话需要的值.</summary>
     [DataContract]
     public sealed class AdStatisticsSnapshot
     {
-        [DataMember(IsRequired = true)] internal int Version = 1; // 摘要结构版本.
+        [DataMember(IsRequired = true)] internal int Version = 2; // 第二版按格式保存价格.
         [DataMember(IsRequired = true)] public AdFormat Format { get; internal set; } // 所属格式.
-        [DataMember] public long UtcDay { get; internal set; } // 自 Unix 纪元起的 UTC 天数.
-        [DataMember] public AdBehaviorStatistics Today { get; internal set; } = new AdBehaviorStatistics(); // 当日统计.
-        [DataMember] public AdBehaviorStatistics Lifetime { get; internal set; } = new AdBehaviorStatistics(); // 持久化累计统计.
-        public AdBehaviorStatistics Session { get; internal set; } = new AdBehaviorStatistics(); // 本次运行不落盘.
-        public long CapturedUtcMs { get; internal set; } // 本次读取时间, 不从旧文件恢复.
-        [DataMember] internal List<AdTierStatistics> TierRows = new List<AdTierStatistics>(); // 实际档位计数.
-        [DataMember] internal List<AdRevenueStatistics> RevenueRows = new List<AdRevenueStatistics>(); // 单元收益窗口.
-        [DataMember] internal List<AdOpportunityStatistics> OpportunityRows = new List<AdOpportunityStatistics>(); // 目标与版位计数.
-        [DataMember] internal List<LoadLink> Loads = new List<LoadLink>(); // 最近加载与库存的关联.
-        [DataMember] internal List<ShowLink> Shows = new List<ShowLink>(); // 最近展示与收益的关联.
-        public IReadOnlyList<AdTierStatistics> Tiers => this.TierRows.AsReadOnly(); // 各档位表现.
-        public IReadOnlyList<AdRevenueStatistics> Revenues => this.RevenueRows.AsReadOnly(); // 各实际单元收益.
-        public IReadOnlyList<AdOpportunityStatistics> Opportunities => this.OpportunityRows.AsReadOnly(); // 原目标的机会表现.
+        [DataMember] internal long UtcDay; // 今日计数所属 UTC 日.
+        [DataMember] public long TodayDisplayed { get; internal set; } // 今日确认展示数.
+        [DataMember] public long Paid { get; internal set; } // 已确认展示并取得有效收益的笔数.
+        [DataMember] public long? LastShowUtcMs { get; internal set; } // 最近确认展示时间.
+        [DataMember] internal long Displayed; // 累计展示序号, 用于迟到收益排序.
+        [DataMember] internal List<KeyValuePair<long, double>> Prices = new List<KeyValuePair<long, double>>(); // 按展示倒序保存的美元 eCPM.
+        [DataMember] internal List<ShowLink> Shows = new List<ShowLink>(); // 仅供恢复关联和去重.
+        public long SessionDisplayed { get; internal set; } // 本次运行确认展示数.
+        public long CapturedUtcMs { get; internal set; } // 读取快照的时间.
+        public IReadOnlyList<double> RecentEcpm => this.Prices.Select(entry => entry.Value).ToArray(); // 最新价格在前.
 
-        /// <summary>仅匹配当前格式下指定的基准单元.</summary>
-        /// <param name="unit">配置中的基准单元 ID.</param>
-        /// <returns>V1 可用的历史, 没有样本时为空.</returns>
-        public AdRevenueStatistics Baseline(string unit) =>
-            this.RevenueRows.Find(row => row.Tier == AdTier.Base && row.AdUnitId == unit);
-
-        /// <summary>恢复前核对格式、版本和必要集合.</summary>
-        /// <param name="format">期望的格式.</param>
-        /// <returns>是否能安全使用该摘要.</returns>
-        internal bool Valid(AdFormat format) => this.Version == 1 && Format == format && Today != null && Lifetime != null &&
-            this.TierRows != null && this.TierRows.All(row => row != null) &&
-            this.RevenueRows != null && this.RevenueRows.All(row => row?.Window != null && row.Window.Count <= 10) &&
-            this.OpportunityRows != null && this.OpportunityRows.All(row => row != null) &&
-            this.Loads != null && this.Loads.All(link => link != null) &&
-            this.Shows != null && this.Shows.All(link => link != null);
-
-        /// <summary>复制读者所需的统计, 写盘时额外复制回调关联.</summary>
-        /// <param name="persist">是否用于持久化.</param>
-        /// <returns>不与后续事件共享可变对象的快照.</returns>
-        internal AdStatisticsSnapshot Copy(bool persist)
+        /// <summary>旧文件仅迁移可确定的计数, 单元窗口缺少跨单元展示顺序.</summary>
+        [DataContract]
+        private sealed class LegacyCounts
         {
-            // 只复制统计所需的汇总数据.
-            var copy = new AdStatisticsSnapshot
-            {
-                Format = Format,
-                UtcDay = UtcDay,
-                Session = Session.Copy(),
-                Today = Today.Copy(),
-                Lifetime = Lifetime.Copy(),
-                TierRows = this.TierRows.Select(row => row.Copy()).ToList(),
-                RevenueRows = this.RevenueRows.Select(row => row.Copy()).ToList(),
-                OpportunityRows = this.OpportunityRows.Select(row => row.Copy()).ToList()
-            };
+            [DataMember] internal long Displayed { get; set; } // 旧展示数.
+            [DataMember] internal long Paid { get; set; } // 旧收益笔数.
+            [DataMember] internal long? LastShowUtcMs { get; set; } // 旧最近展示时间.
+        }
 
-            // 关联信息只用于恢复和去重, 不暴露给推理调用方.
-            if (persist)
-            {
-                copy.Loads = this.Loads.Select(link => link.Copy()).ToList();
-                copy.Shows = this.Shows.Select(link => link.Copy()).ToList();
-            }
+        [DataMember(EmitDefaultValue = false)] private LegacyCounts Today { get; set; } // 旧版当日计数.
+        [DataMember(EmitDefaultValue = false)] private LegacyCounts Lifetime { get; set; } // 旧版累计计数.
+
+        /// <summary>读取旧文件后释放旧结构, 下一次保存只写新字段.</summary>
+        /// <param name="context">序列化框架上下文.</param>
+        [OnDeserialized]
+        private void RestoreLegacy(StreamingContext context)
+        {
+            if (this.Version != 1 || Lifetime == null || Today == null)
+                return;
+
+            // 旧版按收益回调计数, 保留历史笔数, 新回调需要展示确认.
+            this.Displayed = Lifetime.Displayed;
+            Paid = Lifetime.Paid;
+            LastShowUtcMs = Lifetime.LastShowUtcMs;
+            TodayDisplayed = Today.Displayed;
+            this.Prices = new List<KeyValuePair<long, double>>();
+            this.Shows = new List<ShowLink>();
+            Today = Lifetime = null;
+            this.Version = 2;
+        }
+
+        /// <summary>拒绝错误格式、损坏的窗口或不支持的版本.</summary>
+        /// <param name="format">期望格式.</param>
+        /// <returns>能否安全恢复.</returns>
+        internal bool Valid(AdFormat format) => this.Version == 2 && Format == format && Paid >= 0 &&
+            this.Displayed >= 0 && TodayDisplayed >= 0 && this.Prices != null && this.Prices.Count <= 10 &&
+            this.Prices.All(entry => entry.Key > 0 && entry.Key <= this.Displayed && entry.Value >= 0 && entry.Value <= double.MaxValue) &&
+            this.Shows != null && this.Shows.Count <= 128 && this.Shows.All(link => !string.IsNullOrEmpty(link?.Id));
+
+        /// <summary>在锁内冻结快照, 仅持久化时复制回调关联.</summary>
+        /// <param name="utcMs">读取时刻.</param>
+        /// <param name="persist">是否用于存盘.</param>
+        /// <returns>不受后续回调影响的独立副本.</returns>
+        internal AdStatisticsSnapshot Copy(long utcMs, bool persist)
+        {
+            var copy = (AdStatisticsSnapshot)MemberwiseClone();
+            copy.CapturedUtcMs = utcMs;
+            copy.SessionDisplayed = persist ? 0 : SessionDisplayed;
+            copy.Prices = this.Prices.ToList();
+            copy.Shows = persist ? this.Shows.Select(link => link.Copy()).ToList() : new List<ShowLink>();
             return copy;
         }
     }

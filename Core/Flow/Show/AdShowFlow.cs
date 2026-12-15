@@ -49,7 +49,7 @@ namespace LSFramework.Ads.Flow.Show
             if (IsFullScreenBusy)
             {
                 if (reservation != null)
-                    this._events?.Request(reservation.Format, placement, reservation.PreloadRouter.Decision.DecisionId,
+                    this._events?.Request(reservation.Format, placement, reservation.PreloadRouter.DecisionId,
                         reservation.PreloadRouter.Target).Reject(AdRejectReason.FullScreenBusy);
                 AdShowSession.NotifyClosed(onClose, placement);
                 return false;
@@ -74,7 +74,7 @@ namespace LSFramework.Ads.Flow.Show
             this._isReserving = true;
             try
             {
-                opportunity = this._events?.Request(reservation.Format, placement, reservation.PreloadRouter.Decision.DecisionId, selected);
+                opportunity = this._events?.Request(reservation.Format, placement, reservation.PreloadRouter.DecisionId, selected);
                 reservation.TryReserveForShow(out unit);
             }
             finally

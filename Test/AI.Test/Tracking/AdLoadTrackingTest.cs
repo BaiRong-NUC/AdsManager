@@ -2,7 +2,6 @@ using System;
 using System.Linq;
 using System.Threading.Tasks;
 using LSFramework.Ads.Contracts;
-using LSFramework.Ads.Decision;
 using LSFramework.Ads.Decision.Data;
 using LSFramework.Ads.Flow;
 using LSFramework.Ads.Tests.AI.Test.Flow;
@@ -25,14 +24,14 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
         /// <summary>双档并行加载, 目标先失败再成功时只更新同一轮决策.</summary>
         internal static void DualLoadAndRetry()
         {
-            // 提前预测分支不应产生正式决策, 重复预加载不生成额外请求.
+            // 每轮只有一次正式决策, 重复预加载不生成额外请求.
             using var clock = new ManualScheduler();
             var sink = new RecordingAdEventSink();
             var events = sink.Events;
             using var flow = new AdFlow(Dual, new RecordingAdLoader(), new RecordingAdPresenter(), (_, _) => true,
-                scheduler: clock, tracker: new AdTracker(sink));
+                TestPrices.First, scheduler: clock, tracker: new AdTracker(sink));
             flow.PreloadOnSdkReady();
-            TestAssert.That(!flow.TryPreloadRewarded() && events.Count == 3, "预推或合并请求产生了额外事件.");
+            TestAssert.That(!flow.TryPreloadRewarded() && events.Count == 3, "重复预加载产生了额外事件.");
             var decision = events[0].Data.DecisionId;
             var target = events[2].Data;
             TestAssert.That(decision != null && events.All(item => item.Data.DecisionId == decision), "双档没有共用决策.");
@@ -116,7 +115,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
             var sink = new RecordingAdEventSink();
             var presenter = new RecordingAdPresenter();
             using var flow = new AdFlow(Dual, new RecordingAdLoader(), presenter, (_, id) => id == "target",
-                scheduler: clock, tracker: new AdTracker(sink));
+                TestPrices.First, scheduler: clock, tracker: new AdTracker(sink));
             flow.PreloadOnSdkReady();
             var original = sink.Events[1].Data;
             clock.AdvanceBy(TimeSpan.FromSeconds(5));
@@ -145,8 +144,9 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
             using var clock = new ManualScheduler();
             var sink = new RecordingAdEventSink();
             var presenter = new RecordingAdPresenter();
+            var calls = 0;
             using var flow = new AdFlow(Dual, new RecordingAdLoader(), presenter, (_, _) => true,
-                scheduler: clock, tracker: new AdTracker(sink));
+                _ => Task.FromResult<double?>(++calls == 1 ? 1 : null), scheduler: clock, tracker: new AdTracker(sink));
             flow.PreloadOnSdkReady();
             flow.OnAdLoaded(Format, "base");
             flow.OnAdLoadFailed(Format, "target");
@@ -209,14 +209,14 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
         internal static void DelayedDecision()
         {
             // 在没有决策时先准备基准, 不能强行把后续发布的 ID 写入原始请求.
-            var model = new DelayedModel();
+            var pending = new TaskCompletionSource<double?>();
             var sink = new RecordingAdEventSink();
-            var config = new AdFlowConfig(new[] { "base" })
+            var config = new AdFlowConfig(new[] { "base", "target" })
             {
                 Samples = new AdSampleSource { FloorUsd = (_, _) => 0, Environment = () => new AdEnvironment { ConfigVersion = "v1" } }
             };
             using var flow = new AdFlow(config, new RecordingAdLoader(), new RecordingAdPresenter(), (_, _) => true,
-                model, tracker: new AdTracker(sink));
+                _ => pending.Task, tracker: new AdTracker(sink));
             flow.PreloadOnSdkReady();
             flow.OnAdLoaded(Format, "base");
             var request = sink.Events.First().Data;
@@ -224,14 +224,14 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
 
             // 正式采用基准只确认结果, 不再次发单或记录加载成功.
             config.Samples.FloorUsd = (_, _) => null;
-            model.First.SetResult(AdTier.Base);
+            pending.SetResult(null);
             var choice = sink.Events.Single(item => item.EventType == AdEventType.DecisionSelected).Data;
-            var input = choice.PredictionInput ?? throw new InvalidOperationException("缺少预推输入.");
+            var input = choice.PredictionInput ?? throw new InvalidOperationException("缺少预测前快照.");
             var adopted = choice.Sample ?? throw new InvalidOperationException("缺少采用快照.");
-            TestAssert.That(input.ThroughSequence == 0 && input.Candidates.Single().State == "Idle"
-                && input.Candidates.Single().FloorUsd == 0 && input.Environment.ConfigVersion == "v1"
-                && adopted.ThroughSequence == 2 && adopted.Candidates.Single().State == "Ready"
-                && adopted.Candidates.Single().FloorUsd == null, "采用时状态污染了原始预测输入.");
+            TestAssert.That(input.ThroughSequence == 0 && input.Candidates[0].State == "Idle"
+                && input.Candidates[0].FloorUsd == 0 && input.Environment.ConfigVersion == "v1"
+                && adopted.ThroughSequence == 2 && adopted.Candidates[0].State == "Ready"
+                && adopted.Candidates[0].FloorUsd == null, "采用时状态污染了原始预测输入.");
 
             // 一个接收器修改自己读取的候选列表, 不能改变其他接收器或文件看到的样本.
             input.Candidates[0].AdUnitId = "changed";
@@ -266,17 +266,5 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
                 "接收器抛错阻断了后续采集.");
         }
 
-        private sealed class DelayedModel : AdTierModel
-        {
-            internal TaskCompletionSource<AdTier> First { get; } = new(); // 由用例控制首轮目标发布时间.
-
-            /// <summary>延迟首轮决策, 提前预测的分支立即返回.</summary>
-            /// <param name="input">当前模型的历史输入.</param>
-            /// <returns>首轮等待任务或已完成的基准预测.</returns>
-            public override Task<AdTier> PredictAsync(AdTierModelInput input)
-            {
-                return input.PreviousTarget.HasValue ? Task.FromResult(AdTier.Base) : First.Task;
-            }
-        }
     }
 }

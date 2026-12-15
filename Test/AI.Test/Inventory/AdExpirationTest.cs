@@ -83,7 +83,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Inventory
             using var clock = new ManualScheduler();
             var loader = new RecordingAdLoader();
             var presenter = new RecordingAdPresenter();
-            using var flow = new AdFlow(Dual, loader, presenter, (_, id) => id == "base", scheduler: clock);
+            using var flow = new AdFlow(Dual, loader, presenter, (_, id) => id == "base", TestPrices.First, scheduler: clock);
             flow.PreloadOnSdkReady();
             flow.OnAdLoaded(Format, "base");
             flow.OnAdLoaded(Format, "target");
@@ -91,13 +91,13 @@ namespace LSFramework.Ads.Tests.AI.Test.Inventory
                 "目标过期后应展示基准.");
             TestAssert.That(loader.Requests.Count == 2, "展示选档过程中同步发起了补货.");
 
-            // 先关闭再派发补货, 目标失败应降至基准, 旧档的退避任务必须取消.
+            // 关闭后仍预测同一目标, 旧的补货任务不得重复发单.
             presenter.Requests.Single().OnAdClosed();
             clock.AdvanceBy(TimeSpan.Zero);
             TestAssert.That(loader.Requests.Count == 4 && loader.Requests.Last().AdUnitId == "target", "兜底关闭后漏补目标.");
             flow.OnAdLoadFailed(Format, "target");
             clock.AdvanceBy(Interval);
-            TestAssert.That(loader.Requests.Count == 4, "换档仍沿用已过期的成功预测.");
+            TestAssert.That(loader.Requests.Count == 5 && loader.Requests.Last().AdUnitId == "target", "当前目标失败后应正常退避重试.");
         }
 
         /// <summary>展示前两档都失效时只补各自缺口, 手动预加载与排队补货去重.</summary>
@@ -106,7 +106,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Inventory
             // 两档均被平台判定失效, 本次请求不能展示.
             using var clock = new ManualScheduler();
             var loader = new RecordingAdLoader();
-            using var flow = new AdFlow(Dual, loader, new RecordingAdPresenter(), (_, _) => false, scheduler: clock);
+            using var flow = new AdFlow(Dual, loader, new RecordingAdPresenter(), (_, _) => false, TestPrices.First, scheduler: clock);
             flow.PreloadOnSdkReady();
             flow.OnAdLoaded(Format, "base");
             flow.OnAdLoaded(Format, "target");

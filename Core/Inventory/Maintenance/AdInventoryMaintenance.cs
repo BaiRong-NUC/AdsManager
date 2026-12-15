@@ -59,7 +59,7 @@ namespace LSFramework.Ads.Inventory.Maintenance
             return !unit.Retry.Blocked;
         }
 
-        /// <summary>在反馈决策前登记维护任务, 使同步换档能立即取消旧任务.</summary>
+        /// <summary>仅为仍有需求的单元登记过期复核或加载重试.</summary>
         /// <param name="unit">实际加载的单元.</param>
         /// <param name="tier">实际档位.</param>
         /// <param name="result">真实加载的终态.</param>

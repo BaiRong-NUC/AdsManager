@@ -21,7 +21,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Flow
             var inventory = new AdInventory();
             var loader = new RecordingAdLoader();
             var preloader = new AdPreloader(inventory, loader);
-            var router = new AdPreloadRouter(preloader, Route);
+            var router = new AdPreloadRouter(preloader, Route, TestPrices.First);
             var reservation = router.CreateShowReservation((_, _) => true);
             var platform = new RecordingAdPresenter();
             var flow = new AdShowFlow(platform);
@@ -50,16 +50,15 @@ namespace LSFramework.Ads.Tests.AI.Test.Flow
             show.OnAdClosed();
             show.OnRewardReceived();
             TestAssert.That(releasedBeforeLoad, "平台收到关闭后的加载时, 兜底和全屏权都应已释放.");
-            TestAssert.That(loader.Requests.Count == 3 && loader.Requests[2] == (Route.Format, Route.AdUnitIds[0]),
-                "兜底关闭后应恰好新增一次激励目标加载.");
+            TestAssert.That(loader.Requests.Count == 4 && loader.Requests[2] == (Route.Format, Route.AdUnitIds[0]) &&
+                loader.Requests[3] == (Route.Format, Route.AdUnitIds[1]), "同档预测且未启用退避时应先补基准再补目标.");
             TestAssert.That(rewards == 0, "提前关闭不能补发奖励.");
 
             // 让新一轮基准失败再重复投递旧关闭. 两档均空闲时, 能排除库存去重掩盖重复补货的情况.
             preloader.OnAdLoadFailed(Route.Format, Route.AdUnitIds[1]);
             preloader.OnAdLoadFailed(Route.Format, Route.AdUnitIds[0]);
             show.OnAdClosed();
-            TestAssert.That(loader.Requests.Count == 3 && loader.Requests[2] == (Route.Format, Route.AdUnitIds[0]),
-                "失败分支选基准, 重复关闭不能再次补货.");
+            TestAssert.That(loader.Requests.Count == 4, "重复关闭不能再次补货.");
         }
 
         /// <summary>两档均就绪时拦住重入、连续点击和跨格式请求, 激励只在首次奖励回调时交付.</summary>
@@ -74,12 +73,12 @@ namespace LSFramework.Ads.Tests.AI.Test.Flow
             var loader = new RecordingAdLoader();
             var preloader = new AdPreloader(inventory, loader);
             var otherRoute = new AdUnitRoute(AdFormat.INTER, new[] { "inter-fallback", "inter-target" });
-            var other = new AdPreloadRouter(preloader, otherRoute).CreateShowReservation((_, _) => true);
+            var other = new AdPreloadRouter(preloader, otherRoute, TestPrices.First).CreateShowReservation((_, _) => true);
             var target = PrepareUnit(inventory, Route.Format, Route.AdUnitIds[1]);
             var fallback = PrepareUnit(inventory, Route.Format, Route.AdUnitIds[0]);
             var inter = PrepareUnit(inventory, otherRoute.Format, otherRoute.AdUnitIds[1]);
             var reentered = false;
-            var reservation = new AdPreloadRouter(preloader, Route).CreateShowReservation((_, _) =>
+            var reservation = new AdPreloadRouter(preloader, Route, TestPrices.First).CreateShowReservation((_, _) =>
             {
                 // 此时全屏占用已被占用，再次请求应被拦住
                 reentered = flow.TryShow(other, "level_end");
@@ -137,7 +136,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Flow
             var unit = PrepareUnit(inventory, Route.Format, Route.AdUnitIds[1]);
             var loader = new RecordingAdLoader();
             var preloader = new AdPreloader(inventory, loader);
-            var router = new AdPreloadRouter(preloader, Route);
+            var router = new AdPreloadRouter(preloader, Route, TestPrices.First);
             var reservation = router.CreateShowReservation((_, _) => true);
             var platform = new RecordingAdPresenter();
             var flow = new AdShowFlow(platform);

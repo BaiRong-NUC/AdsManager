@@ -23,7 +23,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Inventory
             var inventory = new AdInventory();
             var loader = new RecordingAdLoader();
             var preloader = new AdPreloader(inventory, loader);
-            var router = new AdPreloadRouter(preloader, Route);
+            var router = new AdPreloadRouter(preloader, Route, TestPrices.First);
             var checks = 0;
             var reservation = router.CreateShowReservation((format, candidateId) =>
             {
@@ -56,7 +56,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Inventory
             var target = LoadUnit(inventory, Target);
             var fallback = LoadUnit(inventory, Fallback);
             var queries = new List<string>();
-            var router = new AdPreloadRouter(new AdPreloader(inventory, new RecordingAdLoader()), Route);
+            var router = new AdPreloadRouter(new AdPreloader(inventory, new RecordingAdLoader()), Route, TestPrices.First);
             var reservation = router.CreateShowReservation((format, candidateId) =>
             {
                 queries.Add(candidateId);
@@ -77,7 +77,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Inventory
             var inventory = new AdInventory();
             var target = LoadUnit(inventory, Target);
             var fallback = LoadUnit(inventory, Fallback);
-            var router = new AdPreloadRouter(new AdPreloader(inventory, new RecordingAdLoader()), Route);
+            var router = new AdPreloadRouter(new AdPreloader(inventory, new RecordingAdLoader()), Route, TestPrices.First);
             var reservation = router.CreateShowReservation((format, candidateId) => format == Format && candidateId == Fallback);
 
             // 复核排除过期目标后应返回兜底库存. 展示后释放兜底, 确认过期目标允许新一轮加载.
@@ -95,7 +95,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Inventory
             var inventory = new AdInventory();
             var target = LoadUnit(inventory, Target);
             var checks = 0;
-            var router = new AdPreloadRouter(new AdPreloader(inventory, new RecordingAdLoader()), Route);
+            var router = new AdPreloadRouter(new AdPreloader(inventory, new RecordingAdLoader()), Route, TestPrices.First);
             var reservation = router.CreateShowReservation((format, candidateId) =>
             {
                 if (++checks == 1)

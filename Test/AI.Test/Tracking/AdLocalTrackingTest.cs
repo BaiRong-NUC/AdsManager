@@ -45,7 +45,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
                 var local = new AdJsonLinesSink(directory.FullName);
                 using (local)
                 using (var flow = new AdFlow(config, new RecordingAdLoader(), presenter, (_, _) => true,
-                    tracker: new AdTracker(local)))
+                    TestPrices.First, tracker: new AdTracker(local)))
                 {
                     flow.PreloadOnSdkReady();
                     flow.OnAdLoaded(AdFormat.REWARDED, "target");

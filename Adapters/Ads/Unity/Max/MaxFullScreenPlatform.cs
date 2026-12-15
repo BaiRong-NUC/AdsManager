@@ -291,7 +291,7 @@ namespace LSFramework.Ads.Adapters.Ads.Unity.Max
             this._flow.OnAdLoaded(AdFormat.REWARDED, id);
         }
 
-        /// <summary>交回失败单元和原因, 供决策层确认该目标的失败分支.</summary>
+        /// <summary>交回失败单元和原因, 由库存层处理重试.</summary>
         /// <param name="id">失败的单元 ID.</param>
         /// <param name="error">MAX 加载错误.</param>
         private void OnLoadFailed(string id, MaxSdkBase.ErrorInfo error)

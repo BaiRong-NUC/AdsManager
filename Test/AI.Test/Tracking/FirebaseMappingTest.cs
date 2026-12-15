@@ -41,13 +41,13 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
             };
             var presenter = new RecordingAdPresenter();
             using var flow = new AdFlow(config, new RecordingAdLoader(), presenter, (_, _) => true,
-                tracker: new AdTracker(adapter));
+                TestPrices.First, tracker: new AdTracker(adapter));
 
-            // 决策有预推和采用两份样本, 每份两条候选, 主事件本身只出现一次.
+            // 预测前和采用时各有一份样本, 每份两条候选, 主事件本身只出现一次.
             var decisionId = rows.Single(row => row.Name == "ls_ad_event").Data["event_id"];
             TestAssert.That(rows.Count == 11 && rows.Skip(1).All(row => Equals(row.Data["source_event_id"], decisionId)),
                 "拆分事件缺少主事件关联.");
-            // 对照预推和采用快照, 当天付费的间隔必须保留为零.
+            // 对照预测前和采用时的快照, 当天付费的间隔必须保留为零.
             var players = rows.Where(row => row.Name == "ls_ad_player").Select(row => row.Data).ToArray();
             TestAssert.That(players.Select(row => row["sample_kind"]).SequenceEqual(new[] { "prediction", "current" })
                 && players.All(row => Equals(row["current_level"], 8L) && Equals(row["total_play_time_sec"], 900L)
