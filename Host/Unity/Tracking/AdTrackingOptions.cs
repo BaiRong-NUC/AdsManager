@@ -98,7 +98,6 @@ namespace LSFramework.Ads.Host.Unity.Tracking
         private AdEnvironment ReadEnvironment()
         {
             var value = Samples.Environment?.Invoke() ?? default;
-            value.StrategyVersion ??= "rule-v1";
 #if UNITY_5_3_OR_NEWER
             value.AppVersion ??= UnityEngine.Application.version;
             value.Platform ??= UnityEngine.Application.platform.ToString();

@@ -82,10 +82,6 @@ namespace LSFramework.Ads.Tracking.Samples
         public long SessionDurationMs { get; set; } // 管理器运行时间.
         public AdEnvironment Environment { get; set; } // 宿主输入副本.
         public AdPlayerSnapshot? Player { get; set; } // 生成输入时的游戏数据副本.
-        public int? PreviousTier { get; set; } // 模型输入中的上次目标.
-        public bool? PreviousAvailable { get; set; } // 实际送入模型的上次可用结果.
-        public int? PreviousActualTier { get; set; } // 输入历史中的上次实际展示档位.
-        public bool? AssumedAvailable { get; set; } // 预推假设, 首次推理为空.
         public double? LastEcpm { get; set; } // 模型实际可见的最近收益.
         public string SelectionReason { get; set; } // 规则、模型或异常回退.
         public AdCandidate[] Candidates

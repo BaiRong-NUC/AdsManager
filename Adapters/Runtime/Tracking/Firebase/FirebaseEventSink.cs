@@ -55,7 +55,7 @@ namespace LSFramework.Ads.Adapters.Runtime.Tracking.Firebase
             Add(row, "precision", data.Precision);
             Send("ls_ad_event", row);
 
-            // 同一决策分开保存预推与采用时刻, 避免用采用后的库存训练预推模型.
+            // 异步预测前后可能发生库存变化, 分开保存输入和采用时刻.
             if (data.PredictionInput.HasValue)
                 Sample(adEvent, "prediction", data.PredictionInput.Value);
             if (data.Sample.HasValue)
@@ -64,7 +64,7 @@ namespace LSFramework.Ads.Adapters.Runtime.Tracking.Firebase
 
         /// <summary>拆分训练输入、环境和每档候选, 子事件保留来源键和独立去重键.</summary>
         /// <param name="item">原始生命周期事件.</param>
-        /// <param name="kind">预推或当前快照.</param>
+        /// <param name="kind">预测前或当前快照.</param>
         /// <param name="sample">已冻结的数据.</param>
         private void Sample(AdEvent item, string kind, AdTrainingSample sample)
         {
@@ -77,10 +77,6 @@ namespace LSFramework.Ads.Adapters.Runtime.Tracking.Firebase
             row["day_of_week"] = (long)sample.DayOfWeek;
             row["offset_minutes"] = (long)sample.OffsetMinutes;
             row["session_duration_ms"] = sample.SessionDurationMs;
-            Add(row, "previous_tier", sample.PreviousTier);
-            Add(row, "previous_actual_tier", sample.PreviousActualTier);
-            Add(row, "previous_available", sample.PreviousAvailable);
-            Add(row, "assumed_available", sample.AssumedAvailable);
             Add(row, "last_ecpm", sample.LastEcpm);
             Add(row, "selection_reason", sample.SelectionReason);
             Send("ls_ad_sample", row);
