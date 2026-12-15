@@ -6,7 +6,7 @@ Runtime 处理统计摘要、跟踪事件和宿主环境，输出本地文件或
 
 | 数据 | Unity 持久化根目录下的相对路径 | 默认行为 |
 | --- | --- | --- |
-| [统计摘要](../../Adapters/Runtime/Statistics/AdStatisticsFileStore.cs) | `AdsStatistics/<格式>.json` | `LocalStatistics` 默认关闭，可替换 `StatisticsStore` |
+| [历史特征摘要](../../Adapters/Runtime/Statistics/AdStatisticsFileStore.cs) | `AdsStatistics/<格式>.json` | `LocalStatistics` 默认关闭，可替换 `StatisticsStore`，字段见 [Decision](Decision.md) |
 | [事件明细](../../Adapters/Runtime/Tracking/Local/AdJsonLinesSink.cs) | `AdsTracking/ads-yyyy-MM-dd-<ticks>.jsonl` | `LocalFiles` 在编辑器和开发包默认开启，正式包默认关闭 |
 | [外部分析](../../Adapters/Runtime/Tracking/Firebase/FirebaseEventSink.cs) | 无自动上传目录 | `Sink` 默认未设置，游戏负责授权、初始化和投递 |
 

@@ -10,10 +10,22 @@ flowchart TD
     C[展示与收益] --> D[AdShowOpportunity]
     B --> T[AdTracker · 编号与分发]
     D --> T
-    T --> S[AdStatisticsSink · 本地汇总]
+    T --> S[Decision/Features · AdStatisticsSink]
     T --> L[AdJsonLinesSink · 明细文件]
     T --> R[宿主指定的 IAdEventSink]
 ```
+
+## Samples 的两种用途
+
+[AdSampleSource](../../Core/Tracking/Samples/AdTrainingSample.cs) 提供宿主输入。关闭事件采集后，Decision 仍可直接读它。启用采集时，[AdSampleCapture](../../Core/Flow/Sampling/AdSampleCapture.cs) 同时记录当时的候选库存，推理复用同一份环境和玩家快照。
+
+| 数据 | 当前模型使用 | 仅作事件上下文的例子 |
+| --- | --- | --- |
+| `AdEnvironment` | 国家、品牌、系统主版本、语言、安装天数 | 实验组、配置版本、网络类型 |
+| [AdPlayerSnapshot](../../Core/Tracking/Samples/AdPlayerSnapshot.cs) | 近七天活跃天数、本次会话秒数、今日游戏秒数 | 当前关卡、付费情况 |
+| `AdCandidate` | 无 | 候选单元、底价、库存状态、缓存年龄 |
+
+以上 8 项宿主输入加上请求格式、10 项本地历史组成 [19 项模型输入](Decision.md)。事件快照不等于完整的模型输入，能否上传取决于接收器映射。
 
 ## 先找对 ID
 
@@ -25,6 +37,8 @@ flowchart TD
 | `ShowId` | 一次进入采集流程的业务展示机会 | 每次请求新建，即使无库存也能记录 |
 | `RevenueId` | 一次收益记录 | 不能假定与游戏既有收益事件共享 |
 | `SessionId`、`Sequence`、`EventId` | 运行周期、周期内顺序、单条事件 | 同毫秒按序号区分，同一条事件分发到多个接收器时 ID 不变 |
+
+同轮退档沿用 `DecisionId` 和原始 `TargetTier`，`ActualTier` 记录实际档位。`LowerTier` 发单获得新 `LoadId`，不算同档 `Retry`。梯度加载沿用原 `PredictedEcpm`，独立基准加载留空。低档可用不会把原目标的 `DecisionResolved` 改成成功。
 
 ## 按阶段查事件
 

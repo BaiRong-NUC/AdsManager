@@ -23,6 +23,8 @@ bool accepted = UnityAdsManager.Init();
 
 示例未注入模型，只加载基准。启用预测时在 `Configure` 前设置 `config.Model`，通过 `config.Tracking.Samples` 提供环境和玩家数据。数组从基准到高档排列，多个梯度需在构造时传入 `rewardedBoundaries` 或 `interstitialBoundaries`，见[价格分界](Decision.md)。省略或传空数组停用对应格式。`LocalStatistics` 与远程上报相互独立，详见 [Runtime](Runtime.md)。
 
+需要梯度加载失败逐档回退时，在 `Configure` 前设置 `config.LowerOnLoadFailure = true`。此开关对所有已启用格式生效，默认关闭。仅插屏实验时，激励可只配基准。
+
 ## 返回值与回调
 
 | 方法 | 返回 `true` 表示 | 仍需注意 |

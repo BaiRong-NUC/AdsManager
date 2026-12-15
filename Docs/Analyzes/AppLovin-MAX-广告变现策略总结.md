@@ -10,9 +10,9 @@
 | --- | --- | --- |
 | 游戏 | 什么场景允许展示 | `GameWin` 时是否展示插屏 |
 | MAX 后台与运营 | 哪些单元有效，各自的地区与底价配置 | 同一格式有基准单元和若干价格单元 |
-| [Decision](../Layers/Decision.md) | 当前希望尝试哪一档 | 选第 2 档，不直接提交广告 |
-| [Routing](../Layers/Routing.md) | 把目标换成哪个单元，是否还需准备基准 | 目标与基准分开备货 |
-| [Inventory](../Layers/Inventory.md) 与 [Flow](../Layers/Flow.md) | 当下实际能展示哪条广告 | 目标未就绪时使用已就绪基准 |
+| [Decision](../Layers/Decision.md) | 当前尝试哪一档、对应哪个单元 | 预测选档，按需计算下一档 |
+| [Flow](../Layers/Flow.md) | 何时备货、优先展示哪个单元 | 备货先保基准，展示优先当前梯度 |
+| [Inventory](../Layers/Inventory.md) | 单元是否可用 | 复核平台状态并占用库存 |
 | MAX | 聚合广告需求，返回平台结果 | 实际渠道及展示收益由回调提供 |
 
 ## 三种价格不能混用
