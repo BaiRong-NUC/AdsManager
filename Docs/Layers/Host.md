@@ -21,7 +21,7 @@ UnityAdsManager.Configure(config);
 bool accepted = UnityAdsManager.Init();
 ```
 
-数组从基准到高档排列，省略或传空数组停用对应格式。两种都停用时无需启动 MAX。`LocalStatistics` 与远程上报相互独立，详见 [Runtime](Runtime.md)。
+示例未注入模型，只加载基准。启用预测时在 `Configure` 前设置 `config.Model`，通过 `config.Tracking.Samples` 提供环境和玩家数据。数组从基准到高档排列，多个梯度需在构造时传入 `rewardedBoundaries` 或 `interstitialBoundaries`，见[价格分界](Decision.md)。省略或传空数组停用对应格式。`LocalStatistics` 与远程上报相互独立，详见 [Runtime](Runtime.md)。
 
 ## 返回值与回调
 

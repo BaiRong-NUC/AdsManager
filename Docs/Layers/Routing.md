@@ -2,7 +2,7 @@
 
 [架构总览](../Analyzes/广告SDK代码分层.md) · [AdUnitRoute](../../Core/Routing/AdUnitRoute.cs) · [AdPreloadRouter](../../Core/Routing/AdPreloadRouter.cs)
 
-**输入**：当前格式的单元表、正式目标、备货原因、库存状态。**输出**：交给 [Inventory](Inventory.md) 的 `AdLoadPlan`，以及返回 [Decision](Decision.md) 的真实结果。
+读取当前格式的单元表、[目标档](Decision.md)、备货原因和库存状态，向 [Inventory](Inventory.md) 提交 `AdLoadPlan`，向 [Tracking](Tracking.md) 记录目标可用性。加载结果不触发再次预测。
 
 ## 档位与 ID
 

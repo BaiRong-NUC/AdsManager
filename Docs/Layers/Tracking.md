@@ -39,7 +39,7 @@ flowchart TD
 
 ## 哪些是输入，哪些是结果
 
-[样本捕获](../../Core/Flow/Sampling/AdSampleCapture.cs)保留当时可见的[候选和环境](../../Core/Tracking/Samples/AdTrainingSample.cs)。`PredictionInput` 是产生选档结果时的输入，`Sample` 是事件当时的快照。两者之间新到的收益不能回填旧输入。
+[样本捕获](../../Core/Flow/Sampling/AdSampleCapture.cs)保留当时可见的候选和环境。`PredictionInput` 记录预测前样本，`Sample` 记录事件发生时的快照。模型读取的 [19 项特征](Decision.md) 包含由统计窗口计算的值，事件不逐项复制整个窗口。`DecisionSelected` 的 `PredictedEcpm` 和 `TargetTier` 是输出。当前 Firebase 映射未发送预测价，数据组的 `predicted_value` 仍需在请求映射中接入。
 
 游戏提供玩家快照，宿主补充环境与生效配置，核心采集广告行为。样本里存在字段不代表游戏已经赋值，更不代表已导出到 BigQuery。接收器异常被隔离，其他接收器继续处理；没有启用接收器就没有对应输出。
 

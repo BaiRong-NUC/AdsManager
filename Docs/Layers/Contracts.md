@@ -9,7 +9,6 @@
 | [IAdLoader](../../Core/Contracts/IAdLoader.cs) | Inventory → 广告平台 | 格式、单元 → 经 `AdFlow` 回传加载成败 |
 | [IAdRequestLoader](../../Core/Contracts/Loading/IAdRequestLoader.cs) | Inventory → 支持原请求 ID 的平台 | 额外传 `loadId`，成功和失败均须原样回传 |
 | [IAdPresenter](../../Core/Contracts/IAdPresenter.cs) | Flow → 广告平台 | 已绑定的 `AdShowSession` → 原会话接收展示、奖励、关闭、失败和收益 |
-| [IAdDecisionRuntime](../../Core/Contracts/IAdDecisionRuntime.cs) | Decision → Runtime | 设备描述、按格式读写决策状态，不提供收益统计 |
 | [IAdEventSink](../../Core/Contracts/IAdEventSink.cs) | Tracking → 各接收器 | `Track(AdEvent)`，不改变广告处理结果 |
 | [IAdStatisticsReader](../../Core/Contracts/Statistics/IAdStatisticsReader.cs) | Decision 或游戏 → Statistics | 格式 → 统计快照 |
 | [IAdStatisticsStore](../../Core/Contracts/Statistics/IAdStatisticsStore.cs) | Statistics → Runtime | 按格式恢复和保存统计摘要 |
