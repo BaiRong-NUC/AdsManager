@@ -39,6 +39,10 @@ namespace LSFramework.Ads.Tests
             Run("展示机会与迟到收益", AdOpportunityTest.AttributeRevenue);
             Run("本地训练样本反读", AdLocalTrackingTest.ReadBack);
             Run("Firebase 离线映射", FirebaseMappingTest.VerifyExport);
+            Run("跨实例加载与收益关联", AdProtocolTest.Attribute);
+            Run("MAX 收益直报映射", AdProtocolTest.DirectRevenue);
+            Run("连续失败与展示失败", AdProtocolTest.Failures);
+            Run("竞价响应分片", AdProtocolTest.Encode);
 
             // 验证本地统计与事件明细独立, 存储不可用时不丢失内存计数.
             Run("展示序列与跨日", AdStatisticsTest.LoadAndDisplay);

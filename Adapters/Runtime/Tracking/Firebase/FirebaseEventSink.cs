@@ -9,7 +9,7 @@ using LSFramework.Ads.Utils.Logging;
 namespace LSFramework.Ads.Adapters.Runtime.Tracking.Firebase
 {
     /// <summary>把完整样本拆成 Firebase 可接收的标量参数, SDK 初始化、同意状态和投递由宿主控制.</summary>
-    public sealed class FirebaseEventSink : IAdEventSink
+    public sealed partial class FirebaseEventSink : IAdEventSink
     {
         private readonly Action<string, IReadOnlyDictionary<string, object>> _log; // 游戏现有 Analytics 事件入口.
 
@@ -23,6 +23,13 @@ namespace LSFramework.Ads.Adapters.Runtime.Tracking.Firebase
         /// <inheritdoc/>
         public void Track(AdEvent adEvent)
         {
+            // 两种协议互斥, 旧调用方仍然使用完整样本映射.
+            if (this._impression != null)
+            {
+                TrackAdEvent(adEvent);
+                return;
+            }
+
             // 主事件保留生命周期和关联键, 未提供的数值不写零.
             var data = adEvent.Data;
             var row = Header(adEvent);
