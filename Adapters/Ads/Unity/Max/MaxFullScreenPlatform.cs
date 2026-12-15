@@ -288,7 +288,7 @@ namespace LSFramework.Ads.Adapters.Ads.Unity.Max
         /// <param name="info">MAX 回传的广告信息.</param>
         private void OnLoaded(string id, MaxSdkBase.AdInfo info)
         {
-            this._flow.OnAdLoaded(AdFormat.REWARDED, id);
+            this._flow.OnAdLoaded(AdFormat.REWARDED, id, null, MaxAdDetails.Read(info, info?.WaterfallInfo));
         }
 
         /// <summary>交回失败单元和原因, 由库存层处理重试.</summary>
@@ -296,9 +296,7 @@ namespace LSFramework.Ads.Adapters.Ads.Unity.Max
         /// <param name="error">MAX 加载错误.</param>
         private void OnLoadFailed(string id, MaxSdkBase.ErrorInfo error)
         {
-            AdsLog.Warn($"MAX 激励加载失败, adUnitId={id}, error={error}.");
-            this._flow.OnAdLoadFailed(AdFormat.REWARDED, id, error?.ToString(), CanRetryLoad(error),
-                error == null ? (int?)null : (int)error.Code);
+            ReportLoadFailure(AdFormat.REWARDED, id, error);
         }
 
         /// <summary>MAX 明确报告无效单元时停止本次运行的请求, 其他错误交给核心退避.</summary>
@@ -345,7 +343,7 @@ namespace LSFramework.Ads.Adapters.Ads.Unity.Max
         /// <param name="info">MAX 返回的广告信息.</param>
         private void OnInterstitialLoaded(string id, MaxSdkBase.AdInfo info)
         {
-            this._flow.OnAdLoaded(AdFormat.INTER, id);
+            this._flow.OnAdLoaded(AdFormat.INTER, id, null, MaxAdDetails.Read(info, info?.WaterfallInfo));
         }
 
         /// <summary>插屏加载失败时将失败原因交给对应的加载流程.</summary>
@@ -353,9 +351,18 @@ namespace LSFramework.Ads.Adapters.Ads.Unity.Max
         /// <param name="error">MAX 加载错误.</param>
         private void OnInterstitialLoadFailed(string id, MaxSdkBase.ErrorInfo error)
         {
-            AdsLog.Warn($"MAX 插屏加载失败, adUnitId={id}, error={error}.");
-            this._flow.OnAdLoadFailed(AdFormat.INTER, id, error?.ToString(), CanRetryLoad(error),
-                error == null ? (int?)null : (int)error.Code);
+            ReportLoadFailure(AdFormat.INTER, id, error);
+        }
+
+        /// <summary>两种格式共用同一失败入口, 不序列化 MAX 原始对象.</summary>
+        /// <param name="format">广告格式.</param>
+        /// <param name="id">失败单元.</param>
+        /// <param name="error">本次加载返回的错误及渠道响应.</param>
+        private void ReportLoadFailure(AdFormat format, string id, MaxSdkBase.ErrorInfo error)
+        {
+            AdsLog.Warn($"MAX 加载失败, format={format}, adUnitId={id}, code={error?.Code}.");
+            this._flow.OnAdLoadFailed(format, id, error?.Message, CanRetryLoad(error),
+                error == null ? (int?)null : (int)error.Code, info: MaxAdDetails.Read(null, error?.WaterfallInfo));
         }
 
         /// <summary>关闭已匹配的插屏会话并由备货流程安排补货.</summary>
@@ -386,13 +393,14 @@ namespace LSFramework.Ads.Adapters.Ads.Unity.Max
             var session = TakeSession(format, id, info);
             if (session == null)
             {
-                AdsLog.Warn($"忽略未匹配的 MAX 展示失败, format={format}, id={id}, error={error}.");
+                AdsLog.Warn($"忽略未匹配的 MAX 展示失败, format={format}, id={id}, code={error?.Code}.");
                 return;
             }
 
             // 先完成平台侧清理, 核心结束回调中可能立即开始另一场展示.
             ForgetFailedShow(session);
-            session.OnAdDisplayFailed(error == null ? (int?)null : (int)error.Code, error?.Message);
+            session.OnAdDisplayFailed(error == null ? (int?)null : (int)error.Code, error?.Message,
+                MaxAdDetails.Read(info, null));
         }
 
         /// <summary>按格式、单元和平台提供的版位核对当前会话.</summary>

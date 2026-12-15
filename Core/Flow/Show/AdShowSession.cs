@@ -1,5 +1,6 @@
 using System;
 using LSFramework.Ads.Contracts;
+using LSFramework.Ads.Contracts.Loading;
 using LSFramework.Ads.Decision.Data;
 using LSFramework.Ads.Inventory;
 using LSFramework.Ads.Flow.Preload;
@@ -130,21 +131,25 @@ namespace LSFramework.Ads.Flow.Show
         /// <summary>接收平台提供的通用错误信息, 仅首次失败触发恢复.</summary>
         /// <param name="errorCode">平台错误码, 未提供时为空.</param>
         /// <param name="errorMessage">平台错误说明, 未提供时为空.</param>
-        public void OnAdDisplayFailed(int? errorCode, string errorMessage)
+        /// <param name="info">平台展示失败时提供的渠道与估值.</param>
+        public void OnAdDisplayFailed(int? errorCode, string errorMessage, AdPlatformInfo info = default)
         {
             if (IsFinished)
                 return;
 
             // 在业务回调可能开始另一场展示前记录原请求的上下文.
+            var reason = AdLifecycleEvents.SafeReason(errorMessage, nameof(AdShowEndReason.DisplayFailed));
             AdsLog.Warn($"平台展示失败, format={Format}, adUnitId={AdUnitId}, placement={Placement}, " +
-                $"target={this._selected}, actual={this._actual}, code={errorCode}, message={errorMessage}.");
-            Finish(AdShowEndReason.DisplayFailed, errorCode);
+                $"target={this._selected}, actual={this._actual}, code={errorCode}, message={reason}.");
+            Finish(AdShowEndReason.DisplayFailed, errorCode, reason, info);
         }
 
         /// <summary>在关闭、展示失败或平台调用抛错时结束会话, 释放全屏展示权供后续请求使用.</summary>
         /// <param name="reason">正常关闭推进决策, 展示失败或调用异常只恢复实际单元.</param>
         /// <param name="errorCode">平台失败码, 关闭或同步异常时为空.</param>
-        internal void Finish(AdShowEndReason reason, int? errorCode = null)
+        /// <param name="message">可安全采集的失败短语.</param>
+        /// <param name="info">平台给出的广告信息.</param>
+        internal void Finish(AdShowEndReason reason, int? errorCode = null, string message = null, AdPlatformInfo info = default)
         {
             // 同一终态可被多次报告, 只允许原会话首次结束时修改库存.
             if (IsFinished)
@@ -159,7 +164,7 @@ namespace LSFramework.Ads.Flow.Show
             // 先取走关闭回调, 避免补货期间重复收到结束事件.
             var close = this._onClose;
             this._onClose = null;
-            this._opportunity?.End(reason == AdShowEndReason.Closed ? null : reason.ToString(), errorCode);
+            this._opportunity?.End(reason == AdShowEndReason.Closed ? null : message ?? reason.ToString(), errorCode, info);
             this._preload.EndShow(this._unit, this._actual, reason == AdShowEndReason.Closed);
 
             // 不等待加载完成, 允许调用方在关闭回调中发起独立请求.

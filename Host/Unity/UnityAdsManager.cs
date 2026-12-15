@@ -1,5 +1,6 @@
 using System;
 using System.Threading;
+using LSFramework.Ads.Contracts;
 using LSFramework.Ads.Contracts.Statistics;
 using LSFramework.Ads.Decision.Features;
 using LSFramework.Ads.Adapters.Runtime.Tracking.Local;
@@ -175,11 +176,12 @@ namespace LSFramework.Ads.Host.Unity
         /// <param name="placement">调用方提供的业务版位.</param>
         /// <param name="onClose">关闭、被拦截或展示失败时通知一次, 可为空.</param>
         /// <returns>成功发起展示时为 true.</returns>
-        public static bool TryShowInterstitial(string placement, Action onClose = null)
+        /// <param name="context">本次插屏触发时的关卡和对局快照.</param>
+        public static bool TryShowInterstitial(string placement, Action onClose = null, AdShowContext? context = null)
         {
             if (_flow != null && !string.IsNullOrWhiteSpace(placement))
             {
-                return _flow.TryShowInterstitial(placement, onClose);
+                return _flow.TryShowInterstitial(placement, onClose, context);
             }
 
             return EndUnavailableRequest(placement, onClose);
@@ -190,12 +192,13 @@ namespace LSFramework.Ads.Host.Unity
         /// <param name="onReward">仅在平台发奖时执行一次的游戏操作.</param>
         /// <param name="onClose">关闭、展示失败或点击被拦截时执行一次, 可为空.</param>
         /// <returns>本次成功发起平台展示时为 true.</returns>
-        public static bool TryShowRewarded(string placement, Action onReward, Action onClose = null)
+        /// <param name="context">本次激励触发时的关卡和对局快照.</param>
+        public static bool TryShowRewarded(string placement, Action onReward, Action onClose = null, AdShowContext? context = null)
         {
             // 核心接管有效请求的全部结束路径, 包括无货、重复点击和平台同步关闭后抛错.
             if (_flow != null && !string.IsNullOrWhiteSpace(placement))
             {
-                return _flow.TryShowRewarded(placement, onReward, onClose);
+                return _flow.TryShowRewarded(placement, onReward, onClose, context);
             }
 
             return EndUnavailableRequest(placement, onClose);

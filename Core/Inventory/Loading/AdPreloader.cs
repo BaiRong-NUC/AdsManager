@@ -109,14 +109,15 @@ namespace LSFramework.Ads.Inventory.Loading
         /// <param name="format">广告格式.</param>
         /// <param name="adUnitId">广告单元.</param>
         /// <param name="loadId">发单时的请求标识, 旧平台传空.</param>
-        public void OnAdLoaded(AdFormat format, string adUnitId, string loadId)
+        /// <param name="info">本次加载的渠道、估值及响应.</param>
+        public void OnAdLoaded(AdFormat format, string adUnitId, string loadId, AdPlatformInfo info = default)
         {
             if (!TryGetLoadingUnit(format, adUnitId, loadId, nameof(OnAdLoaded), out var unit))
                 return;
 
             // 就绪时间和请求耗时使用同一次时钟读数.
             var now = this._elapsed();
-            Complete(unit, new AdLoadResult(unit.LoadContext.WithLoadedAt(now), now));
+            Complete(unit, new AdLoadResult(unit.LoadContext.WithLoadedAt(now), now, info: info));
         }
 
         /// <summary>平台明确报告加载失败时释放对应的在途请求. 业务等待超时仍需等待平台结果.</summary>
@@ -126,14 +127,15 @@ namespace LSFramework.Ads.Inventory.Loading
         /// <param name="canRetry">配置错误等不可恢复的失败传入 false.</param>
         /// <param name="errorCode">可选的平台原始数值错误码.</param>
         /// <param name="loadId">支持关联的平台必须回传原始标识.</param>
+        /// <param name="info">失败回调提供的渠道响应.</param>
         public void OnAdLoadFailed(AdFormat format, string adUnitId, string reason = null,
-            bool canRetry = true, int? errorCode = null, string loadId = null)
+            bool canRetry = true, int? errorCode = null, string loadId = null, AdPlatformInfo info = default)
         {
             // 迟到或归属不明的失败回调不能释放库存, 也不能触发策略.
             if (!TryGetLoadingUnit(format, adUnitId, loadId, nameof(OnAdLoadFailed), out var unit))
                 return;
 
-            Complete(unit, new AdLoadResult(unit.LoadContext, this._elapsed(), reason, errorCode, canRetry));
+            Complete(unit, new AdLoadResult(unit.LoadContext, this._elapsed(), reason, errorCode, canRetry, info: info));
         }
 
         /// <summary>成功、平台失败和调用异常统一结算一次, 先改变库存再通知外部.</summary>
@@ -154,14 +156,14 @@ namespace LSFramework.Ads.Inventory.Loading
                 if (!result.CanRetry)
                 {
                     unit.Retry.Disable();
-                    AdsLog.Error($"平台拒绝加载, format={unit.Format}, id={unit.AdUnitId}, 本次运行停止请求. {result.Reason}");
+                    AdsLog.Error($"平台拒绝加载, format={unit.Format}, id={unit.AdUnitId}, code={result.ErrorCode}, 本次运行停止请求.");
                 }
                 else if (!result.Threw)
                     AdsLog.Warn($"平台报告加载失败, format={unit.Format}, adUnitId={unit.AdUnitId}, 库存已恢复空闲.");
             }
 
             // 后续重试或换档可能同步发单, 先发出本次终态事件.
-            Events?.LoadCompleted(result);
+            Events?.LoadCompleted(result, unit.ConsecutiveFailures);
             completed?.Invoke(result);
         }
 

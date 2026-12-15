@@ -42,10 +42,12 @@ namespace LSFramework.Ads.Tracking
         /// <param name="placement">业务版位.</param>
         /// <param name="decisionId">当前决策标识.</param>
         /// <param name="target">当前目标.</param>
+        /// <param name="context">请求时的业务快照.</param>
         /// <returns>本次机会的事件入口.</returns>
-        internal AdShowOpportunity Request(AdFormat format, string placement, string decisionId = null, AdTier? target = null)
+        internal AdShowOpportunity Request(AdFormat format, string placement, string decisionId = null,
+            AdTier? target = null, AdShowContext? context = null)
         {
-            return new AdShowOpportunity(this._tracker, this._elapsed, format, placement, decisionId, target, Sample(format));
+            return new AdShowOpportunity(this._tracker, this._elapsed, format, placement, decisionId, target, Sample(format), context);
         }
 
         /// <summary>无法唯一归属的收益仅供核对, 不分配展示标识.</summary>
@@ -100,15 +102,24 @@ namespace LSFramework.Ads.Tracking
 
         /// <summary>按首次有效结果计算耗时, 错误详情只使用受控分类.</summary>
         /// <param name="result">真实终态, 原始失败说明不进入事件.</param>
-        internal void LoadCompleted(AdLoadResult result)
+        /// <param name="failures">该单元最近一次成功后的连续失败次数.</param>
+        internal void LoadCompleted(AdLoadResult result, int failures)
         {
             var data = FromLoad(result.Source);
             data.LoadDurationMs = (long)result.Duration.TotalMilliseconds;
             data.ErrorCode = result.ErrorCode;
 
             // 只传固定分类, 避免平台错误文本混入分析数据.
-            if (!result.Success)
-                data.ErrorMessage = result.Threw ? "LoadException" : result.CanRetry ? "PlatformFailure" : "InvalidConfiguration";
+            data.Responses = result.Info.Responses;
+            if (result.Success)
+                ApplyValue(ref data, result.Info);
+            else
+            {
+                // 异常堆栈及平台原始错误不进入本地或远程事件.
+                data.ConsecutiveFailures = failures;
+                data.ErrorMessage = result.Threw ? "LoadException" : SafeReason(result.Reason,
+                    result.CanRetry ? "PlatformFailure" : "InvalidConfiguration");
+            }
             var type = result.Success ? AdEventType.LoadSucceeded : AdEventType.LoadFailed;
             this._tracker.Track(type, result.Source.Format, data);
         }
@@ -155,6 +166,36 @@ namespace LSFramework.Ads.Tracking
                 LoadReason = source.LoadReason,
                 RetryCount = source.RetryCount
             };
+        }
+
+        /// <summary>仅保留已知错误语义, 避免原文里的地址、令牌或用户标识进入事件.</summary>
+        /// <param name="message">平台回调的原始说明.</param>
+        /// <param name="fallback">无法识别时的安全分类.</param>
+        /// <returns>允许发送的错误短语.</returns>
+        internal static string SafeReason(string message, string fallback)
+        {
+            if (string.IsNullOrWhiteSpace(message))
+                return fallback;
+            foreach (var phrase in SafePhrases)
+            {
+                if (message.IndexOf(phrase, StringComparison.OrdinalIgnoreCase) >= 0)
+                    return phrase;
+            }
+            return fallback;
+        }
+
+        private static readonly string[] SafePhrases = { "All attempted networks failed", "no fill", "no ads available", "invalid ad unit", "not ready",
+            "network error", "timed out", "timeout", "no internet", "already showing", "expired" }; // 允许保留的错误短语.
+
+        /// <summary>记录平台可见的单次广告价值, 与实际展示收益分开.</summary>
+        /// <param name="data">正在生成的事件.</param>
+        /// <param name="info">平台回调提供的估值和来源.</param>
+        internal static void ApplyValue(ref AdEventData data, AdPlatformInfo info)
+        {
+            data.Network = info.Network;
+            data.Precision = info.Precision;
+            if (info.ValueUsd >= 0 && info.ValueUsd <= double.MaxValue)
+                data.ValueUsd = info.ValueUsd;
         }
     }
 }

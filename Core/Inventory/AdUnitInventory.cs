@@ -24,6 +24,7 @@ namespace LSFramework.Ads.Inventory
         public string AdUnitId { get; private set; } // 平台回调匹配库存时使用的单元 ID.
         public AdUnitInventoryState State { get; private set; } // 当前加载、就绪或占用状态.
         internal AdLoadRetry Retry { get; } = new AdLoadRetry(); // 本单元独享的退避记录, 等待期间库存仍为 Idle.
+        internal int ConsecutiveFailures { get; private set; } // 按单元累计, 与退避上限和换档无关.
         internal AdExpiration Expiration { get; } = new AdExpiration(); // 本单元的有效性检查与失效补货任务.
         internal AdLoadContext LoadContext { get; set; } // 在途、就绪或已占用库存的原始加载来源.
         internal Action<AdLoadResult> LoadCompleted { get; set; } // 仅在途请求持有的结果通知.
@@ -55,13 +56,17 @@ namespace LSFramework.Ads.Inventory
         {
             // 只有真实在途请求成功才清除连续失败记录.
             if (TryTransition(AdUnitInventoryState.Loading, AdUnitInventoryState.Ready))
+            {
+                ConsecutiveFailures = 0;
                 Retry.Reset();
+            }
         }
 
         /// <summary>本单元的加载请求确定失败时恢复空闲. 业务等待超时时, 请求仍在途, 应保留加载状态.</summary>
         public void MarkLoadFailed()
         {
-            TryTransition(AdUnitInventoryState.Loading, AdUnitInventoryState.Idle);
+            if (TryTransition(AdUnitInventoryState.Loading, AdUnitInventoryState.Idle) && ConsecutiveFailures < int.MaxValue)
+                ConsecutiveFailures++;
         }
 
         /// <summary>用来处理广告已经加载完毕,但是之后广告过期的情况.</summary>

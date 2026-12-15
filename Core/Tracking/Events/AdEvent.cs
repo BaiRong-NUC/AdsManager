@@ -1,6 +1,7 @@
 using System;
 using System.Globalization;
 using LSFramework.Ads.Contracts;
+using LSFramework.Ads.Contracts.Loading;
 using LSFramework.Ads.Decision.Data;
 using LSFramework.Ads.Tracking.Samples;
 
@@ -9,6 +10,16 @@ namespace LSFramework.Ads.Tracking.Events
     /// <summary>调用方按事件填写的可选字段, 采集时按值复制.</summary>
     public struct AdEventData
     {
+        private AdNetworkResponse[] _responses; // 独立副本, 防止任一接收器改写其他接收器的数据.
+        public AdShowContext? ShowContext { get; set; } // 展示请求时的业务快照.
+        public int? ConsecutiveFailures { get; set; } // 同格式同单元连续失败次数, 首败为 1.
+        public double? ValueUsd { get; set; } // 加载或展示失败时的估值, 不计入收益.
+        public AdNetworkResponse[] Responses
+        {
+            get => (AdNetworkResponse[])this._responses?.Clone();
+            set => this._responses = (AdNetworkResponse[])value?.Clone();
+        }
+
         public AdTrainingSample? Sample { get; set; } // 请求或正式采用时的可见状态.
         public AdTrainingSample? PredictionInput { get; set; } // 仅正式采用时记录产生该结果的原始输入.
         public double? PredictedEcpm { get; set; } // 本轮输出的美元 eCPM, 未得到有效预测时为空.

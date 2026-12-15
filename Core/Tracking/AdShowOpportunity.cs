@@ -25,8 +25,9 @@ namespace LSFramework.Ads.Tracking
         /// <param name="decisionId">请求时决策标识.</param>
         /// <param name="target">请求时目标档.</param>
         /// <param name="sample">占用前的库存和环境快照.</param>
+        /// <param name="context">请求时冻结的业务快照.</param>
         internal AdShowOpportunity(AdTracker tracker, Func<TimeSpan> elapsed, AdFormat format,
-            string placement, string decisionId, AdTier? target, AdTrainingSample? sample)
+            string placement, string decisionId, AdTier? target, AdTrainingSample? sample, AdShowContext? context)
         {
             this._tracker = tracker;
             this._elapsed = elapsed;
@@ -34,7 +35,8 @@ namespace LSFramework.Ads.Tracking
             this._format = format;
             this._data = new AdEventData
             {
-                ShowId = tracker.NewShowId(), Placement = placement, DecisionId = decisionId, TargetTier = target
+                ShowId = tracker.NewShowId(), Placement = placement, DecisionId = decisionId, TargetTier = target,
+                ShowContext = context
             };
             var request = this._data;
             request.Sample = sample;
@@ -97,7 +99,8 @@ namespace LSFramework.Ads.Tracking
         /// <summary>结束一次展示, 未确认展示时不伪造展示时长.</summary>
         /// <param name="failure">受控失败分类, 正常关闭为空.</param>
         /// <param name="code">可选平台错误码.</param>
-        internal void End(string failure, int? code)
+        /// <param name="info">失败时平台返回的渠道与估值.</param>
+        internal void End(string failure, int? code, AdPlatformInfo info)
         {
             var data = this._data;
             var now = this._elapsed();
@@ -105,6 +108,8 @@ namespace LSFramework.Ads.Tracking
             data.ShowDurationMs = (long?)(now - this._displayed)?.TotalMilliseconds;
             data.ErrorCode = code;
             data.ErrorMessage = failure;
+            if (failure != null)
+                AdLifecycleEvents.ApplyValue(ref data, info);
             this._tracker.Track(failure == null ? AdEventType.ShowClosed : AdEventType.ShowFailed, this._format, data);
         }
     }

@@ -12,6 +12,7 @@ namespace LSFramework.Ads.Contracts.Loading
         internal int? ErrorCode { get; } // 平台提供的数值错误码.
         internal bool CanRetry { get; } // 失败后是否允许按策略重试.
         internal bool Threw { get; } // 平台调用是否在返回结果前抛错.
+        internal AdPlatformInfo Info { get; } // 该次回调提供的渠道、估值和响应.
 
         /// <summary>在分发给库存、决策和采集前固定同一份结果.</summary>
         /// <param name="source">实际加载来源.</param>
@@ -20,8 +21,9 @@ namespace LSFramework.Ads.Contracts.Loading
         /// <param name="errorCode">平台错误码.</param>
         /// <param name="canRetry">平台是否允许重试.</param>
         /// <param name="threw">是否为同步调用异常.</param>
+        /// <param name="info">可选的平台回调数据.</param>
         internal AdLoadResult(AdLoadContext source, TimeSpan endedAt, string reason = null,
-            int? errorCode = null, bool canRetry = true, bool threw = false)
+            int? errorCode = null, bool canRetry = true, bool threw = false, AdPlatformInfo info = default)
         {
             Source = source;
             Duration = endedAt - source.StartedAt;
@@ -29,6 +31,7 @@ namespace LSFramework.Ads.Contracts.Loading
             ErrorCode = errorCode;
             CanRetry = !source.LoadedAt.HasValue && canRetry;
             Threw = threw;
+            Info = info;
         }
     }
 }

@@ -36,6 +36,7 @@ namespace LSFramework.Ads.Flow.Show
 
         /// <summary>绑定一次展示的奖励与结束通知, 再调用平台展示.</summary>
         /// <param name="reservation">该入口使用的单元配置和就绪查询.</param>
+        /// <param name="context">发起请求时的业务快照.</param>
         /// <param name="placement">调用方提供的广告版位标识.</param>
         /// <param name="onReward">收到激励奖励时执行一次, 可为空.</param>
         /// <param name="onClose">请求被拦截、广告关闭或展示失败时执行一次, 可为空.</param>
@@ -44,14 +45,15 @@ namespace LSFramework.Ads.Flow.Show
             AdPreloadFlow reservation,
             string placement,
             Action onReward = null,
-            Action onClose = null)
+            Action onClose = null,
+            AdShowContext? context = null)
         {
             // 各版位和格式共用全屏展示权, 已有请求占用时直接结束本次请求.
             if (IsFullScreenBusy)
             {
                 if (reservation != null)
                     this._events?.Request(reservation.Format, placement, reservation.DecisionId,
-                        reservation.OriginalTarget).Reject(AdRejectReason.FullScreenBusy);
+                        reservation.OriginalTarget, context).Reject(AdRejectReason.FullScreenBusy);
                 AdShowSession.NotifyClosed(onClose, placement);
                 return false;
             }
@@ -76,7 +78,7 @@ namespace LSFramework.Ads.Flow.Show
             this._isReserving = true;
             try
             {
-                opportunity = this._events?.Request(reservation.Format, placement, reservation.DecisionId, selected);
+                opportunity = this._events?.Request(reservation.Format, placement, reservation.DecisionId, selected, context);
                 reservation.TryReserveForShow(out unit, out actual);
             }
             finally

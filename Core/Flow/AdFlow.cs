@@ -1,5 +1,6 @@
 using System;
 using LSFramework.Ads.Contracts;
+using LSFramework.Ads.Contracts.Loading;
 using LSFramework.Ads.Decision.Model;
 using LSFramework.Ads.Flow.Preload;
 using LSFramework.Ads.Flow.Sampling;
@@ -96,17 +97,18 @@ namespace LSFramework.Ads.Flow
         /// <param name="placement">游戏业务版位.</param>
         /// <param name="onClose">本次点击结束时通知调用方, 可为空.</param>
         /// <returns>成功发起插屏展示时为 true.</returns>
-        public bool TryShowInterstitial(string placement, Action onClose = null)
+        /// <param name="context">本次请求的关卡和对局快照.</param>
+        public bool TryShowInterstitial(string placement, Action onClose = null, AdShowContext? context = null)
         {
             // 插屏停用时立即结束本次请求.
             if (this._interstitial == null)
             {
-                this._preloader.Events?.Request(AdFormat.INTER, placement).Reject(AdRejectReason.FormatDisabled);
+                this._preloader.Events?.Request(AdFormat.INTER, placement, context: context).Reject(AdRejectReason.FormatDisabled);
                 AdShowSession.NotifyClosed(onClose, placement);
                 return false;
             }
 
-            return this._showFlow.TryShow(this._interstitial, placement, null, onClose);
+            return this._showFlow.TryShow(this._interstitial, placement, null, onClose, context);
         }
 
         /// <summary>从当前激励库存申请展示, 将奖励和结束通知交给本次请求的调用方.</summary>
@@ -114,17 +116,18 @@ namespace LSFramework.Ads.Flow
         /// <param name="onReward">平台交付奖励时执行一次的回调, 可为空.</param>
         /// <param name="onClose">请求被拦截或会话结束时执行一次的回调, 可为空.</param>
         /// <returns>平台展示调用正常返回时为 true, 全屏忙、无可用单元或调用失败时为 false.</returns>
-        public bool TryShowRewarded(string placement, Action onReward, Action onClose = null)
+        /// <param name="context">本次请求的关卡和对局快照.</param>
+        public bool TryShowRewarded(string placement, Action onReward, Action onClose = null, AdShowContext? context = null)
         {
             // 激励停用时立即结束本次请求, 奖励只在平台确认后交付.
             if (this._rewarded == null)
             {
-                this._preloader.Events?.Request(AdFormat.REWARDED, placement).Reject(AdRejectReason.FormatDisabled);
+                this._preloader.Events?.Request(AdFormat.REWARDED, placement, context: context).Reject(AdRejectReason.FormatDisabled);
                 AdShowSession.NotifyClosed(onClose, placement);
                 return false;
             }
 
-            return this._showFlow.TryShow(this._rewarded, placement, onReward, onClose);
+            return this._showFlow.TryShow(this._rewarded, placement, onReward, onClose, context);
         }
 
         /// <summary>单独记录无法归属的有效收入, 不影响任何展示和选档.</summary>
@@ -151,10 +154,11 @@ namespace LSFramework.Ads.Flow
         /// <param name="format">广告格式.</param>
         /// <param name="adUnitId">广告单元.</param>
         /// <param name="loadId">发单时的标识, 旧平台传空.</param>
-        public void OnAdLoaded(AdFormat format, string adUnitId, string loadId)
+        /// <param name="info">本次回调的渠道信息.</param>
+        public void OnAdLoaded(AdFormat format, string adUnitId, string loadId, AdPlatformInfo info = default)
         {
             if (!this._disposed)
-                this._preloader.OnAdLoaded(format, adUnitId, loadId);
+                this._preloader.OnAdLoaded(format, adUnitId, loadId, info);
         }
 
         /// <summary>将平台加载失败事件交回原请求, 由决策层记录失败并准备对应的后继.</summary>
@@ -164,11 +168,12 @@ namespace LSFramework.Ads.Flow
         /// <param name="canRetry">平台确认单元配置不可用时传入 false.</param>
         /// <param name="errorCode">平台返回的可选错误码.</param>
         /// <param name="loadId">支持请求关联的平台回传发单时的标识.</param>
+        /// <param name="info">本次失败的渠道响应.</param>
         public void OnAdLoadFailed(AdFormat format, string adUnitId, string reason = null,
-            bool canRetry = true, int? errorCode = null, string loadId = null)
+            bool canRetry = true, int? errorCode = null, string loadId = null, AdPlatformInfo info = default)
         {
             if (!this._disposed)
-                this._preloader.OnAdLoadFailed(format, adUnitId, reason, canRetry, errorCode, loadId);
+                this._preloader.OnAdLoadFailed(format, adUnitId, reason, canRetry, errorCode, loadId, info);
         }
 
         /// <summary>停止各格式的备货流程, 使迟到推理无法请求广告.</summary>
