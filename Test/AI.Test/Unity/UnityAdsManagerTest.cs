@@ -2,10 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
-using LSFramework.Ads.Host.Unity;
+using LSFramework.Ads.Flow.Show;
 using LSFramework.Ads.Tests.AI.Test.Tracking;
 using LSFramework.Ads.Tests.AI.Test.Statistics;
-using LSFramework.Ads.Contracts;
 using LSFramework.Ads.Tracking.Events;
 using LSFramework.Ads.Tests.Support;
 
@@ -27,7 +26,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
                 var rewards = 0;
                 Action close = () => closes++;
                 Action reward = () => rewards++;
-                TestAssert.That(!UnityAdsManager.TryShowRewarded("revive", reward, close) && closes == 1, "未初始化应结束点击.");
+                TestAssert.That(!AdsManager.TryShowRewarded("revive", reward, close) && closes == 1, "未初始化应结束点击.");
                 var sink = new RecordingAdEventSink();
                 var config = new AdsConfig(
                     rewardedIds: new[] { "test-fallback", "test-target" },
@@ -35,40 +34,47 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
                 config.Model = TestPrices.First;
                 config.Tracking.LocalFiles = false;
                 var store = new MemoryStatisticsStore();
-                config.Tracking.LocalStatistics = true;
+                TestAssert.That(config.Tracking.LocalStatistics && config.LowerOnLoadFailure, "统一入口应默认启用历史和退档.");
                 config.Tracking.StatisticsStore = store;
                 config.Tracking.Sink = sink;
-                UnityAdsManager.Configure(config);
-                TestAssert.That(UnityAdsManager.Init() && UnityAdsManager.Init(), "重复初始化应复用已启动的宿主.");
+                TestAssert.That(AdsManager.Init(config) && AdsManager.Init(config), "重复初始化应复用已启动的宿主.");
+                AdsManager.UpdateGameContext(new AdShowContext { UnitId = "first" });
                 TestAssert.That(context.PendingCount == 3, "宿主首轮应安排两个激励单元及一个插屏单元.");
                 TestAssert.That(sink.Events[0].EventType == AdEventType.DecisionSelected
                     && sink.Events[0].Data.Sample?.Environment.IsTest == true, "宿主漏记首轮决策或模拟流量标记.");
-                TestAssert.That(!UnityAdsManager.TryPreloadRewarded(), "首轮在途应合并重复预加载.");
-                TestAssert.That(!UnityAdsManager.TryShowRewarded("revive", reward, close) && closes == 2, "尚未就绪应立即结束点击.");
+                TestAssert.That(!AdsManager.TryPreloadRewarded(), "首轮在途应合并重复预加载.");
+                TestAssert.That(!AdsManager.TryShowRewarded("revive", reward, close) && closes == 2, "尚未就绪应立即结束点击.");
 
                 // 按入队顺序投递激励基准、激励最高档和插屏基准档的加载结果, 再展示已就绪的激励.
                 context.Advance();
                 context.Advance();
                 context.Advance();
-                TestAssert.That(UnityAdsManager.TryShowRewarded("revive", reward, close) && rewards == 0, "开始展示时应继续等候奖励.");
+                TestAssert.That(AdsManager.TryShowRewarded("revive", reward, close) && rewards == 0, "开始展示时应继续等候奖励.");
 
                 // 奖励先到, 关闭前的再次点击仍需立即结束且不能发奖.
                 context.Advance();
                 TestAssert.That(rewards == 1 && closes == 2, "发奖后仍应等待本次展示关闭.");
-                TestAssert.That(!UnityAdsManager.TryShowRewarded("again", reward, close) && closes == 3, "展示中重复点击应独立结束.");
+                TestAssert.That(!AdsManager.TryShowRewarded("again", reward, close) && closes == 3, "展示中重复点击应独立结束.");
 
                 // 投递关闭和补货, 核对原会话独立结束, 新的展示可以再次交付完整奖励和关闭.
                 context.Advance();
                 TestAssert.That(closes == 4 && rewards == 1, "原会话应单独收到一次关闭.");
                 context.Advance();
-                TestAssert.That(UnityAdsManager.TryShowRewarded("revive", reward, close), "补货后应能再次展示.");
+                TestAssert.That(AdsManager.TryShowRewarded("revive", reward, close,
+                    new AdShowContext { UnitId = "override" }), "补货后应能再次展示.");
                 context.Advance();
                 context.Advance();
                 TestAssert.That(rewards == 2 && closes == 5, "第二次展示也应各交付一次奖励和关闭.");
 
+                // 单次覆盖只作用于当前展示, 历史事件使用请求时的快照.
+                AdsManager.UpdateGameContext(null);
+                TestAssert.That(sink.Events.Where(item => item.EventType == AdEventType.ShowSubmitted)
+                    .Select(item => item.Data.ShowContext?.UnitId).SequenceEqual(new[] { "first", "override" }),
+                    "两次展示应分别绑定默认与单次覆盖的对局.");
+
                 // 本地只累计确认展示, 全部请求和奖励仍可从事件接收器观察.
-                UnityAdsManager.FlushTracking();
-                var stats = UnityAdsManager.Statistics.Read(AdFormat.REWARDED);
+                AdsManager.FlushTracking();
+                var stats = AdsManager.Statistics.Read(AdFormat.REWARDED);
                 TestAssert.That(stats.SessionDisplayed == 2 && store.Saved?.TodayDisplayed == 2 &&
                     sink.Events.Count(item => item.EventType == AdEventType.ShowRequested) == 4 &&
                     sink.Events.Count(item => item.EventType == AdEventType.RewardReceived) == 2,
@@ -83,7 +89,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
 
         private sealed class GameContext : SynchronizationContext
         {
-            private readonly Queue<Action> _pending = new();
+            private readonly Queue<Action> _pending = new(); // 等待主线程推进的回调.
 
             /// <summary>等待主线程处理的模拟平台事件数.</summary>
             internal int PendingCount => this._pending.Count;

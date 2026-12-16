@@ -2,9 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
-using LSFramework.Ads.Adapters.Runtime.Tracking.Firebase;
-using LSFramework.Ads.Contracts;
-using LSFramework.Ads.Contracts.Loading;
+using LSFramework.Ads.Tracking.Firebase;
 using LSFramework.Ads.Flow;
 using LSFramework.Ads.Tests.AI.Test.Flow;
 using LSFramework.Ads.Tests.AI.Test.Preload;
@@ -12,6 +10,8 @@ using LSFramework.Ads.Tests.AI.Test.Scheduling;
 using LSFramework.Ads.Tests.Support;
 using LSFramework.Ads.Tracking;
 using LSFramework.Ads.Tracking.Events;
+using LSFramework.Ads.Platform.Contracts;
+using LSFramework.Ads.Flow.Show;
 
 namespace LSFramework.Ads.Tests.AI.Test.Tracking
 {

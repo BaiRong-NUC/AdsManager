@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using LSFramework.Ads.Contracts;
 using LSFramework.Ads.Inventory;
 using LSFramework.Ads.Inventory.Loading;
 using LSFramework.Ads.Decision.Configuration;

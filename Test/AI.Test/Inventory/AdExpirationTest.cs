@@ -1,7 +1,6 @@
 using System;
 using System.Linq;
 using System.Runtime.CompilerServices;
-using LSFramework.Ads.Contracts;
 using LSFramework.Ads.Flow;
 using LSFramework.Ads.Inventory;
 using LSFramework.Ads.Inventory.Loading;

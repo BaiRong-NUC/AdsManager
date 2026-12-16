@@ -1,13 +1,12 @@
 using System;
 using System.Linq;
-using LSFramework.Ads.Contracts;
-using LSFramework.Ads.Contracts.Loading;
 using LSFramework.Ads.Flow;
 using LSFramework.Ads.Tests.AI.Test.Flow;
 using LSFramework.Ads.Tests.AI.Test.Scheduling;
 using LSFramework.Ads.Tests.Support;
 using LSFramework.Ads.Tracking;
 using LSFramework.Ads.Tracking.Events;
+using LSFramework.Ads.Platform.Contracts;
 
 namespace LSFramework.Ads.Tests.AI.Test.Tracking
 {

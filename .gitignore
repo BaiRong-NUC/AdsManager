@@ -7,7 +7,9 @@ obj/
 TMP/
 .vscode/
 *.meta
+!SDK/**/*.meta
+!SDK/*.meta
 
-Core/Decision/Model/Analysis/*
+SDK/Runtime/Decision/Model/Analysis/*
 
 Docs/Analyzes/Papers/
