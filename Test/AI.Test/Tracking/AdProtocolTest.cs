@@ -17,6 +17,21 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
 {
     internal static class AdProtocolTest
     {
+        /// <summary>遍历内部事件, 验证只有约定事件离开 SDK, 并保留激励未就绪口径.</summary>
+        internal static void AllowedEvents()
+        {
+            var names = new List<string>();
+            var tracker = new AdTracker(FirebaseEventSink.CreateMax((name, _) => names.Add(name)));
+
+            // 同一份内部快照逐项投递, 决策、奖励、环境及重试等信息不得单独外发.
+            var data = new AdEventData { RevenueUsd = 0, RejectReason = AdRejectReason.NoInventory };
+            foreach (var type in Enum.GetValues<AdEventType>())
+                tracker.Track(type, AdFormat.REWARDED, data);
+            TestAssert.That(names.Count == 8 && names.Count(name => name == "ls_ad_show") == 2 &&
+                names.ToHashSet().SetEquals(["ls_ad_request", "ls_ad_load", "ls_ad_show", "ls_fail_display", "ad_impression"]),
+                "远程事件集合或激励展示次数错误.");
+        }
+
         /// <summary>用内存出口验证四点位共用投递方法, 只对已归属收益计收一次.</summary>
         internal static void DirectRevenue()
         {
@@ -33,7 +48,8 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
             flow.TryShowInterstitial("GameWin", context: new AdShowContext { LevelId = "01", UnitId = "round", Flag = "daily" });
             var session = presenter.Requests.Single();
             session.OnDisplayed();
-            TestAssert.That(rows.Select(row => row.Name).SequenceEqual(new[] { "ls_ad_request", "ls_fail_display", "ls_ad_load" }),
+            TestAssert.That(rows.Select(row => row.Name).SequenceEqual(new[] { "ls_ad_request", "ls_fail_display", "ls_ad_load", "ls_ad_show" })
+                && Equals(rows.Last().Data["is_ready"], 1L) && Equals(rows.Last().Data["placement"], "GameWin"),
                 "展示或加载估值提前计收.");
 
             // 同一会话重复回调及未归属收益均不能触发第二次直报.
@@ -99,7 +115,8 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
                 session.OnRevenuePaid(0.01, "Meta", "exact");
                 flow.OnUnmatchedRevenue(AdFormat.REWARDED, "middle", 1, "Meta", "exact");
                 TestAssert.That(extras.Count == 2 && Equals(extras[0]["ad_unique_id"], actual) && Equals(extras[0]["flag"], flag)
-                    && extras[1].Count == 0 && rows.All(row => row.Name is "ls_ad_request" or "ls_ad_load"), "收益重复或跨轮错配.");
+                    && extras[1].Count == 0 && rows.Count(row => row.Name == "ls_ad_show") == 1
+                    && rows.All(row => row.Name is "ls_ad_request" or "ls_ad_load" or "ls_ad_show"), "收益重复或跨轮错配.");
             }
         }
 
