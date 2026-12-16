@@ -3,7 +3,6 @@ using LSFramework.Ads.Tests.AI.Test.Flow;
 using LSFramework.Ads.Tests.AI.Test.Unity;
 using LSFramework.Ads.Tests.AI.Test.Inventory;
 using LSFramework.Ads.Tests.AI.Test.Preload;
-using LSFramework.Ads.Tests.AI.Test.Routing;
 using LSFramework.Ads.Tests.AI.Test.Scheduling;
 using LSFramework.Ads.Tests.AI.Test.Tracking;
 using LSFramework.Ads.Tests.AI.Test.Statistics;
@@ -37,13 +36,16 @@ namespace LSFramework.Ads.Tests
             Run("异步决策采集", AdLoadTrackingTest.DelayedDecision);
             Run("可选采集", AdLoadTrackingTest.OptionalTracking);
             Run("跨请求迟到回调", AdLoadIsolationTest.LateCallbacks);
-            Run("决策与事件历史隔离", AdLoadIsolationTest.SeparateHistories);
             Run("展示机会与迟到收益", AdOpportunityTest.AttributeRevenue);
             Run("本地训练样本反读", AdLocalTrackingTest.ReadBack);
-            Run("Firebase 离线映射", FirebaseMappingTest.VerifyExport);
+            Run("Firebase 上报白名单", AdProtocolTest.AllowedEvents);
+            Run("跨实例加载与收益关联", AdProtocolTest.Attribute);
+            Run("MAX 收益直报映射", AdProtocolTest.DirectRevenue);
+            Run("连续失败与展示失败", AdProtocolTest.Failures);
+            Run("竞价响应分片", AdProtocolTest.Encode);
 
             // 验证本地统计与事件明细独立, 存储不可用时不丢失内存计数.
-            Run("统计分母与跨日", AdStatisticsTest.LoadAndDisplay);
+            Run("展示序列与跨日", AdStatisticsTest.LoadAndDisplay);
             Run("统计恢复与异常隔离", AdStatisticsTest.Persistence);
 
             Run("库存", AdUnitInventoryTest.LateTargetLoadDoesNotChangeReservedFallback);
@@ -70,12 +72,13 @@ namespace LSFramework.Ads.Tests
             Run("前台复核", AdExpirationTest.ForegroundAndExit);
 
             // 真实目标结果决定下一轮, 候选本身不会向平台发请求.
-            Run("决策路由", AdPreloadRouterTest.PendingTargetAndWarmBranch);
-            Run("决策反馈", AdPreloadRouterTest.FailureRevenueAndStaleDecision);
-            Run("高档兜底", AdPreloadRouterTest.HighSelectsOnlyHighOrBase);
-            Run("本地历史", AdPreloadRouterTest.RestoreLocalHistory);
-            Run("中档补货", AdPreloadRouterTest.RefillMiddleWithReadyBase);
-            Run("决策关闭", AdPreloadRouterTest.StoppedPendingInference);
+            Run("每轮只预测一次", AdPreloadFlowTest.OncePerRound);
+            Run("退档和基准兜底归因", AdPreloadFlowTest.LowerAfterFailure);
+            Run("迟到预测与退出", AdPreloadFlowTest.StaleResults);
+            Run("十梯度价格分界", AdPreloadFlowTest.Bands);
+            Run("异常回退基准", AdPreloadFlowTest.InvalidPrediction);
+            Run("特征与历史恢复", AdPreloadFlowTest.RestoreLocalHistory);
+            Run("旧统计存档迁移", AdStatisticsTest.Legacy);
 
             // 模拟玩家点击时的选档、平台复核和重复占用, 核对实际交给展示流程的 ID.
             Run("展示占用", AdShowReservationTest.TargetFailureReservesFallbackOnlyOnce);

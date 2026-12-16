@@ -1,9 +1,9 @@
 using System;
 using System.Collections.Generic;
-using LSFramework.Ads.Contracts;
 using LSFramework.Ads.Inventory;
 using LSFramework.Ads.Inventory.Loading;
-using LSFramework.Ads.Routing;
+using LSFramework.Ads.Decision.Configuration;
+using LSFramework.Ads.Flow.Preload;
 using LSFramework.Ads.Tests.AI.Test.Preload;
 using LSFramework.Ads.Tests.Support;
 
@@ -14,25 +14,24 @@ namespace LSFramework.Ads.Tests.AI.Test.Inventory
         private const AdFormat Format = AdFormat.REWARDED;
         private const string Target = "rewarded-target";
         private const string Fallback = "rewarded-fallback";
-        private static readonly AdUnitRoute Route = new(Format, new[] { Fallback, Target });
+        private static readonly AdUnitConfig Units = new(Format, new[] { Fallback, Target }); // 基准和目标共用的配置.
 
         /// <summary>目标加载失败后, 第一次点击取得兜底, 紧接着的第二次点击无法重复取得同一条广告.</summary>
         internal static void TargetFailureReservesFallbackOnlyOnce()
         {
-            // 从空库存启动路由. 平台复核只对激励格式的兜底返回就绪, 并记录查询次数.
+            // 从空库存启动备货. 平台复核只对激励格式的兜底返回就绪, 并记录查询次数.
             var inventory = new AdInventory();
             var loader = new RecordingAdLoader();
             var preloader = new AdPreloader(inventory, loader);
-            var router = new AdPreloadRouter(preloader, Route);
             var checks = 0;
-            var reservation = router.CreateShowReservation((format, candidateId) =>
+            var reservation = new AdPreloadFlow(preloader, Units, (format, candidateId) =>
             {
                 checks++;
                 return format == Format && candidateId == Fallback;
-            });
+            }, TestPrices.First);
 
             // 同时准备目标和兜底, 再让目标先失败. 在兜底回调到来前点击, 两档都不能占用或触发平台复核.
-            TestAssert.That(router.TryPreload(), "应开始目标预加载.");
+            TestAssert.That(reservation.TryPreload(), "应开始目标预加载.");
             preloader.OnAdLoadFailed(Format, Target);
             TestAssert.That(loader.Requests.Count == 2 && loader.Requests[0] == (Format, Fallback), "目标失败应复用已在途的兜底.");
             TestAssert.That(!reservation.TryReserveForShow(out var unit) && unit == null && checks == 0, "兜底加载中应返回无库存.");
@@ -56,12 +55,11 @@ namespace LSFramework.Ads.Tests.AI.Test.Inventory
             var target = LoadUnit(inventory, Target);
             var fallback = LoadUnit(inventory, Fallback);
             var queries = new List<string>();
-            var router = new AdPreloadRouter(new AdPreloader(inventory, new RecordingAdLoader()), Route);
-            var reservation = router.CreateShowReservation((format, candidateId) =>
+            var reservation = new AdPreloadFlow(new AdPreloader(inventory, new RecordingAdLoader()), Units, (format, candidateId) =>
             {
                 queries.Add(candidateId);
                 return format == Format;
-            });
+            }, TestPrices.First);
 
             // 目标可用时应立即交付目标库存. 即使兜底也可展示, 本次点击也只查询和占用目标.
             TestAssert.That(reservation.TryReserveForShow(out var unit) && unit == target, "两档就绪时应交付目标库存.");
@@ -77,15 +75,15 @@ namespace LSFramework.Ads.Tests.AI.Test.Inventory
             var inventory = new AdInventory();
             var target = LoadUnit(inventory, Target);
             var fallback = LoadUnit(inventory, Fallback);
-            var router = new AdPreloadRouter(new AdPreloader(inventory, new RecordingAdLoader()), Route);
-            var reservation = router.CreateShowReservation((format, candidateId) => format == Format && candidateId == Fallback);
+            var reservation = new AdPreloadFlow(new AdPreloader(inventory, new RecordingAdLoader()), Units,
+                (format, candidateId) => format == Format && candidateId == Fallback, TestPrices.First);
 
             // 复核排除过期目标后应返回兜底库存. 展示后释放兜底, 确认过期目标允许新一轮加载.
             TestAssert.That(reservation.TryReserveForShow(out var unit) && unit == fallback, "目标已过期时应取得兜底库存.");
             TestAssert.That(target.State == AdUnitInventoryState.Idle && fallback.State == AdUnitInventoryState.Reserved,
                 "平台报告目标不可用后只应占用兜底.");
             fallback.ReleaseAfterShow();
-            TestAssert.That(router.TryPreload(), "已过期的库存应允许目标重新加载.");
+            TestAssert.That(reservation.TryPreload(), "已过期的库存应允许目标重新加载.");
         }
 
         /// <summary>目标复核抛错且兜底未登记时返回无库存, 下次点击仍可复核原目标.</summary>
@@ -95,8 +93,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Inventory
             var inventory = new AdInventory();
             var target = LoadUnit(inventory, Target);
             var checks = 0;
-            var router = new AdPreloadRouter(new AdPreloader(inventory, new RecordingAdLoader()), Route);
-            var reservation = router.CreateShowReservation((format, candidateId) =>
+            var reservation = new AdPreloadFlow(new AdPreloader(inventory, new RecordingAdLoader()), Units, (format, candidateId) =>
             {
                 if (++checks == 1)
                 {
@@ -104,7 +101,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Inventory
                 }
 
                 return format == Format && candidateId == Target;
-            });
+            }, TestPrices.First);
 
             // 查询异常无法确定库存过期. 第一次申请失败且不登记兜底, 第二次可以正常取用目标.
             TestAssert.That(!reservation.TryReserveForShow(out var unit) && unit == null, "异常且无兜底时应返回失败.");

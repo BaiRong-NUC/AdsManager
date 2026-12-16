@@ -1,4 +1,3 @@
-using LSFramework.Ads.Contracts;
 using LSFramework.Ads.Inventory;
 using LSFramework.Ads.Tests.Support;
 

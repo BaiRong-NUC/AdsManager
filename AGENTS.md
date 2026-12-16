@@ -16,11 +16,12 @@
 
 ## 项目结构
 
-- `AGENTS.md` 所在目录是项目根目录. 新版广告管理器的源码按模块放入根目录下相应的子目录. 每个模块使用独立目录, 即使只有一个源码文件也遵循此约定.
-- 模块内有不同职责时按用途建立子目录, 例如 `Core/Contracts/Loading/AdLoadResult.cs` 使用 `LSFramework.Ads.Contracts.Loading`. 移动公开类型时同步检查引用并说明迁移方式.
+- `AGENTS.md` 所在目录是项目根目录. Unity 包位于 `SDK/`, 包清单为 `SDK/package.json`, 运行时代码统一编入 `SDK/Runtime/AdsManager.asmdef`. 保留已提交的 `.meta` 和 GUID, 移动资源时一并移动对应 `.meta`.
+- 统一入口为 `AdsManager.Init(config)`, 每局用 `UpdateGameContext` 设置展示上下文. 模块内按用途建立子目录, 移动公开类型时同步检查引用并说明迁移方式.
 - `Docs/` 存放项目文档.
-- `Core/` 使用与宿主无关的广告概念编写接口、注释和日志. 业务版位由调用方传入, 奖励的具体用途由调用方处理. Unity 生命周期和复活等场景放在对应宿主、应用或示例中.
-- `Utils/` 存放多个模块共用的代码, 按用途建立子目录, 例如 `Utils/Logging/`. `Core`、`Host` 和 `Adapters` 均可使用 `Ads.Utils`；依赖方向从业务模块指向 `Utils`, 工具类只处理通用逻辑, 广告加载、库存和展示规则归各自模块维护.
+- `SDK/Runtime/` 下的 `Decision`、`Flow`、`Inventory`、`Tracking` 分别负责选档、流程、库存和采集. `Platform` 对接 MAX, `Storage` 管理本地文件, 接口归属相应模块. 业务版位、对局信息和奖励用途由游戏提供. Unity 生命周期集中在入口, 业务规则不依赖具体游戏场景.
+- `SDK/Runtime/Utils/` 存放调度与日志等通用代码. 依赖方向从业务模块指向工具, 广告规则归各自模块维护.
+- 根 `AdsManager.csproj` 用于离线构建, `Test/Simulated/` 仅供 .NET 模拟运行, 不放入 Unity 包. 更改 Unity 条件分支时另行验证 Unity 依赖与编译, 普通 Release 构建不覆盖这些分支.
 - `Log/` 存放代码运行日志.
 - `Tool/` 存放常用工具. AI 为本项目编写或引入的工具及辅助脚本统一放在 `Tool/AI.Scripts/` 下.
 - `Backups/` 存放中间版本的测试代码和旧版代码备份. 核对旧版广告管理器的行为时, 从 `Backups/Ads/AdsManager.cs` 入手. Git 已忽略 `Backups/`, 其他检出环境可能缺少这些文件.
@@ -45,8 +46,10 @@
 
 ## 广告数据与验证
 
-- 决策历史保存恢复选档所需的快照, 事件明细独立记录. 采集和写入失败不能打断广告流程.
-- 从 V1 开始按 V1 至 V3 的需求检查采集完整性. 保留决策时可见的候选和配置、真实加载、全部业务展示机会及收益的关联键和时间. 未请求、未知、待结算与真实零值要能区分, 避免把后续结果用作当时的输入.
+- 固定数据和序列信息分开标注. `Decision/Features` 维护推理历史, `Tracking` 独立记录事件. 保留决策时可见的候选和配置、真实加载、全部业务展示机会及收益的关联键和时间. 未请求、未知、待结算与真实零值要能区分, 避免把后续结果用作当时的输入.
+- 涉及远程埋点时对照 `Docs/Analyzes/广告埋点对接.md`. 默认 Firebase 出口仅发送 `ls_ad_request`、`ls_ad_load`、`ls_ad_show`、`ls_fail_display`、`ad_impression`. 内部训练样本留在本地. 旧 `ls_ad_show` 在提交展示时记录就绪, 仅激励无库存时另记未就绪.
+- 每次真实发单使用新的完整 `LoadId` 作为 `ad_unique_id`, 后续沿用实际库存标识. MAX 收益直报仅计已归属的有效收益, 附带原展示的 `flag` 和 `ad_unique_id`, 不推测缺失归属. 游戏负责授权和 Firebase 就绪, 接入前排除重复收益来源. 自定义 `Tracking.Sink` 替换默认出口, 同一笔收益只报一次. 采集和写入失败不能打断广告流程.
+- MAX 使用 Bidding. `WaterfallInfo` 是响应容器, 不根据响应顺序推断竞价排名. 仅采集协议允许的响应字段和脱敏原因, 不上传原始响应或凭据.
 - 回归测试使用模拟平台和本地接收器, 不发送真实广告请求或分析事件. Release 构建后运行 `dotnet run --project Test/Ads.Tests.csproj -c Release --no-build`.
 - 用户要求提交时, 按可独立审查的职责分批提交, 标题沿用 `emoji type(scope): 中文摘要`.
 
@@ -66,9 +69,9 @@
 | 私有字段                         | 下划线加小驼峰                     | `_retryCount`                                  |
 | 局部变量                         | 小驼峰                             | `retryCount`                                   |
 | 参数                             | 小驼峰                             | `adUnitId`                                     |
-| 项目目录（含源码模块和辅助目录） | 大驼峰, 保留 `AI` 等缩写的大写写法 | `Core/Inventory/`、`Docs/`、`Tool/AI.Scripts/` |
+| 项目目录（含源码模块和辅助目录） | 大驼峰, 保留 `AI` 等缩写的大写写法 | `SDK/Runtime/Inventory/`、`Docs/`、`Tool/AI.Scripts/` |
 
-C# 命名空间由所属 `.csproj` 的 `RootNamespace` 和文件相对工程目录的子目录组成. 例如 `Core/Ads.Core.csproj` 的根命名空间是 `LSFramework.Ads`, 因此 `Core/Contracts/AdFormat.cs` 使用 `LSFramework.Ads.Contracts`, `Core/Inventory/AdUnitInventory.cs` 使用 `LSFramework.Ads.Inventory`.
+Unity 运行时命名空间以 `LSFramework.Ads` 为根, 追加相对 `SDK/Runtime/` 的目录. 例如 `AdFormat.cs` 使用 `LSFramework.Ads`, `Inventory/Loading/AdLoadResult.cs` 使用 `LSFramework.Ads.Inventory.Loading`.
 
 已上线的 `ls_ad_show` 埋点直接使用 `AdFormat` 成员名作为 `ad_format` 的值. 保留 `INTER`、`REWARDED`、`APPOPEN` 的拼写和数值；这三个成员可局部抑制 ReSharper 的 `InconsistentNaming` 检查.
 

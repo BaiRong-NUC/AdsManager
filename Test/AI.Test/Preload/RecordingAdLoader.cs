@@ -1,6 +1,6 @@
 using System;
 using System.Collections.Generic;
-using LSFramework.Ads.Contracts;
+using LSFramework.Ads.Platform.Contracts;
 
 namespace LSFramework.Ads.Tests.AI.Test.Preload
 {

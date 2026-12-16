@@ -1,4 +1,3 @@
-using LSFramework.Ads.Contracts;
 using LSFramework.Ads.Flow;
 using LSFramework.Ads.Tests.AI.Test.Preload;
 using LSFramework.Ads.Tests.Support;
@@ -23,9 +22,10 @@ namespace LSFramework.Ads.Tests.AI.Test.Flow
             TestAssert.That(closes == 2 && rewards == 0 && loader.Requests.Count == 0 && presenter.Requests.Count == 0,
                 "停用期间应仅收到各自的关闭回调.");
 
-            // 只配置插屏. 修改调用方数组后采用决策中档, 路由仍使用配置时的 ID 并合并跨档重复请求.
+            // 只配置插屏. 修改调用方数组后采用决策中档, 仍使用配置时的 ID 并合并跨档重复请求.
             var ids = new[] { "base", "middle", "high" };
-            var flow = new AdFlow(new AdFlowConfig(interstitialIds: ids), loader, presenter, (_, _) => true);
+            var flow = new AdFlow(new AdFlowConfig(interstitialIds: ids, interstitialBoundaries: new[] { 2d }),
+                loader, presenter, (_, _) => true, TestPrices.First);
             ids[1] = "changed";
             TestAssert.That(!flow.TryPreloadRewarded() && flow.TryPreloadInterstitial(), "仅插屏应发起加载.");
             TestAssert.That(!flow.TryPreloadInterstitial() && loader.Requests[1] == (AdFormat.INTER, "middle"),
@@ -58,7 +58,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Flow
             var presenter = new RecordingAdPresenter();
             var flow = new AdFlow(new AdFlowConfig(new[] { "rv-backup", "rv" }, new[] { "inter-backup", "inter" }),
                 loader, presenter, (format, id) => (format == AdFormat.INTER && id == "inter-backup") ||
-                    (format == AdFormat.REWARDED && id == "rv"));
+                    (format == AdFormat.REWARDED && id == "rv"), TestPrices.First);
             flow.TryPreloadRewarded();
             flow.TryPreloadInterstitial();
             flow.OnAdLoadFailed(AdFormat.INTER, "inter");

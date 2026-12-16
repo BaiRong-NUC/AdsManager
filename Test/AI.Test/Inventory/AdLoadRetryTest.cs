@@ -1,9 +1,6 @@
 using System;
 using System.Linq;
 using System.Threading.Tasks;
-using LSFramework.Ads.Contracts;
-using LSFramework.Ads.Decision;
-using LSFramework.Ads.Decision.Data;
 using LSFramework.Ads.Flow;
 using LSFramework.Ads.Tests.AI.Test.Flow;
 using LSFramework.Ads.Tests.AI.Test.Preload;
@@ -60,7 +57,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Inventory
             using var clock = new ManualScheduler();
             var loader = new RecordingAdLoader();
             var config = new AdFlowConfig(new[] { "base", "target" }, new[] { "base" });
-            using var flow = new AdFlow(config, loader, new RecordingAdPresenter(), (_, _) => true, scheduler: clock);
+            using var flow = new AdFlow(config, loader, new RecordingAdPresenter(), (_, _) => true, TestPrices.First, scheduler: clock);
             flow.PreloadOnSdkReady();
             flow.OnAdLoadFailed(Format, "base");
             flow.OnAdLoadFailed(Format, "target");
@@ -84,20 +81,22 @@ namespace LSFramework.Ads.Tests.AI.Test.Inventory
                 "目标用尽额度后只能继续重试基准.");
         }
 
-        /// <summary>目标正在退避时展示基准, 关闭后采用降档分支并取消旧任务.</summary>
+        /// <summary>目标退避时展示基准, 新一轮价格缺失则回到基准并取消旧任务.</summary>
         internal static void FallbackChangesTarget()
         {
-            // 主动预加载被退避拦截时, 不得提前清除已确认的失败分支.
+            // 仅首轮有有效价格, 重复预加载不能提前消耗下一轮预测.
             using var clock = new ManualScheduler();
             var loader = new RecordingAdLoader();
             var presenter = new RecordingAdPresenter();
-            using var flow = new AdFlow(Dual, loader, presenter, (_, _) => true, scheduler: clock);
+            var calls = 0;
+            using var flow = new AdFlow(Dual, loader, presenter, (_, _) => true,
+                _ => Task.FromResult<double?>(++calls == 1 ? 1 : null), scheduler: clock);
             flow.PreloadOnSdkReady();
             flow.OnAdLoaded(Format, "base");
             flow.OnAdLoadFailed(Format, "target");
             TestAssert.That(!flow.TryPreloadRewarded(), "退避期间不应重新发单.");
 
-            // 点击立即使用基准, 关闭后默认模型降到基准. 推进到旧任务之后仍只能看到基准补货.
+            // 关闭后预测缺失, 推进到旧任务之后仍只能看到基准补货.
             TestAssert.That(flow.TryShowRewarded("fallback", null), "目标退避不能阻塞基准展示.");
             presenter.Requests.Single().OnAdClosed();
             clock.AdvanceBy(TimeSpan.FromSeconds(10));
@@ -105,14 +104,14 @@ namespace LSFramework.Ads.Tests.AI.Test.Inventory
                 "降档后旧目标仍在重试.");
         }
 
-        /// <summary>只有实际发出的目标重试可替换失败分支, 基准的等待不随换轮重置.</summary>
+        /// <summary>目标重试成功后可以展示, 基准的等待不随换轮重置.</summary>
         internal static void SuccessfulRetryChangesBranch()
         {
             // 目标先失败, 一秒后基准才失败. 两秒处只有目标能重试并成功.
             using var clock = new ManualScheduler();
             var loader = new RecordingAdLoader();
             var presenter = new RecordingAdPresenter();
-            using var flow = new AdFlow(Dual, loader, presenter, (_, _) => true, scheduler: clock);
+            using var flow = new AdFlow(Dual, loader, presenter, (_, _) => true, TestPrices.First, scheduler: clock);
             flow.PreloadOnSdkReady();
             flow.OnAdLoadFailed(Format, "target");
             clock.AdvanceBy(TimeSpan.FromSeconds(1));
@@ -120,10 +119,10 @@ namespace LSFramework.Ads.Tests.AI.Test.Inventory
             clock.AdvanceBy(TimeSpan.FromSeconds(1));
             flow.OnAdLoaded(Format, "target");
 
-            // 关闭后成功分支继续选择目标, 基准必须等到自己的第三秒才补货.
+            // 关闭后预测仍选同一目标, 基准必须等到自己的第三秒才补货.
             TestAssert.That(flow.TryShowRewarded("target", null), "基准退避时应能展示目标.");
             presenter.Requests.Single().OnAdClosed();
-            TestAssert.That(loader.Requests.Count == 4 && loader.Requests.Last().AdUnitId == "target", "未采用重试成功分支.");
+            TestAssert.That(loader.Requests.Count == 4 && loader.Requests.Last().AdUnitId == "target", "未单独补货目标.");
             clock.AdvanceBy(TimeSpan.FromSeconds(1));
             TestAssert.That(loader.Requests.Count == 5 && loader.Requests.Last().AdUnitId == "base", "基准退避被换轮重置.");
         }
@@ -135,7 +134,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Inventory
             using var clock = new ManualScheduler();
             var loader = new RecordingAdLoader();
             var presenter = new RecordingAdPresenter();
-            using var flow = new AdFlow(Dual, loader, presenter, (_, _) => true, new FixedModel(), scheduler: clock);
+            using var flow = new AdFlow(Dual, loader, presenter, (_, _) => true, TestPrices.First, scheduler: clock);
             FailTargetSynchronously(loader, flow);
             flow.PreloadOnSdkReady();
             flow.OnAdLoaded(Format, "base");
@@ -169,7 +168,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Inventory
             using var clock = new ManualScheduler();
             var loader = new RecordingAdLoader();
             var presenter = new RecordingAdPresenter();
-            using var flow = new AdFlow(Dual, loader, presenter, (_, _) => true, new FixedModel(), scheduler: clock);
+            using var flow = new AdFlow(Dual, loader, presenter, (_, _) => true, TestPrices.First, scheduler: clock);
             flow.PreloadOnSdkReady();
             flow.OnAdLoaded(Format, "base");
             flow.OnAdLoadFailed(Format, "target");
@@ -208,7 +207,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Inventory
             // 两个单元同时进入退避, 在到期前退出流程.
             using var clock = new ManualScheduler();
             var loader = new RecordingAdLoader();
-            using (var flow = new AdFlow(Dual, loader, new RecordingAdPresenter(), (_, _) => true, scheduler: clock))
+            using (var flow = new AdFlow(Dual, loader, new RecordingAdPresenter(), (_, _) => true, TestPrices.First, scheduler: clock))
             {
                 flow.PreloadOnSdkReady();
                 flow.OnAdLoadFailed(Format, "base");
@@ -222,16 +221,5 @@ namespace LSFramework.Ads.Tests.AI.Test.Inventory
             TestAssert.That(called && loader.Requests.Count == 2, "退出未隔离当前流程的重试任务.");
         }
 
-        /// <summary>模拟每次决策均选择中档的模型.</summary>
-        private sealed class FixedModel : AdTierModel
-        {
-            /// <summary>固定目标, 避免默认模型失败降档影响跨轮验证.</summary>
-            /// <param name="input">该轮决策快照.</param>
-            /// <returns>已完成的中档预测.</returns>
-            public override Task<AdTier> PredictAsync(AdTierModelInput input)
-            {
-                return Task.FromResult(AdTier.Middle);
-            }
-        }
     }
 }

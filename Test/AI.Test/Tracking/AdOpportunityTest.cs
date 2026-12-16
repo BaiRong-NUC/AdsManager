@@ -1,6 +1,5 @@
 using System;
 using System.Linq;
-using LSFramework.Ads.Contracts;
 using LSFramework.Ads.Flow;
 using LSFramework.Ads.Tests.AI.Test.Flow;
 using LSFramework.Ads.Tests.AI.Test.Preload;
@@ -21,7 +20,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
             var presenter = new RecordingAdPresenter();
             using var clock = new ManualScheduler();
             using var flow = new AdFlow(new AdFlowConfig(new[] { "base", "target" }), new RecordingAdLoader(),
-                presenter, (_, _) => true, scheduler: clock, tracker: new AdTracker(sink));
+                presenter, (_, _) => true, TestPrices.First, scheduler: clock, tracker: new AdTracker(sink));
             flow.PreloadOnSdkReady();
             flow.TryShowRewarded("empty", null);
             flow.TryShowInterstitial("disabled");
@@ -51,10 +50,16 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
             var events = sink.Events;
             var offer = events.Single(item => item.EventType == AdEventType.ShowRequested && item.Data.Placement == "first");
             var candidates = offer.Data.Sample?.Candidates ?? throw new InvalidOperationException("缺少机会库存.");
+            // 云端不再拆分样本, 本地仍须按冻结时区还原机会时间和原始决策依据.
+            var sample = offer.Data.Sample.Value;
+            var local = DateTimeOffset.FromUnixTimeMilliseconds(sample.CapturedUtcMs).ToOffset(TimeSpan.FromMinutes(sample.OffsetMinutes));
+            var initial = events.First(item => item.EventType == AdEventType.DecisionSelected).Data.PredictionInput;
+            TestAssert.That(sample.LocalHour == local.Hour && sample.DayOfWeek == (int)local.DayOfWeek && sample.SessionDurationMs == 0
+                && initial?.SelectionReason == "Model" && initial.Value.LastEcpm == null, "首轮样本时间或历史价格错误.");
             TestAssert.That(candidates[0].State == "Ready" && candidates[1].IsRetrying && candidates[1].FloorUsd == null,
                 "展示前库存、退避或未知底价未保留.");
-            TestAssert.That(events.Last(item => item.EventType == AdEventType.DecisionSelected).Data.PredictionInput?.AssumedAvailable == false,
-                "失败预推分支未绑定到正式采用的决策.");
+            TestAssert.That(events.Last(item => item.EventType == AdEventType.DecisionSelected).Data.PredictedEcpm.Equals(1d),
+                "新一轮应使用实际预测价格.");
             TestAssert.That(events.Where(item => item.EventType == AdEventType.ShowRequested)
                 .Select(item => item.Data.ShowId).Distinct().Count() == 5, "机会分母错误.");
             TestAssert.That(events.Where(item => item.EventType == AdEventType.ShowRejected)
@@ -63,6 +68,10 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
             var shown = events.Single(item => item.EventType == AdEventType.ShowSucceeded).Data;
             var paid = events.Single(item => item.EventType == AdEventType.RevenuePaid).Data;
             var failed = events.Single(item => item.EventType == AdEventType.ShowFailed).Data;
+            // 旧库存使用时缓存年龄为零, 展示后立即关闭. 收益精度仍属于该库存.
+            TestAssert.That(candidates[0].Tier == 1 && candidates[0].LoadId == shown.LoadId && candidates[0].CacheAgeMs == 0
+                && events.Single(item => item.EventType == AdEventType.ShowClosed).Data.ShowDurationMs == 0
+                && paid.Precision == "exact", "本地快照丢失库存或收益信息.");
             TestAssert.That(shown.IsFallback == true && shown.ShowWaitMs == 15 && paid.RevenueUsd == 0
                 && paid.ShowId == shown.ShowId && paid.RevenueId != null && paid.LoadId == shown.LoadId
                 && paid.DecisionId == shown.DecisionId && paid.LoadId != failed.LoadId, "迟到收益跨轮错配.");

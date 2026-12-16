@@ -1,6 +1,6 @@
 using System;
 using System.Linq;
-using LSFramework.Ads.Contracts;
+using System.Threading.Tasks;
 using LSFramework.Ads.Flow;
 using LSFramework.Ads.Tests.AI.Test.Preload;
 using LSFramework.Ads.Tests.AI.Test.Scheduling;
@@ -21,7 +21,9 @@ namespace LSFramework.Ads.Tests.AI.Test.Flow
             using var clock = new ManualScheduler();
             var loader = new RecordingAdLoader();
             var presenter = new RecordingAdPresenter();
-            using var flow = new AdFlow(Dual, loader, presenter, (_, _) => true, scheduler: clock);
+            var calls = 0;
+            using var flow = new AdFlow(Dual, loader, presenter, (_, _) => true,
+                _ => Task.FromResult<double?>(++calls == 1 ? 1 : null), scheduler: clock);
             StartDual(flow);
             var rewards = 0;
             var closes = 0;
@@ -42,7 +44,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Flow
             clock.AdvanceBy(TimeSpan.Zero);
             TestAssert.That(loader.Requests.Count == 3 && loader.Requests.Last() == (Format, "target"), "没有单独补货目标.");
 
-            // 补货失败后再关闭基准, 应按真实失败降档并取消旧目标的重试.
+            // 补货失败后再关闭基准, 新一轮无预测值时应取消旧目标的重试.
             flow.OnAdLoadFailed(Format, "target");
             presenter.Requests.Last().OnAdClosed();
             first.OnAdDisplayFailed();
@@ -58,7 +60,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Flow
             var loader = new RecordingAdLoader();
             var presenter = new RecordingAdPresenter();
             var config = new AdFlowConfig(new[] { "reward" }, new[] { "base", "target" });
-            using var flow = new AdFlow(config, loader, presenter, (_, _) => true, scheduler: clock);
+            using var flow = new AdFlow(config, loader, presenter, (_, _) => true, TestPrices.First, scheduler: clock);
             flow.PreloadOnSdkReady();
             flow.OnAdLoaded(Format, "reward");
             flow.OnAdLoaded(AdFormat.INTER, "base");
@@ -116,7 +118,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Flow
             using var clock = new ManualScheduler();
             var loader = new RecordingAdLoader();
             var presenter = new RecordingAdPresenter();
-            using (var flow = new AdFlow(Dual, loader, presenter, (_, _) => true, scheduler: clock))
+            using (var flow = new AdFlow(Dual, loader, presenter, (_, _) => true, TestPrices.First, scheduler: clock))
             {
                 // 先发奖再失败, 迟到奖励不能重复交付. 手动预加载抢在排队任务前执行.
                 StartDual(flow);
@@ -151,7 +153,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Flow
             using var clock = new ManualScheduler();
             var loader = new RecordingAdLoader();
             var presenter = new RecordingAdPresenter();
-            using var flow = new AdFlow(Dual, loader, presenter, (_, _) => true, scheduler: clock);
+            using var flow = new AdFlow(Dual, loader, presenter, (_, _) => true, TestPrices.First, scheduler: clock);
             StartDual(flow);
             var closes = 0;
             presenter.OnShow = session =>

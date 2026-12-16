@@ -1,0 +1,66 @@
+# Decision · 从价格选择一个目标档
+
+[架构总览](../Analyzes/广告SDK代码分层.md) · [输入类](../../SDK/Runtime/Decision/Data/AdTierModelInput.cs) · [选档实现](../../SDK/Runtime/Decision/AdDecision.cs)
+
+```mermaid
+flowchart TD
+    Host[宿主与请求格式] -->|5 项| Fixed[固定数据]
+    Host -->|4 项游戏历史| Series[序列信息]
+    Stats[Features 同格式历史] -->|10 项广告特征| Series
+    Fixed --> Input[AdTierModelInput]
+    Series --> Input
+    Input --> Model[AdTierModel 预测下一次同格式展示的 eCPM]
+    Model -->|美元每千次展示| Select[AdDecision 选档]
+    Bands[当前格式的价格分界] --> Select
+    Select -->|目标档| Units[AdUnitConfig 映射单元] --> Flow[Flow 备货]
+    Select -.-> Event[Tracking 记录预测价和目标档]
+```
+
+## 固定数据 · 5 项
+
+| 训练字段 | 推理时从哪里读 |
+| --- | --- |
+| `country`、`device_brand`、`language` | `Samples.Environment` 返回的国家、品牌和语言代码。国家不从语言推断 |
+| `os_version` | 环境的系统版本，取第一个点号之前的部分。建议宿主提供规范化版本号 |
+| `ad_format` | Flow 当前处理的 `INTER` 或 `REWARDED` |
+
+## 序列信息 · 14 项
+
+| 训练字段 | 推理时从哪里读 |
+| --- | --- |
+| `install_days` | `Environment.InstallDays`，宿主提供首次触达至今天数 |
+| `active_days_7d`、`session_duration`、`play_time_today` | `Samples.Player` 返回近七天活跃天数、本次游戏会话秒数和当日已结算游戏秒数 |
+| `ecpm_lag_1`、`ecpm_lag_2`、`ecpm_lag_3` | [Features](../../SDK/Runtime/Decision/Features/AdStatisticsSnapshot.cs) 同格式最近三笔已结算价格，最新在前 |
+| `ecpm_mean_3`、`ecpm_mean_10`、`ecpm_std_10` | 最近最多 3、10 笔的均值和最近最多 10 笔的总体标准差，分母为实际笔数 |
+| `seconds_since_last_ad` | 快照时间减最近确认展示时间，毫秒转秒。无展示或时钟倒退时为空 |
+| `session_ad_count`、`today_ad_count`、`history_ad_count` | 本次 SDK 运行展示数、UTC 当日展示数、历史已结算收益笔数 |
+
+宿主字段从内存读取，跨启动所需的游戏数据由游戏维护。缺失数值留空，缺失字符串用 `UNKNOWN`。关闭本地统计时 10 项广告特征为空。训练端需对齐 UTC 日界和 SDK 会话口径。
+
+## Features · 广告历史
+
+`Tracking → AdStatisticsSink → IAdStatisticsReader.Read(format) → AdDecision`。激励与插屏分别统计，同格式的基准和梯度共享历史。[统计更新](../../SDK/Runtime/Decision/Features/AdStatistics.cs)按 `ShowSubmitted` 建立关联，`ShowSucceeded` 计展示。收益早到先暂存，迟到按原展示顺序插入。展示前失败丢弃关联，正常关闭保留迟到收益入口。
+
+| 数据 | 保存到手机 | 用途 |
+| --- | --- | --- |
+| `SessionDisplayed`、`CapturedUtcMs` | 否 | 本次运行展示数、快照读取时间 |
+| `TodayDisplayed`、UTC 日期 | 是 | 跨日清零，读取时也检查日期 |
+| `LastShowUtcMs`、累计展示序号 | 是 | 计算展示间隔、排列迟到收益 |
+| `Paid`、`RecentEcpm` | 是 | 成功展示且收到有效收益才计入，保留最近十笔美元收益 × 1000，包含真实零值 |
+| 最近最多 128 条展示关联 | 是 | 按 `ShowId` 关联，按 `RevenueId` 去重，优先淘汰已结算记录 |
+
+`LocalStatistics` 默认开启，写入 `AdsStatistics/<格式>.json`，约一秒合并写入，失焦或退出时刷新。旧版恢复展示计数、收益笔数和最近展示时间。旧单元窗口无法可靠合并，新价格窗口从空开始。文件留在设备，加载率、兜底率和奖励率用 [Tracking](Tracking.md) 明细分析。
+
+## 输出与回退
+
+每种格式在备货流程创建和正常关闭后各选档一次。预测期间基准可先加载和展示。加载结果、重试、迟到收益及展示失败都不会单独触发预测。换轮或退出后旧结果失效。
+
+[AdUnitConfig](../../SDK/Runtime/Decision/Configuration/AdUnitConfig.cs) 复制并校验各格式单元表，拒绝空白或重复 ID。`AdUnitIds[档位编号 - 1]` 从基准开始，后续梯度按价格升序排列。开启退档后 `TryLower` 只降低当前备货档，原目标和预测价保持不变。由 [Flow](Flow.md) 决定何时发单。
+
+`AdTierModel` 返回可空美元 eCPM。基准单独保留，N 个梯度需要 N−1 个正数、有限、严格递增的分界。价格等于分界时进入较高档。例如梯度从 P5、P15、P25 开始，前两个分界为 6.856 和 10.1298，预测 7 落在 `[6.856, 10.1298)`，选择 P15。分界是配置，不能作为预测结果上报。
+
+只配置基准、缺模型或分界无效时跳过推理。模型抛错、返回空、负数或非有限值时只用基准。零是有效预测。当前提供委托入口，尚未内置 CatBoost 模型。
+
+## 旧版迁移
+
+将旧 `AdTierModel` 子类改成 `AdTierModelInput → Task<double?>` 函数，交给 `AdsConfig.Model` 或 `AdFlow` 的 `model`。移除 `runtime` 参数，改用 `Samples` 和 `Statistics`。已移除 `IAdDecisionRuntime`、`AdDecisionRuntime`、`AdDecisionHistory` 和双分支预推。旧 `AdsDecision` 文件不再读写，升级时保留原文件。

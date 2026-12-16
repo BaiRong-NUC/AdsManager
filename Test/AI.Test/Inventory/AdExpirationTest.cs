@@ -1,10 +1,11 @@
 using System;
 using System.Linq;
-using LSFramework.Ads.Contracts;
+using System.Runtime.CompilerServices;
 using LSFramework.Ads.Flow;
 using LSFramework.Ads.Inventory;
 using LSFramework.Ads.Inventory.Loading;
-using LSFramework.Ads.Routing;
+using LSFramework.Ads.Decision.Configuration;
+using LSFramework.Ads.Flow.Preload;
 using LSFramework.Ads.Tests.AI.Test.Flow;
 using LSFramework.Ads.Tests.AI.Test.Preload;
 using LSFramework.Ads.Tests.AI.Test.Scheduling;
@@ -83,7 +84,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Inventory
             using var clock = new ManualScheduler();
             var loader = new RecordingAdLoader();
             var presenter = new RecordingAdPresenter();
-            using var flow = new AdFlow(Dual, loader, presenter, (_, id) => id == "base", scheduler: clock);
+            using var flow = new AdFlow(Dual, loader, presenter, (_, id) => id == "base", TestPrices.First, scheduler: clock);
             flow.PreloadOnSdkReady();
             flow.OnAdLoaded(Format, "base");
             flow.OnAdLoaded(Format, "target");
@@ -91,13 +92,13 @@ namespace LSFramework.Ads.Tests.AI.Test.Inventory
                 "目标过期后应展示基准.");
             TestAssert.That(loader.Requests.Count == 2, "展示选档过程中同步发起了补货.");
 
-            // 先关闭再派发补货, 目标失败应降至基准, 旧档的退避任务必须取消.
+            // 关闭后仍预测同一目标, 旧的补货任务不得重复发单.
             presenter.Requests.Single().OnAdClosed();
             clock.AdvanceBy(TimeSpan.Zero);
             TestAssert.That(loader.Requests.Count == 4 && loader.Requests.Last().AdUnitId == "target", "兜底关闭后漏补目标.");
             flow.OnAdLoadFailed(Format, "target");
             clock.AdvanceBy(Interval);
-            TestAssert.That(loader.Requests.Count == 4, "换档仍沿用已过期的成功预测.");
+            TestAssert.That(loader.Requests.Count == 5 && loader.Requests.Last().AdUnitId == "target", "当前目标失败后应正常退避重试.");
         }
 
         /// <summary>展示前两档都失效时只补各自缺口, 手动预加载与排队补货去重.</summary>
@@ -106,7 +107,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Inventory
             // 两档均被平台判定失效, 本次请求不能展示.
             using var clock = new ManualScheduler();
             var loader = new RecordingAdLoader();
-            using var flow = new AdFlow(Dual, loader, new RecordingAdPresenter(), (_, _) => false, scheduler: clock);
+            using var flow = new AdFlow(Dual, loader, new RecordingAdPresenter(), (_, _) => false, TestPrices.First, scheduler: clock);
             flow.PreloadOnSdkReady();
             flow.OnAdLoaded(Format, "base");
             flow.OnAdLoaded(Format, "target");
@@ -126,31 +127,34 @@ namespace LSFramework.Ads.Tests.AI.Test.Inventory
         /// <summary>平台查询返回前原库存已被消耗并补齐时, 旧结果不能清除新库存.</summary>
         internal static void ReplacedDuringQuery()
         {
-            // 直接连接路由和库存, 允许在平台查询中模拟状态切换.
+            // 直接连接备货流程和库存, 允许在平台查询中模拟状态切换.
             using var clock = new ManualScheduler();
             var inventory = new AdInventory();
             var loader = new RecordingAdLoader();
             var preloader = new AdPreloader(inventory, loader);
-            var route = new AdUnitRoute(Format, new[] { "base" });
-            var router = new AdPreloadRouter(preloader, route, scheduler: clock);
+            var units = new AdUnitConfig(Format, new[] { "base" });
             var unit = inventory.GetOrCreate(Format, "base");
             var checks = 0;
-            router.CreateShowReservation((format, id) =>
+            // 构造完毕再绑定模拟平台的回调目标, 首次查询中替换库存.
+            var binding = new StrongBox<AdPreloadFlow>();
+            var preload = new AdPreloadFlow(preloader, units, (format, id) =>
             {
                 if (++checks > 1)
                     return true;
 
                 // 同步预加载不能递归查询. 原库存随后被用掉, 新请求在旧查询返回前成功.
-                router.TryPreload();
+                var current = binding.Value ?? throw new InvalidOperationException("不应在构造期间复核.");
+                current.TryPreload();
                 unit.TryReserve();
                 unit.ReleaseAfterShow();
-                router.TryPreload();
+                current.TryPreload();
                 preloader.OnAdLoaded(format, id);
                 return false;
-            });
+            }, scheduler: clock);
+            binding.Value = preload;
 
             // 旧查询返回失效时状态已经再次是 Ready, 必须按库存版本区分.
-            router.TryPreload();
+            preload.TryPreload();
             preloader.OnAdLoaded(Format, "base");
             clock.AdvanceBy(Interval);
             TestAssert.That(checks == 1 && loader.Requests.Count == 2 && unit.State == AdUnitInventoryState.Ready,
