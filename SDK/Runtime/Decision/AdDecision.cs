@@ -4,7 +4,6 @@ using LSFramework.Ads.Decision.Configuration;
 using LSFramework.Ads.Decision.Data;
 using LSFramework.Ads.Decision.Model;
 using LSFramework.Ads.Tracking;
-using LSFramework.Ads.Tracking.Samples;
 using LSFramework.Ads.Utils.Logging;
 using LSFramework.Ads.Decision.Features;
 
@@ -16,7 +15,7 @@ namespace LSFramework.Ads.Decision
         private readonly AdUnitConfig _config; // 本格式的价格分界和单元映射.
         private readonly AdTierModel _model; // 可选的本地价格预测函数.
         private readonly IAdStatisticsReader _statistics; // 在推理前读取同格式历史.
-        private readonly AdSampleSource _samples; // 未启用采集时仍可读取游戏和环境输入.
+        private readonly Func<AdModelContext> _context; // 模型独立读取宿主输入.
         private readonly AdLifecycleEvents _events; // 可选的决策采集入口.
         private readonly Action _changed; // 采用新目标后通知流程层备货.
         private int _version; // 防止旧任务覆盖新一轮或退出后的状态.
@@ -30,16 +29,16 @@ namespace LSFramework.Ads.Decision
         /// <param name="config">本格式已校验的价格和单元配置.</param>
         /// <param name="model">价格预测入口.</param>
         /// <param name="statistics">本地统计读取器.</param>
-        /// <param name="samples">设备和玩家输入来源.</param>
+        /// <param name="context">设备和玩家输入来源.</param>
         /// <param name="events">采集入口.</param>
         /// <param name="changed">目标采用通知.</param>
         internal AdDecision(AdUnitConfig config, AdTierModel model, IAdStatisticsReader statistics,
-            AdSampleSource samples, AdLifecycleEvents events, Action changed)
+            Func<AdModelContext> context, AdLifecycleEvents events, Action changed)
         {
             this._config = config;
             this._model = model;
             this._statistics = statistics;
-            this._samples = samples;
+            this._context = context;
             this._events = events;
             this._changed = changed;
         }
@@ -73,25 +72,25 @@ namespace LSFramework.Ads.Decision
         private async Task SelectAsync(int version)
         {
             var format = this._config.Format;
-            var captured = this._events?.Sample(format);
-            var sample = captured.GetValueOrDefault();
+            var before = this._events?.Snapshot(format);
             var target = AdTier.Base;
             double? predictedEcpm = null;
-            sample.SelectionReason = this._model == null ? "NoModel" : "NoPriceBands";
+            var reason = this._model == null ? "NoModel" : "NoPriceBands";
 
             // 没有有效分界配置时保留基准, 避免猜测价格或目标.
             if (this._model != null && this._config.PriceBoundaries != null)
             {
                 try
                 {
-                    // 采集关闭时直接读取宿主, 不因是否上报而改变模型输入.
-                    if (!captured.HasValue)
-                        this._samples?.Read(format, ref sample);
+                    // 宿主只读一次, 明细只接收副本, 不向模型提供数据.
+                    var context = this._context?.Invoke() ?? default;
+                    context.Normalize();
+                    if (before != null)
+                        before.Context = context;
                     var statistics = this._statistics?.Read(format);
                     if (statistics != null && statistics.Format != format)
                         throw new InvalidOperationException("统计格式与请求不一致.");
-                    var input = new AdTierModelInput(format, sample, statistics);
-                    sample.LastEcpm = input.LastEcpm;
+                    var input = new AdTierModelInput(format, context, statistics);
                     var price = await this._model(input);
 
                     // 价格恰好命中分界时进入高一档, 第一个梯度从编号 2 开始.
@@ -105,17 +104,17 @@ namespace LSFramework.Ads.Decision
                             target++;
                         }
                         predictedEcpm = price;
-                        sample.SelectionReason = "Model";
+                        reason = "Model";
                     }
                     else
                     {
-                        sample.SelectionReason = "InvalidPrice";
+                        reason = "InvalidPrice";
                         AdsLog.Warn($"预测价格无效, format={format}, 使用基准.");
                     }
                 }
                 catch (Exception exception)
                 {
-                    sample.SelectionReason = "PredictionFailed";
+                    reason = "PredictionFailed";
                     AdsLog.Warn($"读取输入或预测失败, format={format}, 使用基准. {exception}");
                 }
             }
@@ -126,7 +125,7 @@ namespace LSFramework.Ads.Decision
             OriginalTarget = Target = target;
             PredictedEcpm = predictedEcpm;
             DecisionId = this._events?.NewDecisionId();
-            this._events?.Decision(format, DecisionId, target, prediction: sample, predictedEcpm: PredictedEcpm);
+            this._events?.Decision(format, DecisionId, target, prediction: before, predictedEcpm: PredictedEcpm, reason: reason);
             if (version == this._version)
                 this._changed();
         }

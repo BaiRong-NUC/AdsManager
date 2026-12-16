@@ -45,7 +45,7 @@ namespace LSFramework.Ads.Flow.Preload
             // 先完成组装, 同步预测也能立即登记目标.
             this._maintenance = new AdInventoryMaintenance(loader, isReady, scheduler,
                 config?.LowerOnLoadFailure == true ? Lower : (Func<AdTier, bool>)null);
-            this._decision = new AdDecision(units, model, config?.Statistics, config?.Samples, loader.Events, ApplyTarget);
+            this._decision = new AdDecision(units, model, config?.Statistics, config?.ModelContext, loader.Events, ApplyTarget);
             this._decision.Advance();
         }
 

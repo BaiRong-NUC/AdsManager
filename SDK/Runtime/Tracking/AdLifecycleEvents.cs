@@ -1,7 +1,6 @@
 using System;
 using LSFramework.Ads.Decision.Data;
 using LSFramework.Ads.Tracking.Events;
-using LSFramework.Ads.Tracking.Samples;
 using LSFramework.Ads.Platform.Contracts;
 using LSFramework.Ads.Inventory.Loading;
 using LSFramework.Ads.Flow.Show;
@@ -13,13 +12,12 @@ namespace LSFramework.Ads.Tracking
     {
         private readonly AdTracker _tracker; // 同一管理器内各格式共享的采集器.
         private readonly Func<TimeSpan> _elapsed; // 与预加载器共用的单调时间来源.
-        internal TimeSpan Elapsed => this._elapsed(); // 当前库存时钟读数.
-        internal Func<AdFormat, TimeSpan, AdTrainingSample> Capture { private get; set; } // 由流程层注入的只读采样入口.
+        internal Func<AdFormat, TimeSpan, AdDecisionSnapshot> Capture { private get; set; } // 仅决策明细需要遍历库存.
 
         /// <summary>在指定业务时刻读取当时可见的特征.</summary>
         /// <param name="format">广告格式.</param>
         /// <returns>没有宿主采样入口时为空.</returns>
-        internal AdTrainingSample? Sample(AdFormat format) => Capture?.Invoke(format, Elapsed);
+        internal AdDecisionSnapshot Snapshot(AdFormat format) => Capture?.Invoke(format, this._elapsed());
 
         /// <summary>绑定已启用的采集器和耗时计算所用的时钟.</summary>
         /// <param name="tracker">事件编号与分发入口.</param>
@@ -48,7 +46,7 @@ namespace LSFramework.Ads.Tracking
         internal AdShowOpportunity Request(AdFormat format, string placement, string decisionId = null,
             AdTier? target = null, AdShowContext? context = null)
         {
-            return new AdShowOpportunity(this._tracker, this._elapsed, format, placement, decisionId, target, Sample(format), context);
+            return new AdShowOpportunity(this._tracker, this._elapsed, format, placement, decisionId, target, context);
         }
 
         /// <summary>无法唯一归属的收益仅供核对, 不分配展示标识.</summary>
@@ -74,8 +72,9 @@ namespace LSFramework.Ads.Tracking
         /// <param name="source">确定结果的加载或库存来源, 无真实请求时为空.</param>
         /// <param name="prediction">预测前冻结的样本.</param>
         /// <param name="predictedEcpm">预测输出, 单位为美元每千次展示.</param>
+        /// <param name="reason">选档或回退原因.</param>
         internal void Decision(AdFormat format, string decisionId, AdTier target, bool? available = null,
-            AdLoadContext source = null, AdTrainingSample? prediction = null, double? predictedEcpm = null)
+            AdLoadContext source = null, AdDecisionSnapshot prediction = null, double? predictedEcpm = null, string reason = null)
         {
             // 当前决策与库存来源分开保存, 禁止把旧库存重新归入本轮加载.
             var data = source == null ? default : FromLoad(source);
@@ -86,7 +85,8 @@ namespace LSFramework.Ads.Tracking
             {
                 data.PredictionInput = prediction;
                 data.PredictedEcpm = predictedEcpm;
-                data.Sample = Sample(format);
+                data.SelectionReason = reason;
+                data.Adopted = Snapshot(format);
             }
             var type = available.HasValue ? AdEventType.DecisionResolved : AdEventType.DecisionSelected;
             this._tracker.Track(type, format, data);
@@ -97,7 +97,6 @@ namespace LSFramework.Ads.Tracking
         internal void LoadRequested(AdLoadContext source)
         {
             var data = FromLoad(source);
-            data.Sample = Sample(source.Format);
             this._tracker.Track(AdEventType.LoadRequested, source.Format, data);
         }
 

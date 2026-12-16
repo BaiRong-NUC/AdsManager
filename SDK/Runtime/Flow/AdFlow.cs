@@ -48,8 +48,8 @@ namespace LSFramework.Ads.Flow
             this._preloader = new AdPreloader(new AdInventory(), loader, tracker, scheduler);
             // 先绑定样本入口, 创建备货流程时可能立即完成第一次选档.
             var events = this._preloader.Events;
-            if (events != null)
-                events.Capture = new AdSampleCapture(config, this._preloader.Inventory, tracker, events.Elapsed).Capture;
+            if (events != null && tracker?.NeedsSnapshots == true)
+                events.Capture = new AdSampleCapture(config, this._preloader.Inventory, tracker).Capture;
             this._showFlow = new AdShowFlow(presenter, this._preloader.Events);
 
             // 各格式独立选档, 只为已启用的格式建立流程.

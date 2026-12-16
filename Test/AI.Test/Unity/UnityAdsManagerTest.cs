@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using LSFramework.Ads.Flow.Show;
+using LSFramework.Ads.Decision.Data;
 using LSFramework.Ads.Tests.AI.Test.Tracking;
 using LSFramework.Ads.Tests.AI.Test.Statistics;
 using LSFramework.Ads.Tracking.Events;
@@ -32,6 +33,8 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
                     rewardedIds: new[] { "test-fallback", "test-target" },
                     interstitialIds: new[] { "inter-base" });
                 config.Model = TestPrices.First;
+                config.ModelContext = () => new AdModelContext { ActiveDays7D = 4 };
+                config.Tracking.ModelVersion = "test-model";
                 config.Tracking.LocalFiles = false;
                 var store = new MemoryStatisticsStore();
                 TestAssert.That(config.Tracking.LocalStatistics && config.LowerOnLoadFailure, "统一入口应默认启用历史和退档.");
@@ -41,7 +44,9 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
                 AdsManager.UpdateGameContext(new AdShowContext { UnitId = "first" });
                 TestAssert.That(context.PendingCount == 3, "宿主首轮应安排两个激励单元及一个插屏单元.");
                 TestAssert.That(sink.Events[0].EventType == AdEventType.DecisionSelected
-                    && sink.Events[0].Data.Sample?.Environment.IsTest == true, "宿主漏记首轮决策或模拟流量标记.");
+                    && sink.Events[0].Data.Adopted?.IsTest == true
+                    && sink.Events[0].Data.PredictionInput?.Context?.ActiveDays7D == 4
+                    && sink.Events[0].Data.PredictionInput?.ModelVersion == "test-model", "宿主漏记首轮输入、版本或模拟流量标记.");
                 TestAssert.That(!AdsManager.TryPreloadRewarded(), "首轮在途应合并重复预加载.");
                 TestAssert.That(!AdsManager.TryShowRewarded("revive", reward, close) && closes == 2, "尚未就绪应立即结束点击.");
 

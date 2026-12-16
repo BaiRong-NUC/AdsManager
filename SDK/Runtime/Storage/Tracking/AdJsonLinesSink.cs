@@ -13,7 +13,7 @@ using LSFramework.Ads.Tracking;
 namespace LSFramework.Ads.Storage.Tracking
 {
     /// <summary>单写线程按事件发生日追加 JSONL, 主线程只入队和唤醒.</summary>
-    public sealed class AdJsonLinesSink : IAdEventSink, IDisposable
+    public sealed class AdJsonLinesSink : IAdDecisionSnapshotSink, IDisposable
     {
         private const int BatchSize = 20; // 达到此条数提前刷新.
         private const int Capacity = 512; // 写入受阻时限制内存队列.
@@ -29,7 +29,7 @@ namespace LSFramework.Ads.Storage.Tracking
         [DataContract]
         private sealed class Row
         {
-            [DataMember] public int SchemaVersion = 1; // 文件结构版本.
+            [DataMember] public int SchemaVersion = 2; // 仅决策事件保留预测前和采用时的明细.
             [DataMember] public string SessionId; // 运行周期.
             [DataMember] public string EventId; // 跨输出端去重键.
             [DataMember] public long Sequence; // 同毫秒事件排序.

@@ -1,7 +1,6 @@
 using System;
 using LSFramework.Ads.Decision.Data;
 using LSFramework.Ads.Tracking.Events;
-using LSFramework.Ads.Tracking.Samples;
 using LSFramework.Ads.Platform.Contracts;
 using LSFramework.Ads.Inventory.Loading;
 using LSFramework.Ads.Flow.Show;
@@ -25,10 +24,9 @@ namespace LSFramework.Ads.Tracking
         /// <param name="placement">业务版位.</param>
         /// <param name="decisionId">请求时决策标识.</param>
         /// <param name="target">请求时目标档.</param>
-        /// <param name="sample">占用前的库存和环境快照.</param>
         /// <param name="context">请求时冻结的业务快照.</param>
         internal AdShowOpportunity(AdTracker tracker, Func<TimeSpan> elapsed, AdFormat format,
-            string placement, string decisionId, AdTier? target, AdTrainingSample? sample, AdShowContext? context)
+            string placement, string decisionId, AdTier? target, AdShowContext? context)
         {
             this._tracker = tracker;
             this._elapsed = elapsed;
@@ -39,9 +37,7 @@ namespace LSFramework.Ads.Tracking
                 ShowId = tracker.NewShowId(), Placement = placement, DecisionId = decisionId, TargetTier = target,
                 ShowContext = context
             };
-            var request = this._data;
-            request.Sample = sample;
-            tracker.Track(AdEventType.ShowRequested, format, request);
+            tracker.Track(AdEventType.ShowRequested, format, this._data);
         }
 
         /// <summary>只记录拦截原因, 不计入平台展示提交数.</summary>
@@ -68,7 +64,6 @@ namespace LSFramework.Ads.Tracking
 
             // 展示机会可能使用上一轮库存, 缓存年龄从实际加载完成算起.
             this._data.CacheDurationMs = (long?)(this._elapsed() - source?.LoadedAt)?.TotalMilliseconds;
-            this._tracker.Track(AdEventType.InventoryReserved, this._format, this._data);
             this._tracker.Track(AdEventType.ShowSubmitted, this._format, this._data);
         }
 

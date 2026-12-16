@@ -18,6 +18,7 @@ namespace LSFramework.Ads.Tracking
 
         public string SessionId { get; } = Guid.NewGuid().ToString("N"); // 当前运行的随机标识, 不包含设备或玩家信息.
         public bool Enabled => this._sinks.Length != 0; // 调用方可据此跳过字段准备和关联 ID 分配.
+        internal bool NeedsSnapshots { get; } // 是否有接收器订阅决策候选明细.
         internal long LastSequence => Interlocked.Read(ref this._sequence); // 快照生成前已有的最后一条事件.
 
         /// <summary>按注入顺序绑定接收器, 不提供接收器时关闭采集.</summary>
@@ -31,6 +32,7 @@ namespace LSFramework.Ads.Tracking
             this._sinks = (IAdEventSink[])sinks.Clone();
             if (Array.IndexOf(this._sinks, null) >= 0)
                 throw new ArgumentException("事件接收器不能为空.", nameof(sinks));
+            NeedsSnapshots = Array.Exists(this._sinks, sink => sink is IAdDecisionSnapshotSink);
         }
 
         /// <summary>正式采用新目标时分配决策标识.</summary>

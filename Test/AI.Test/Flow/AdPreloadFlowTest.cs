@@ -13,7 +13,6 @@ using LSFramework.Ads.Tests.AI.Test.Tracking;
 using LSFramework.Ads.Tests.Support;
 using LSFramework.Ads.Tracking;
 using LSFramework.Ads.Tracking.Events;
-using LSFramework.Ads.Tracking.Samples;
 
 namespace LSFramework.Ads.Tests.AI.Test.Flow
 {
@@ -209,10 +208,10 @@ namespace LSFramework.Ads.Tests.AI.Test.Flow
                 var config = new AdFlowConfig(["base", "middle"])
                 {
                     Statistics = reader,
-                    Samples = new AdSampleSource
+                    ModelContext = () => new AdModelContext
                     {
-                        Environment = () => new AdEnvironment { Country = "US", DeviceBrand = "test", OsVersion = "14.2", Language = "en", InstallDays = 4 },
-                        Player = () => new AdPlayerSnapshot { ActiveDays7D = 3, SessionSeconds = 40, TodayPlayTime = 60 }
+                        Country = "US", DeviceBrand = "test", OsVersion = "14.2", Language = "en", InstallDays = 4,
+                        ActiveDays7D = 3, SessionSeconds = 40, TodayPlayTime = 60
                     }
                 };
                 AdTierModelInput input = null;

@@ -1,3 +1,5 @@
+using System;
+using LSFramework.Ads.Decision.Data;
 using LSFramework.Ads.Decision.Model;
 using LSFramework.Ads.Flow;
 using LSFramework.Ads.Tracking;
@@ -8,6 +10,7 @@ namespace LSFramework.Ads
     public sealed class AdsConfig
     {
         public AdTierModel Model { get; set; } // 启动前注入的价格预测函数, 缺省时只用基准.
+        public Func<AdModelContext> ModelContext { get; set; } // 每次预测前读取游戏与设备数据.
         public bool LowerOnLoadFailure { get; set; } = true; // 目标加载失败后逐档回落, 基准继续退避.
         public string[] RewardedIds { get; set; } // 激励单元, 首项是基准.
         public string[] InterstitialIds { get; set; } // 插屏单元, 首项是基准.
@@ -37,8 +40,20 @@ namespace LSFramework.Ads
             return new AdFlowConfig(RewardedIds, InterstitialIds, RewardedBoundaries, InterstitialBoundaries)
             {
                 LowerOnLoadFailure = LowerOnLoadFailure,
-                Samples = Tracking.BindSamples()
+                ModelContext = ReadContext,
+                Diagnostics = Tracking
             };
+        }
+
+        /// <summary>只在本轮确实需要推理时补充系统版本.</summary>
+        /// <returns>宿主当前可见的数据副本.</returns>
+        private AdModelContext ReadContext()
+        {
+            var context = ModelContext?.Invoke() ?? default;
+#if UNITY_5_3_OR_NEWER
+            context.OsVersion ??= UnityEngine.SystemInfo.operatingSystem;
+#endif
+            return context;
         }
     }
 }

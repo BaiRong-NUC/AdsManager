@@ -1,7 +1,7 @@
 using System;
 using LSFramework.Ads.Inventory;
 using LSFramework.Ads.Tracking;
-using LSFramework.Ads.Tracking.Samples;
+using LSFramework.Ads.Tracking.Events;
 using LSFramework.Ads.Utils.Logging;
 
 namespace LSFramework.Ads.Flow.Sampling
@@ -12,37 +12,31 @@ namespace LSFramework.Ads.Flow.Sampling
         private readonly AdFlowConfig _config; // 当前管理器的档位和宿主输入.
         private readonly AdInventory _inventory; // 共享库存的只读查询入口.
         private readonly AdTracker _tracker; // 提供同毫秒历史截止序号.
-        private readonly TimeSpan _started; // 管理器启动时间.
 
         /// <summary>在首轮决策之前绑定样本来源.</summary>
         /// <param name="config">当前配置.</param>
         /// <param name="inventory">两种格式共用的库存.</param>
         /// <param name="tracker">已开启的采集器.</param>
-        /// <param name="started">启动时的单调时间.</param>
-        internal AdSampleCapture(AdFlowConfig config, AdInventory inventory, AdTracker tracker, TimeSpan started)
+        internal AdSampleCapture(AdFlowConfig config, AdInventory inventory, AdTracker tracker)
         {
             this._config = config;
             this._inventory = inventory;
             this._tracker = tracker;
-            this._started = started;
         }
 
         /// <summary>用同一个观察时刻固定所有候选, 不用结果回填历史.</summary>
         /// <param name="format">广告格式.</param>
         /// <param name="elapsed">与库存同源的时钟读数.</param>
         /// <returns>允许部分宿主字段缺失的样本.</returns>
-        internal AdTrainingSample Capture(AdFormat format, TimeSpan elapsed)
+        internal AdDecisionSnapshot Capture(AdFormat format, TimeSpan elapsed)
         {
-            var now = DateTimeOffset.Now;
-            var sample = new AdTrainingSample
+            var source = this._config.Diagnostics;
+            var sample = new AdDecisionSnapshot
             {
-                CapturedUtcMs = now.ToUnixTimeMilliseconds(), ThroughSequence = this._tracker.LastSequence,
-                LocalHour = now.Hour, DayOfWeek = (int)now.DayOfWeek, OffsetMinutes = (int)now.Offset.TotalMinutes,
-                SessionDurationMs = (long)(elapsed - this._started).TotalMilliseconds
+                CapturedUtcMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), ThroughSequence = this._tracker.LastSequence,
+                ConfigVersion = source?.ConfigVersion, ModelVersion = source?.ModelVersion,
+                IsTest = source?.TestTraffic == true
             };
-
-            var source = this._config.Samples;
-            source?.Read(format, ref sample);
 
             // 记录已有候选, 不为了采集创建库存.
             var config = format == AdFormat.INTER ? this._config.Interstitial : this._config.Rewarded;
@@ -63,6 +57,10 @@ namespace LSFramework.Ads.Flow.Sampling
                     LoadId = unit?.LoadContext?.LoadId, IsRetrying = unit?.Retry.Pending == true,
                     CacheAgeMs = (long?)(elapsed - loaded)?.TotalMilliseconds
                 };
+
+                // 区间下界来自选档配置, 与平台实际底价分别记录.
+                if (index > 0 && config.PriceBoundaries != null)
+                    candidates[index].LowerBound = index == 1 ? 0 : config.PriceBoundaries[index - 2];
 
                 // 无法确认有效底价时留空, 不按档位序号猜测价格.
                 try
