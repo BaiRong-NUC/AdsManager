@@ -96,7 +96,7 @@ namespace LSFramework.Ads.Decision
                     // 价格恰好命中分界时进入高一档, 第一个梯度从编号 2 开始.
                     if (price >= 0 && price <= double.MaxValue)
                     {
-                        target = AdTier.Middle;
+                        target = AdTier.Base + 1;
                         foreach (var boundary in this._config.PriceBoundaries)
                         {
                             if (price.Value < boundary)

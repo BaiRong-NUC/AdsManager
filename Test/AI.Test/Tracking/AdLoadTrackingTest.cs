@@ -34,7 +34,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
             var target = events[2].Data;
             TestAssert.That(decision != null && events.All(item => item.Data.DecisionId == decision), "双档没有共用决策.");
             TestAssert.That(events[1].Data.ActualTier == AdTier.Base && events[1].Data.AdUnitId == "base"
-                && target.AdUnitId == "target" && target.TargetTier == AdTier.Middle && target.ActualTier == AdTier.Middle
+                && target.AdUnitId == "target" && target.TargetTier == (AdTier)2 && target.ActualTier == (AdTier)2
                 && target.LoadId != null && target.LoadId != events[1].Data.LoadId && target.LoadReason == AdLoadReason.Startup,
                 "基准和目标请求标识或档位错误.");
 
