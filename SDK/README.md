@@ -1,0 +1,32 @@
+# AdsManager 1.0.0
+
+## 安装
+
+1. 在游戏的 Package Manager 配置 AppLovin 注册表 `https://unity.packages.applovin.com`，范围 `com.applovin.mediation`。确保能解析 External Dependency Manager，例如通过 `https://package.openupm.com` 的 `com.google.external-dependency-manager` 范围。
+2. 从 [Google 官方归档](https://developers.google.com/unity/archive)安装 Firebase App 与 Analytics 12.8.0 的 UPM `.tgz` 包，先装 App。已通过 Assets 导入的同名库须先处理重复依赖。按游戏的 Firebase 项目配置 Android 或 iOS 平台文件，并配置 MAX SDK Key 和广告网络。
+3. 用 Package Manager 的 **Add package from disk** 选择本目录的 `package.json`，或在 Git 仓库地址末尾添加 `?path=/SDK`。包依赖 MAX 8.7.1 和 Firebase Analytics 12.8.0。使用自定义程序集的游戏需引用 `AdsManager`。
+
+## 初始化与展示
+
+在 Firebase 已就绪且允许采集后，从 Unity 主线程调用。上线前停用游戏里针对同一批广告的重复埋点，特别是 MAX 收益回调。
+
+```csharp
+using LSFramework.Ads;
+using LSFramework.Ads.Flow.Show;
+
+// 启动时替换为实际单元 ID. 未配置的格式停用.
+var config = new AdsConfig { InterstitialIds = new[] { "base-id" } };
+AdsManager.Init(config);
+
+// 每局开始时更新, 展示请求会保留当时的快照.
+AdsManager.UpdateGameContext(new AdShowContext { LevelId = "12", UnitId = "round-42", Flag = "normal" });
+AdsManager.TryShowInterstitial("GameWin");
+```
+
+`Init` 返回成功表示已接受启动请求，库存还需等待 MAX 加载。激励使用 `RewardedIds` 和 `TryShowRewarded(placement, onReward, onClose)`，仅在 `onReward` 发奖。无模型只加载基准。默认启用本地统计和梯度加载失败退档。
+
+## 数据出口
+
+默认自动映射 `ls_ad_request`、`ls_ad_load`、`ls_ad_show`、`ls_fail_display` 和 `ad_impression`。仅在 MAX 回调收益可归属时计收，携带实际库存的 `ad_unique_id` 和可用的 `flag`。同名事件不会自动合并。
+
+动态授权可在初始化前设置 `config.Tracking.CanSend = () => firebaseReady && consentGranted`，拒绝时丢弃当前事件。SDK 不修改 Firebase 全局采集配置。配置 `Tracking.Sink` 会替换整个默认远程出口，授权检查由自定义接收器负责。本地历史与明细分别由 `LocalStatistics` 和 `LocalFiles` 控制。

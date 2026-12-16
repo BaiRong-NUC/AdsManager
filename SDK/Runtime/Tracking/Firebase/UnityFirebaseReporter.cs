@@ -1,4 +1,4 @@
-#if UNITY_5_3_OR_NEWER && ADS_FIREBASE_ANALYTICS
+#if UNITY_5_3_OR_NEWER
 using System;
 using System.Collections.Generic;
 using global::Firebase.Analytics;

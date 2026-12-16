@@ -6,6 +6,9 @@ using LSFramework.Ads.Storage.Tracking;
 using LSFramework.Ads.Decision.Features;
 using LSFramework.Ads.Tracking.Samples;
 using LSFramework.Ads.Utils.Logging;
+#if UNITY_5_3_OR_NEWER
+using LSFramework.Ads.Tracking.Firebase;
+#endif
 
 namespace LSFramework.Ads.Tracking
 {
@@ -17,7 +20,10 @@ namespace LSFramework.Ads.Tracking
 #else
         public bool LocalFiles { get; set; } // 正式环境由宿主明确开启.
 #endif
-        public IAdEventSink Sink { get; set; } // 由宿主拥有的可选分析接收器.
+        public IAdEventSink Sink { get; set; } // 自定义接收器替换默认 Firebase 出口, 防止同笔收益重复上报.
+#if UNITY_5_3_OR_NEWER
+        public Func<bool> CanSend { get; set; } = () => true; // 默认由游戏在授权且 Firebase 就绪后初始化, 可另行绑定动态授权检查.
+#endif
         public bool LocalStatistics { get; set; } = true; // 默认恢复并更新本地推理历史.
         public IAdStatisticsStore StatisticsStore { get; set; } // 可选的宿主存储, 未指定时按格式写入 JSON.
         public AdSampleSource Samples { get; } = new AdSampleSource(); // 游戏提供的有效环境及底价.
@@ -72,9 +78,17 @@ namespace LSFramework.Ads.Tracking
                 }
             }
 
-            // 只转发给游戏显式配置的接收器, 不自动上报.
+            // 自定义出口独占远程事件, 离线回归只使用测试提供的接收器.
             if (Sink != null)
                 sinks.Add(Sink);
+#if UNITY_5_3_OR_NEWER
+            else
+            {
+                // 在首次备货前绑定唯一出口, 每次发送时重新判断游戏授权.
+                var reporter = new UnityFirebaseReporter(() => CanSend?.Invoke() == true);
+                sinks.Add(FirebaseEventSink.CreateMax(reporter.LogEvent));
+            }
+#endif
             return new AdTracker(sinks.ToArray());
         }
 
