@@ -1,84 +1,24 @@
-# Host · Unity 接入与生命周期
+# AdsManager · Unity 接入与生命周期
 
-[架构总览](../Analyzes/广告SDK代码分层.md) → [UnityAdsManager](../../Host/Unity/UnityAdsManager.cs) → [Flow](Flow.md)
+[安装依赖与最小示例](../../SDK/README.md) · [AdsManager](../../SDK/Runtime/AdsManager.cs) · [AdsConfig](../../SDK/Runtime/AdsConfig.cs) · [架构总览](../Analyzes/广告SDK代码分层.md)
 
-**输入**：`AdsConfig`、游戏调用、Unity 焦点与退出事件。**输出**：装配好的广告流程，以及转交给游戏的回调。Host 持有平台、调度器和本地接收器，不决定档位。
+## 启动与展示
 
-## 接入顺序
+游戏完成 Firebase 初始化和授权，在 Unity 主线程调用一次 `AdsManager.Init(config)`。启动期间重复调用复用原配置。`RewardedIds` 和 `InterstitialIds` 分别配置激励与插屏，空数组停用该格式。首项是基准，后续梯度和价格分界见 [Decision](Decision.md)。默认启用本地统计与失败退档，关闭分别设置 `config.Tracking.LocalStatistics = false` 和 `config.LowerOnLoadFailure = false`。
 
-1. 安装 MAX Unity 插件 `com.applovin.mediation.ads`，在 Integration Manager 配置 SDK Key 和所需网络。`AdsConfig` 接收的是广告单元 ID，不是 SDK Key。
-2. 将 `Core/`、`Host/Unity/`、`Adapters/`、`Utils/` 的运行时源码按原结构导入，保留已有 `.meta`。使用自定义程序集时让 MAX 适配器引用 `MaxSdk.Scripts`。不要将独立 .NET 测试构建当作 Unity 插件。
-3. 游戏完成授权判断后，在 Unity 主线程先 `Configure`，再 `Init`。同一批单元只交给一个管理器负责。MAX 就绪后自动启动备货。
+每局开始用 `AdsManager.UpdateGameContext(new AdShowContext { LevelId = "12", UnitId = "G7", Flag = "daily" })` 更新信息，离开时传 `null` 清空。两种展示方法均可用 `context` 覆盖本次请求。回调使用展示请求时的快照。
 
-以下调用放在游戏初始化方法内，`rewardedBase` 等变量是已配置的 ID，需引入 `LSFramework.Ads.Host.Unity`。
-
-```csharp
-var config = new AdsConfig(
-    rewardedIds: new[] { rewardedBase, rewardedTarget },
-    interstitialIds: new[] { interstitialBase });
-config.Tracking.LocalStatistics = true;
-UnityAdsManager.Configure(config);
-bool accepted = UnityAdsManager.Init();
-```
-
-示例未注入模型，只加载基准。启用预测时在 `Configure` 前设置 `config.Model`，通过 `config.Tracking.Samples` 提供环境和玩家数据。数组从基准到高档排列，多个梯度需在构造时传入 `rewardedBoundaries` 或 `interstitialBoundaries`，见[价格分界](Decision.md)。省略或传空数组停用对应格式。`LocalStatistics` 与远程上报相互独立，详见 [Runtime](Runtime.md)。
-
-需要梯度加载失败逐档回退时，在 `Configure` 前设置 `config.LowerOnLoadFailure = true`。此开关对所有已启用格式生效，默认关闭。仅插屏实验时，激励可只配基准。
-
-## 接入四个广告埋点
-
-在上例 `Configure` **之前**选择一种接入方式。引入 `LSFramework.Ads.Adapters.Runtime.Tracking.Firebase` 和 `LSFramework.Ads.Contracts`。
-
-### Unity Firebase 直报
-
-安装 Firebase Unity SDK 的 Analytics 及依赖，在对应构建目标的 Scripting Define Symbols 添加 `ADS_FIREBASE_ANALYTICS`。自定义程序集需能引用 `Firebase.Analytics`。游戏负责检查 Firebase 依赖、初始化和用户授权。示例中的 `firebaseReady`、`analyticsAllowed` 为游戏维护的实时状态。
-
-```csharp
-var reporter = new UnityFirebaseReporter(() => firebaseReady && analyticsAllowed);
-```
-
-**已有游戏收益入口时推荐**让前三个事件直报，收益交给原方法。`ReportExistingImpression` 是游戏提供的回调，必须自行检查授权。
-
-```csharp
-config.Tracking.Sink = new FirebaseEventSink(reporter.LogEvent, ReportExistingImpression);
-```
-
-**仅当同一笔 MAX 收益没有其他上报来源时**，改用下面这一行，四个事件都通过同一方法发送。
-
-```csharp
-config.Tracking.Sink = FirebaseEventSink.CreateMax(reporter.LogEvent);
-```
-
-### 复用游戏自己的分析系统
-
-不启用编译宏也可绑定两个游戏方法。`CreateMax` 同样支持游戏提供的 `LogAuthorizedEvent`。
-
-```csharp
-config.Tracking.Sink = new FirebaseEventSink(LogAuthorizedEvent, ReportExistingImpression);
-```
-
-- `LogAuthorizedEvent(string name, IReadOnlyDictionary<string, object> parameters)` 按游戏授权状态转发 `ls_ad_request`、`ls_ad_load`、`ls_fail_display`，保留字符串、整数和浮点类型。
-- `ReportExistingImpression(AdEvent item, IReadOnlyDictionary<string, object> extra)` 使用 `item.Data.RevenueUsd` 和原收益字段，将 `extra` 合并到游戏已有 `ad_impression` 后发送一次。未归属时 `extra` 为空。切换到这个回调后，关闭同一笔收益的并行上报路径，避免重复计收。
-
-### 展示时传参
-
-两种接入方式都传入当前对局快照。以下两行分别用于对应的业务场景。
-
-```csharp
-var context = new AdShowContext { LevelId = levelId, UnitId = roundId, Flag = flag };
-UnityAdsManager.TryShowInterstitial("GameWin", context: context);
-UnityAdsManager.TryShowRewarded("Revive", onReward, context: context);
-```
-
-原直接调用可省略 `context`，此时缺少对局字段。按方法组绑定旧签名的调用方需用 lambda 转接。字段定义见[广告埋点对接](../Analyzes/广告埋点对接.md)。
-
-## 返回值与回调
-
-| 方法 | 返回 `true` 表示 | 仍需注意 |
+| 方法 | 返回 true 的含义 | 注意事项 |
 | --- | --- | --- |
-| `Init()` | 已启动或受理启动 | 不代表已有库存 |
-| `TryPreloadRewarded()` / `TryPreloadInterstitial()` | 实际发出新请求 | 复用在途或就绪库存也可能返回 `false` |
-| `TryShowRewarded(placement, onReward, onClose)` | 平台 `Show` 调用正常返回 | 仅 `onReward` 发奖 |
-| `TryShowInterstitial(placement, onClose)` | 同上 | `onClose` 可在请求被拒时同步发生 |
+| `Init(config)` | 已启动或受理启动 | MAX 就绪后开始加载 |
+| `TryPreloadRewarded()` / `TryPreloadInterstitial()` | 实际发出新请求 | 复用在途或就绪库存时可返回 false |
+| `TryShowRewarded(placement, onReward, onClose)` | 平台 Show 调用正常返回 | 仅在 onReward 发奖 |
+| `TryShowInterstitial(placement, onClose)` | 同上 | 请求被拒时可同步调用 onClose |
 
-流程尚未开放时，宿主可直接结束展示请求，不一定产生 Core 事件。回到前台复核库存；失焦时 `FlushTracking()` 请求保存。退出时取消任务、释放流程与平台订阅并关闭本地接收器。外部 `Sink` 的生命周期由游戏管理。
+回到前台复核库存，失焦时 `FlushTracking()` 请求保存。退出时取消任务、释放平台订阅并关闭本地接收器。外部 `Sink` 由游戏管理。
+
+## 只保留一个收入入口
+
+默认由 [AdTrackingOptions](../../SDK/Runtime/Tracking/AdTrackingOptions.cs) 自动绑定 `FirebaseEventSink.CreateMax`，无需宏或手动注册。游戏仍须检查第三方自动采集和旧游戏回调是否覆盖同一笔收益。使用 SDK 直报时移除重复来源，不能依赖同名事件自动合并。
+
+如需动态授权，在初始化前设置 `config.Tracking.CanSend = () => firebaseReady && consentGranted`，未放行的事件不补发。若保留原游戏收入入口，则设置 `config.Tracking.Sink = new FirebaseEventSink(log, impression)` 替换默认出口。`log` 负责其余四个事件，`impression` 在原收益事件发送前合并字段。自定义出口自行检查授权。详见[埋点协议](../Analyzes/广告埋点对接.md)。

@@ -8,11 +8,12 @@ Unity 全屏广告管理器。游戏传入版位和回调，SDK 为激励广告�
 
 | 问题 | 当前行为 | 说明 |
 | --- | --- | --- |
-| 配很多个 ID 会全部加载吗？ | 不会。每种格式按需准备基准和当前目标 | [Routing](Docs/Layers/Routing.md) |
-| 会根据收益自动升档吗？ | 默认规则只保持或降档，尚未实现收益驱动的升档 | [Decision](Docs/Layers/Decision.md) |
+| 如何安装？ | 使用 `SDK/package.json` 或 Git 地址加 `?path=/SDK` | [Unity 包](SDK/README.md) |
+| 配很多个 ID 会全部加载吗？ | 每种格式按需准备基准和当前目标 | [Flow](Docs/Layers/Flow.md) |
+| 如何选档？ | 注入模型后按预测 eCPM 选档，默认加载失败退档。无模型只用基准 | [Decision](Docs/Layers/Decision.md) |
 | 广告没准备好怎么办？ | 不阻塞游戏等待加载；本次请求结束后由游戏恢复界面 | [Flow](Docs/Layers/Flow.md) |
-| 现在会上报哪些数据？ | 默认不接外部分析。现有 Firebase 映射与数据组新协议不同 | [Tracking](Docs/Layers/Tracking.md) |
-| 能恢复上次收益吗？ | 初始化前开启本地统计，按格式和实际单元读取历史 | [Statistics](Docs/Layers/Statistics.md) |
+| 现在会上报哪些数据？ | 默认通过 Firebase 发送五个广告事件，接入前排除重复计收 | [Tracking](Docs/Layers/Tracking.md) |
+| 能恢复上次收益吗？ | 默认开启本地统计，按格式读取历史 | [Storage](Docs/Layers/Runtime.md) |
 
 ## 离线验证
 

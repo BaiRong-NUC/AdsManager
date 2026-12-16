@@ -1,15 +1,15 @@
 # Flow · 备货与展示
 
-[架构总览](../Analyzes/广告SDK代码分层.md) · [AdFlow](../../Core/Flow/AdFlow.cs) · [AdShowFlow](../../Core/Flow/Show/AdShowFlow.cs) · [AdShowSession](../../Core/Flow/Show/AdShowSession.cs)
+[架构总览](../Analyzes/广告SDK代码分层.md) · [AdFlow](../../SDK/Runtime/Flow/AdFlow.cs) · [AdShowFlow](../../SDK/Runtime/Flow/Show/AdShowFlow.cs) · [AdShowSession](../../SDK/Runtime/Flow/Show/AdShowSession.cs)
 
-激励和插屏各有独立的 [AdPreloadFlow](../../Core/Flow/Preload/AdPreloadFlow.cs)，共用全屏展示权。**备货先保基准，展示优先当前梯度。**
+激励和插屏各有独立的 [AdPreloadFlow](../../SDK/Runtime/Flow/Preload/AdPreloadFlow.cs)，共用全屏展示权。**备货先保基准，展示优先当前梯度。**
 
 ## 备货顺序
 
 | 时机 | 动作 |
 | --- | --- |
 | 平台就绪或主动预加载 | 先检查基准。预测已返回时再独立检查一个目标，目标为基准时只检查一次 |
-| 梯度加载失败 | 默认同档退避。开启 `LowerOnLoadFailure` 时向 Decision 请求下一档，立即检查该单元，退至基准时复用已有库存、请求或等待任务 |
+| 梯度加载失败 | `AdsConfig` 默认启用 `LowerOnLoadFailure`，关闭后同档退避。启用时向 Decision 请求下一档，立即检查该单元，退至基准时复用已有库存、请求或等待任务 |
 | 正常关闭 | 启动下一轮选档。等待期间可补基准，同档保留已有等待，换档撤销旧维护 |
 | 过期或展示失败 | 按实际单元异步补货，执行前复核需求，不启动新一轮 |
 

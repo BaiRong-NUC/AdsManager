@@ -1,6 +1,6 @@
 # Utils · 计时、调度与日志
 
-[架构总览](../Analyzes/广告SDK代码分层.md) · [IScheduler](../../Utils/Scheduling/IScheduler.cs) · [Scheduler](../../Utils/Scheduling/Scheduler.cs) · [AdsLog](../../Utils/Logging/AdsLog.cs)
+[架构总览](../Analyzes/广告SDK代码分层.md) · [IScheduler](../../SDK/Runtime/Utils/Scheduling/IScheduler.cs) · [Scheduler](../../SDK/Runtime/Utils/Scheduling/Scheduler.cs) · [AdsLog](../../SDK/Runtime/Utils/Logging/AdsLog.cs)
 
 **输入**：延迟、待执行操作、宿主同步上下文或诊断信息。**输出**：运行内耗时、可取消的一次性任务、统一格式的日志。这里不知道什么是广告档位。
 

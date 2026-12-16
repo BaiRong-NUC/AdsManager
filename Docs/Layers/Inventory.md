@@ -1,6 +1,6 @@
 # Inventory · 库存、重试与过期
 
-[架构总览](../Analyzes/广告SDK代码分层.md) · [AdUnitInventory](../../Core/Inventory/AdUnitInventory.cs) · [AdPreloader](../../Core/Inventory/Loading/AdPreloader.cs) · [AdInventoryMaintenance](../../Core/Inventory/Maintenance/AdInventoryMaintenance.cs)
+[架构总览](../Analyzes/广告SDK代码分层.md) · [AdUnitInventory](../../SDK/Runtime/Inventory/AdUnitInventory.cs) · [AdPreloader](../../SDK/Runtime/Inventory/Loading/AdPreloader.cs) · [AdInventoryMaintenance](../../SDK/Runtime/Inventory/Maintenance/AdInventoryMaintenance.cs)
 
 **输入**：格式、实际单元 ID、加载计划、平台就绪状态和回调。**输出**：真实加载结果、一次展示占用，或可取消的补货任务。库存按格式和单元管理，不按业务版位重复创建。
 
@@ -21,9 +21,9 @@ stateDiagram-v2
 
 | 触发 | 执行逻辑 | 终止条件 |
 | --- | --- | --- |
-| [同档重试](../../Core/Inventory/Maintenance/AdLoadRetry.cs) | 可重试失败第 n 次等待 `2^min(n,6)` 秒，即 2、4、8、16、32、64 秒，之后保持 64 秒 | 非基准目标每轮最多自动重试两次，基准仍有需求时继续。配置被明确禁用后本次运行不再请求该单元 |
+| [同档重试](../../SDK/Runtime/Inventory/Maintenance/AdLoadRetry.cs) | 可重试失败第 n 次等待 `2^min(n,6)` 秒，即 2、4、8、16、32、64 秒，之后保持 64 秒 | 非基准目标每轮最多自动重试两次，基准仍有需求时继续。配置被明确禁用后本次运行不再请求该单元 |
 | 开启退档后的梯度失败 | 仅向 Flow 报告仍需维护的梯度失败，跳过该档的同档重试 | 退至基准时继续使用基准自己的退避任务 |
-| [过期复核](../../Core/Inventory/Maintenance/AdExpiration.cs) | 每分钟复核就绪库存；回前台和展示前也会检查 | 仅确认失效才释放。1 分钟是检查周期，不是广告有效期 |
+| [过期复核](../../SDK/Runtime/Inventory/Maintenance/AdExpiration.cs) | 每分钟复核就绪库存；回前台和展示前也会检查 | 仅确认失效才释放。1 分钟是检查周期，不是广告有效期 |
 | 展示失败 | 释放实际占用后异步检查该单元，补货加载失败再按上述策略处理 | 已换档、已停止或已有可复用库存时不重复发单 |
 | 正常关闭 | 由 [Flow](Flow.md) 按下一轮计划检查缺口 | 不为已退出的旧目标无条件补货 |
 

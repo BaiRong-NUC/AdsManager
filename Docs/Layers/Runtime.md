@@ -1,14 +1,14 @@
-# Adapters/Runtime · 设备、文件与远程输出
+# Storage 与 Tracking/Firebase · 设备、文件与远程输出
 
-[架构总览](../Analyzes/广告SDK代码分层.md) · [宿主配置](../../Host/Unity/Tracking/AdTrackingOptions.cs)
+[架构总览](../Analyzes/广告SDK代码分层.md) · [宿主配置](../../SDK/Runtime/Tracking/AdTrackingOptions.cs)
 
-Runtime 处理统计摘要、跟踪事件和宿主环境，输出本地文件或交给游戏转发的参数字典。
+Storage 写本地文件，Tracking/Firebase 将协议事件交给 Unity Firebase。
 
 | 数据 | Unity 持久化根目录下的相对路径 | 默认行为 |
 | --- | --- | --- |
-| [历史特征摘要](../../Adapters/Runtime/Statistics/AdStatisticsFileStore.cs) | `AdsStatistics/<格式>.json` | `LocalStatistics` 默认关闭，可替换 `StatisticsStore`，字段见 [Decision](Decision.md) |
-| [事件明细](../../Adapters/Runtime/Tracking/Local/AdJsonLinesSink.cs) | `AdsTracking/ads-yyyy-MM-dd-<ticks>.jsonl` | `LocalFiles` 在编辑器和开发包默认开启，正式包默认关闭 |
-| [外部分析](../../Adapters/Runtime/Tracking/Firebase/FirebaseEventSink.cs) | 无自动上传目录 | `Sink` 默认未设置，游戏负责授权、初始化和投递 |
+| [历史特征摘要](../../SDK/Runtime/Storage/Statistics/AdStatisticsFileStore.cs) | `AdsStatistics/<格式>.json` | `LocalStatistics` 默认开启，可替换 `StatisticsStore`，字段见 [Decision](Decision.md) |
+| [事件明细](../../SDK/Runtime/Storage/Tracking/AdJsonLinesSink.cs) | `AdsTracking/ads-yyyy-MM-dd-<ticks>.jsonl` | `LocalFiles` 在编辑器和开发包默认开启，正式包默认关闭 |
+| [外部分析](../../SDK/Runtime/Tracking/Firebase/FirebaseEventSink.cs) | 无自动上传目录 | 默认自动投递，游戏负责授权与 Firebase 初始化 |
 
 根目录是 `Application.persistentDataPath`。摘要恢复失败时可从空统计继续；JSONL 后台队列容量 512 条，达到 20 条可提前刷新，自有分卷合计上限 5 MiB。排查缺失时核对 `Dropped`。本地明细不会自动补传到 Firebase。
 
@@ -18,18 +18,18 @@ Runtime 处理统计摘要、跟踪事件和宿主环境，输出本地文件或
 flowchart TD
     Tracker[AdTracker] --> Local[本地明细]
     Tracker --> Stats[本地统计]
-    Tracker --> Sink[已配置的外部接收器]
-    Sink --> Host[游戏授权转发]
-    Sink --> Reporter[UnityFirebaseReporter 检查授权并直报]
-    Host --> Firebase[Firebase Analytics]
+    Tracker --> Sink{设置了自定义 Sink？}
+    Sink -->|是| Host[自定义接收器]
+    Sink -->|否| Reporter[UnityFirebaseReporter 检查授权并直报]
+    Host -.可选转发.-> Firebase[Firebase Analytics]
     Reporter --> Firebase
     Firebase -->|已关联导出时| BQ[BigQuery]
 ```
 
-`FirebaseEventSink(log, impression)` 使用[四点位映射](../../Adapters/Runtime/Tracking/Firebase/FirebaseEventSink.AdEvents.cs)，`log` 接收三个新增事件，`impression` 接收原收益事实及补充字段。加载结果通过[响应编码器](../../Adapters/Runtime/Tracking/Firebase/NetworkResponseEncoder.cs)分片。单参数 `FirebaseEventSink(log)` 仅保留旧的 `ls_ad_event` 和样本映射。两种模式互斥。
+默认使用 [FirebaseEventSink](../../SDK/Runtime/Tracking/Firebase/FirebaseEventSink.cs) 和[响应编码器](../../SDK/Runtime/Tracking/Firebase/NetworkResponseEncoder.cs)。自定义 `FirebaseEventSink(log, impression)` 时，`log` 接收加载请求、加载结果、展示请求和展示失败，`impression` 接收收益事实及待合并字段。单参数构造已移除。
 
 `FirebaseEventSink.CreateMax(log)` 将已归属的 MAX 收益也交给 `log`。同一笔收益只选一个出口，见 [Host 配置](Host.md)。
 
-[UnityFirebaseReporter.LogEvent](../../Adapters/Runtime/Tracking/Firebase/UnityFirebaseReporter.cs) 是可复用的 Unity 发送方法。在 Unity 主线程调用，每次发送前检查游戏提供的就绪和授权条件。条件不满足时丢弃，不缓存补传。`null` 参数值省略，布尔值转 1/0，整数转 `long`，浮点转 `double`。参数超过 25 个、名称超长、字符串超过 100 字符、类型不支持或数值非有限时跳过整条事件并告警。此出口只控制经它发送的事件，不控制 Firebase 自动采集。
+[UnityFirebaseReporter.LogEvent](../../SDK/Runtime/Tracking/Firebase/UnityFirebaseReporter.cs) 是可复用的 Unity 发送方法。在 Unity 主线程调用，每次发送前检查游戏提供的就绪和授权条件。条件不满足时丢弃，不缓存补传。`null` 参数值省略，布尔值转 1/0，整数转 `long`，浮点转 `double`。参数超过 25 个、名称超长、字符串超过 100 字符、类型不支持或数值非有限时跳过整条事件并告警。此出口只控制经它发送的事件，不控制 Firebase 自动采集。
 
 JSONL 和统计文件不整包上传。BigQuery 到达情况取决于游戏配置、授权、Firebase 投递与导出设置。

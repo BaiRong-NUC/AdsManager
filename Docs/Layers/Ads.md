@@ -1,12 +1,12 @@
-# Adapters/Ads · 广告平台适配
+# Platform · 广告平台适配
 
-[架构总览](../Analyzes/广告SDK代码分层.md) · [MAX 适配器](../../Adapters/Ads/Unity/Max/MaxFullScreenPlatform.cs) · [模拟平台](../../Adapters/Ads/Simulated/SimulatedAdPlatform.cs)
+[架构总览](../Analyzes/广告SDK代码分层.md) · [MAX 适配器](../../SDK/Runtime/Platform/Max/MaxFullScreenPlatform.cs) · [模拟平台](../../Test/Simulated/SimulatedAdPlatform.cs)
 
 **输入**：广告格式、实际单元、就绪查询、已绑定的展示会话。**输出**：平台就绪状态、加载结果和展示回调。平台不决定目标档，也不负责向游戏发奖。
 
 | 平台通知 | 当前交给核心的内容 | 对接限制 |
 | --- | --- | --- |
-| 加载成功 | 格式、单元 ID、渠道、估值和响应 | [MaxAdDetails](../../Adapters/Ads/Unity/Max/MaxAdDetails.cs) 只提取可用字段 |
+| 加载成功 | 格式、单元 ID、渠道、估值和响应 | [MaxAdDetails](../../SDK/Runtime/Platform/Max/MaxAdDetails.cs) 只提取可用字段 |
 | 加载失败 | 格式、单元、失败原因、可重试性、错误码 | `-5603` 按无效单元处理。当前采集的是错误分类，不是完整错误原文 |
 | 确认展示 | 原会话确认展示，记录可用的素材和渠道线索 | `Show` 正常返回不能代替本回调 |
 | 展示失败 | 取回原会话，传递错误码、错误说明、渠道和估值 | 使用失败回调当时可见的信息 |
