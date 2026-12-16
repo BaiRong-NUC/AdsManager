@@ -78,15 +78,17 @@ namespace LSFramework.Ads.Tracking
                 }
             }
 
-            // 自定义出口独占远程事件, 离线回归只使用测试提供的接收器.
+#if UNITY_5_3_OR_NEWER
+            // 游戏主动埋点和默认广告出口共用一个实例, 每次发送重新检查授权.
+            FirebaseReporter.Shared = new UnityFirebaseReporter(() => CanSend?.Invoke() == true);
+#endif
+            // 自定义出口替换自动广告上报, 不影响游戏主动调用公共入口.
             if (Sink != null)
                 sinks.Add(Sink);
 #if UNITY_5_3_OR_NEWER
             else
             {
-                // 在首次备货前绑定唯一出口, 每次发送时重新判断游戏授权.
-                var reporter = new UnityFirebaseReporter(() => CanSend?.Invoke() == true);
-                sinks.Add(FirebaseEventSink.CreateMax(reporter.LogEvent));
+                sinks.Add(FirebaseEventSink.CreateMax(FirebaseReporter.LogEvent));
             }
 #endif
             return new AdTracker(sinks.ToArray());

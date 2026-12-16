@@ -49,7 +49,8 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
                 context.Advance();
                 context.Advance();
                 context.Advance();
-                TestAssert.That(AdsManager.TryShowRewarded("revive", reward, close) && rewards == 0, "开始展示时应继续等候奖励.");
+                TestAssert.That(AdsManager.TryShowRewarded("revive", reward, close, rewardType: "revive") && rewards == 0,
+                    "开始展示时应继续等候奖励.");
 
                 // 奖励先到, 关闭前的再次点击仍需立即结束且不能发奖.
                 context.Advance();
@@ -68,9 +69,11 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
 
                 // 单次覆盖只作用于当前展示, 历史事件使用请求时的快照.
                 AdsManager.UpdateGameContext(null);
-                TestAssert.That(sink.Events.Where(item => item.EventType == AdEventType.ShowSubmitted)
-                    .Select(item => item.Data.ShowContext?.UnitId).SequenceEqual(new[] { "first", "override" }),
-                    "两次展示应分别绑定默认与单次覆盖的对局.");
+                var submitted = sink.Events.Where(item => item.EventType == AdEventType.ShowSubmitted)
+                    .Select(item => item.Data.ShowContext).ToArray();
+                TestAssert.That(submitted.Length == 2 && submitted[0]?.UnitId == "first" && submitted[0]?.RewardType == "revive"
+                    && submitted[1]?.UnitId == "override" && submitted[1]?.RewardType == null,
+                    "单次奖励类型应保留对局信息, 不得污染下一次展示.");
 
                 // 本地只累计确认展示, 全部请求和奖励仍可从事件接收器观察.
                 AdsManager.FlushTracking();

@@ -20,7 +20,9 @@ flowchart TD
     Tracker --> Stats[本地统计]
     Tracker --> Sink{设置了自定义 Sink？}
     Sink -->|是| Host[自定义接收器]
-    Sink -->|否| Reporter[UnityFirebaseReporter 检查授权并直报]
+    Sink -->|否| Shared[FirebaseReporter.LogEvent]
+    Game[游戏主动埋点] --> Shared
+    Shared --> Reporter[UnityFirebaseReporter 检查授权并直报]
     Host -.可选转发.-> Firebase[Firebase Analytics]
     Reporter --> Firebase
     Firebase -->|已关联导出时| BQ[BigQuery]

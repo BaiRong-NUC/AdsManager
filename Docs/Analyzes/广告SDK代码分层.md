@@ -25,7 +25,9 @@ flowchart TD
         Decision -->|历史摘要读写| Storage
         Host --> Utils[Utils · 调度与日志]
     end
-    Tracking -->|默认五个事件| Firebase[Firebase Analytics]
+    Tracking -->|默认五个事件| Reporter[FirebaseReporter.LogEvent]
+    Game -->|主动业务事件| Reporter
+    Reporter -->|授权检查与参数转换| Firebase[Firebase Analytics]
     Firebase -->|配置导出后| BQ[BigQuery]
 ```
 

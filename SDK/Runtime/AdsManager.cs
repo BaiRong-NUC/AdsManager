@@ -4,6 +4,7 @@ using LSFramework.Ads.Decision.Features;
 using LSFramework.Ads.Storage.Tracking;
 #if UNITY_5_3_OR_NEWER
 using LSFramework.Ads.Platform.Max;
+using LSFramework.Ads.Tracking.Firebase;
 using LSFramework.Ads.Utils.Scheduling;
 #else
 using LSFramework.Ads.Test.Simulated;
@@ -158,12 +159,22 @@ namespace LSFramework.Ads
         /// <param name="onClose">关闭、展示失败或点击被拦截时执行一次, 可为空.</param>
         /// <returns>本次成功发起平台展示时为 true.</returns>
         /// <param name="context">本次激励触发时的关卡和对局快照.</param>
-        public static bool TryShowRewarded(string placement, Action onReward, Action onClose = null, AdShowContext? context = null)
+        /// <param name="rewardType">本次奖励类型, 传入时覆盖快照中的值, 不修改默认对局.</param>
+        public static bool TryShowRewarded(string placement, Action onReward, Action onClose = null,
+            AdShowContext? context = null, string rewardType = null)
         {
             // 核心接管有效请求的全部结束路径, 包括无货、重复点击和平台同步关闭后抛错.
             if (_flow != null && !string.IsNullOrWhiteSpace(placement))
             {
-                return _flow.TryShowRewarded(placement, onReward, onClose, context ?? _gameContext);
+                // 在请求时复制对局, 单次奖励类型不能影响下一次点击.
+                var snapshot = context ?? _gameContext;
+                if (rewardType != null)
+                {
+                    var current = snapshot.GetValueOrDefault();
+                    current.RewardType = rewardType;
+                    snapshot = current;
+                }
+                return _flow.TryShowRewarded(placement, onReward, onClose, snapshot);
             }
 
             return EndUnavailableRequest(placement, onClose);
@@ -209,6 +220,8 @@ namespace LSFramework.Ads
         /// <summary>解除 SDK 和 Unity 静态回调, 允许重新初始化.</summary>
         private static void ReleasePlatform()
         {
+            // 退出或初始化失败后不再保留上一轮游戏的授权回调.
+            FirebaseReporter.Shared = null;
             UnityEngine.Application.quitting -= ResetForPlayMode;
             UnityEngine.Application.focusChanged -= OnFocusChanged;
             // 先让等待中和已投递的任务失效, 防止退出后回调操作已释放的平台.

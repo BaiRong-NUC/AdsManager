@@ -1,0 +1,29 @@
+#if UNITY_5_3_OR_NEWER
+using System.Collections.Generic;
+using LSFramework.Ads.Utils.Logging;
+
+namespace LSFramework.Ads.Tracking.Firebase
+{
+    /// <summary>游戏业务与默认广告埋点共用的 Unity 主线程发送入口.</summary>
+    public static class FirebaseReporter
+    {
+        internal static UnityFirebaseReporter Shared { get; set; } // 当前 AdsManager 运行周期绑定的授权出口.
+
+        /// <summary>转发一个事件, 未初始化或退出后丢弃, 不缓存补发.</summary>
+        /// <param name="name">Firebase 事件名.</param>
+        /// <param name="parameters">可选事件参数, 由共享出口校验并转换为 Firebase 标量.</param>
+        public static void LogEvent(string name, IReadOnlyDictionary<string, object> parameters = null)
+        {
+            // 未绑定时不自行创建实例, 避免绕过游戏配置的授权条件.
+            var reporter = Shared;
+            if (reporter == null)
+            {
+                AdsLog.Warn($"Firebase 出口未初始化, name={name}, 跳过本次事件.");
+                return;
+            }
+
+            reporter.LogEvent(name, parameters);
+        }
+    }
+}
+#endif

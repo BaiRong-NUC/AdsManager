@@ -27,6 +27,23 @@ AdsManager.TryShowInterstitial("GameWin");
 
 ## 数据出口
 
+激励展示时可直接传 `AdsManager.TryShowRewarded("Booster", onReward, onClose, rewardType: "magic")`。沿用当前对局，`rewardType` 仅覆盖本次展示的 `AdShowContext.RewardType`。插屏和未提供奖励类型的激励不发送 `reward_type`。`ad_platform` 固定为 `AppLovin`，格式读取 `ad_format`。
+
+游戏自定义事件在 `AdsManager.Init(config)` 成功返回后，从 Unity 主线程调用，无需创建接收器：
+
+```csharp
+using System.Collections.Generic;
+using LSFramework.Ads.Tracking.Firebase;
+
+FirebaseReporter.LogEvent("ls_booster_click", new Dictionary<string, object>
+{
+    ["level_id"] = "12",
+    ["booster_type"] = "magic"
+});
+```
+
+公共入口复用 `Tracking.CanSend`，不自动附加对局参数。未初始化、退出后或未授权时丢弃事件。自定义 `Tracking.Sink` 只替换广告出口，不接收游戏主动调用的 `FirebaseReporter.LogEvent`。不要再次手动发送 SDK 已经上报的广告事件。
+
 默认自动映射 `ls_ad_request`、`ls_ad_load`、`ls_ad_show`、`ls_fail_display` 和 `ad_impression`。仅在 MAX 回调收益可归属时计收，携带实际库存的 `ad_unique_id` 和可用的 `flag`。同名事件不会自动合并。
 
 动态授权可在初始化前设置 `config.Tracking.CanSend = () => firebaseReady && consentGranted`，拒绝时丢弃当前事件。SDK 不修改 Firebase 全局采集配置。配置 `Tracking.Sink` 会替换整个默认远程出口，授权检查由自定义接收器负责。本地历史与明细分别由 `LocalStatistics` 和 `LocalFiles` 控制。
