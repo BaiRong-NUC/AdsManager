@@ -13,7 +13,6 @@ using LSFramework.Ads.Tests.AI.Test.Tracking;
 using LSFramework.Ads.Tests.Support;
 using LSFramework.Ads.Tracking;
 using LSFramework.Ads.Tracking.Events;
-using LSFramework.Ads.Tracking.Samples;
 
 namespace LSFramework.Ads.Tests.AI.Test.Flow
 {
@@ -79,7 +78,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Flow
                 var loads = sink.Events.Where(item => item.EventType == AdEventType.LoadRequested).Select(item => item.Data).ToArray();
                 TestAssert.That(loads.Select(item => item.AdUnitId).SequenceEqual(new[] { "base", "high", "middle" }) &&
                     loads[0].PredictedEcpm == null && loads[2].PredictedEcpm.Equals(7d) && loads[2].LoadReason == AdLoadReason.LowerTier &&
-                    loads[2].TargetTier == AdTier.High && loads[2].ActualTier == AdTier.Middle && loads[2].LoadId != loads[1].LoadId,
+                    loads[2].TargetTier == (AdTier)3 && loads[2].ActualTier == (AdTier)2 && loads[2].LoadId != loads[1].LoadId,
                     "退档顺序或预测来源错误.");
 
                 // 中档失败时基准仍在途, 只有基准也失败并到达退避时间才可再次发单.
@@ -99,7 +98,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Flow
                 TestAssert.That(flow.TryShowRewarded("slot", null), "未能使用降档后的库存.");
                 var show = sink.Events.Single(item => item.EventType == AdEventType.ShowSubmitted).Data;
                 var load = sink.Events.Single(item => item.EventType == AdEventType.LoadSucceeded && item.Data.LoadId == show.LoadId).Data;
-                TestAssert.That(show.TargetTier == AdTier.High && show.ActualTier == (fallback ? AdTier.Base : AdTier.Middle) &&
+                TestAssert.That(show.TargetTier == (AdTier)3 && show.ActualTier == (fallback ? AdTier.Base : (AdTier)2) &&
                     show.IsFallback == fallback && show.DecisionId == loads[1].DecisionId && load.DecisionId == show.DecisionId &&
                     sink.Events.Single(item => item.EventType == AdEventType.DecisionResolved).Data.TargetAvailable == false,
                     "实际展示覆盖了原始目标或错误归属兜底.");
@@ -147,10 +146,18 @@ namespace LSFramework.Ads.Tests.AI.Test.Flow
             {
                 // 区间左闭右开, 基准不占价格梯度.
                 var loader = new RecordingAdLoader();
+                var sink = new RecordingAdEventSink();
                 using var flow = new AdFlow(config, loader, new RecordingAdPresenter(), (_, _) => true,
-                    input => Task.FromResult<double?>(input.Format == AdFormat.INTER ? price : null));
+                    input => Task.FromResult<double?>(input.Format == AdFormat.INTER ? price : null), tracker: new AdTracker(sink));
                 flow.PreloadOnSdkReady();
-                var expected = ids[1 + boundaries.Count(boundary => price >= boundary)];
+                var index = 1 + boundaries.Count(boundary => price >= boundary);
+                var expected = ids[index];
+                // 对照实际单元、数字档位和决策快照, 避免基准导致区间错位.
+                var selected = sink.Events.Single(item => item.EventType == AdEventType.DecisionSelected).Data;
+                var candidate = selected.PredictionInput.Candidates[index];
+                TestAssert.That(selected.TargetTier == (AdTier)(index + 1) && candidate.Tier == index + 1
+                    && candidate.AdUnitId == expected && candidate.LowerBound.Equals(index == 1 ? 0d : boundaries[index - 2]),
+                    "数字档位或分界与候选不一致.");
                 TestAssert.That(loader.Requests.Select(item => item.AdUnitId).SequenceEqual(new[] { "base", expected }), $"价格 {price} 映射错误.");
             }
         }
@@ -209,10 +216,10 @@ namespace LSFramework.Ads.Tests.AI.Test.Flow
                 var config = new AdFlowConfig(["base", "middle"])
                 {
                     Statistics = reader,
-                    Samples = new AdSampleSource
+                    ModelContext = () => new AdModelContext
                     {
-                        Environment = () => new AdEnvironment { Country = "US", DeviceBrand = "test", OsVersion = "14.2", Language = "en", InstallDays = 4 },
-                        Player = () => new AdPlayerSnapshot { ActiveDays7D = 3, SessionSeconds = 40, TodayPlayTime = 60 }
+                        Country = "US", DeviceBrand = "test", OsVersion = "14.2", Language = "en", InstallDays = 4,
+                        ActiveDays7D = 3, SessionSeconds = 40, TodayPlayTime = 60
                     }
                 };
                 AdTierModelInput input = null;

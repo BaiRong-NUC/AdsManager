@@ -4,37 +4,48 @@
 
 ## 整体架构
 
-实线表示调用或数据，虚线表示事件。`Features` 属于 Decision，使用同格式的展示与收益记录生成广告历史特征。
+箭头从发送方指向接收方。实线传递请求或数据，虚线返回结果或回调。第一张图看广告怎么运行，第二张图看历史如何进入下一轮决策。图中的 AdsManager 负责组装依赖，游戏传入的回调由 Flow 在会话结束或发奖时调用。
 
 ```mermaid
 flowchart TD
-    Game[游戏业务] --> Host[AdsManager · 初始化与对局]
-    Host -->|预加载、展示请求| Flow
-    Host -->|固定 5 项、游戏序列 4 项| Decision
-    subgraph Core[SDK/Runtime]
-        Flow[Flow · 备货与展示] -->|选档或退档| Decision[Decision · 预测、映射单元]
-        Decision -->|预测价、档位、单元 ID| Flow
-        Flow -->|备货与占用| Inventory[Inventory · 单元库存与维护]
-        Flow -.展示与收益.-> Tracking[Tracking · 关联与分发]
-        Inventory -.加载与过期.-> Tracking
-        Decision -.决策.-> Tracking
-        Tracking -.更新 Features 的 10 项广告特征.-> Decision
-        Inventory -->|加载与查询| Platform[Platform · MAX Bidding]
-        Flow -->|展示| Platform
-        Tracking -->|可选 JSONL| Storage[Storage · 文件]
-        Decision -->|历史摘要读写| Storage
-        Host --> Utils[Utils · 调度与日志]
-    end
-    Tracking -->|默认五个事件| Firebase[Firebase Analytics]
+    Game[游戏] -->|配置、对局、版位| Host[AdsManager]
+    Host -->|预加载、展示请求| Flow[Flow · 备货与展示]
+    Flow -.奖励与结束回调.-> Game
+    Host -->|模型、宿主数据、价格分界和单元表| Decision[Decision · 选档]
+    Features[Decision/Features] -->|同格式历史| Decision
+    Flow -->|格式、选档或退档请求| Decision
+    Decision -.预测价、目标档与当前单元.-> Flow
+    Flow -->|备货与占用| Inventory[Inventory · 库存]
+    Inventory -.占用结果或加载失败.-> Flow
+    Inventory -->|加载与查询| Platform[Platform · MAX Bidding]
+    Platform -.加载结果与就绪状态.-> Inventory
+    Flow -->|提交展示会话| Platform
+    Platform -.展示、奖励、关闭与收益.-> Flow
+```
+
+```mermaid
+flowchart TD
+    Decision[Decision] -->|决策事件| Tracking[Tracking · 关联与分发]
+    Inventory[Inventory] -->|加载、重试与过期| Tracking
+    Flow[Flow] -->|展示机会、奖励与收益| Tracking
+    Tracking -->|展示提交、成功、失败及收益| Features[Decision/Features · 分格式统计]
+    Features -->|保存摘要| Store[Storage · JSON]
+    Store -.启动恢复.-> Features
+    Features -->|历史快照| Next[下一轮 Decision]
+    Tracking -->|可选明细| Local[Storage · JSONL]
+    Tracking -->|默认五个广告点位| Reporter[FirebaseReporter.LogEvent]
+    Game[游戏] -->|主动业务事件| Reporter
+    Reporter -->|授权通过| Firebase[Firebase Analytics]
     Firebase -->|配置导出后| BQ[BigQuery]
 ```
 
-**每种格式每轮最多预测一次。** Decision 从宿主和 `IAdStatisticsReader` 取得 5 项固定数据与 14 项序列信息。模型输出下一次同格式展示的预期 eCPM。未注入模型时只准备基准。正常关闭后重新读取当前内存快照，无需查询 BigQuery 或扫描 JSONL。
+**每种格式每轮最多预测一次。** 宿主提供 8 项，Flow 提供广告格式，Decision 从 `IAdStatisticsReader` 读取同格式历史并计算 10 项特征。模型输出下一次同格式展示的预期 eCPM。未注入模型时只准备基准。正常关闭后读取新的内存快照，无需查询 BigQuery 或扫描 JSONL。Utils 为各模块提供日志与调度。
 
 ## 按职责读代码
 
 | 模块 | 输入 | 输出 |
 | --- | --- | --- |
+| [AdsManager](../Layers/Host.md) | 游戏配置、对局、版位、生命周期 | 初始化、预加载与展示请求，向游戏转交奖励和结束通知 |
 | [Flow](../Layers/Flow.md) | 版位、选档结果、平台回调 | 备货请求、展示会话、奖励与结束通知 |
 | [Decision](../Layers/Decision.md) | 19 项特征、价格分界、单元表 | 预测价、原始目标、当前档位和单元 ID |
 | [Inventory](../Layers/Inventory.md) | 备货需求、就绪查询、加载结果 | 可占用库存、失败通知、维护任务 |
@@ -86,9 +97,10 @@ sequenceDiagram
 | `Contracts` | `AdFormat` 在根命名空间，展示上下文在 `Flow.Show`，加载上下文和结果在 `Inventory.Loading`，平台接口在 `Platform.Contracts` |
 | `Statistics` 和存储接口 | 统计读取在 `Decision.Features`，存储在 `Storage.Statistics`，存档路径不变 |
 | `IAdEventSink` 和 Firebase 适配 | `Tracking` 和 `Tracking.Firebase`，移除单参数构造，默认自动注册 |
+| 原玩家、环境与候选样本 | 游戏输入改用 [AdsConfig.ModelContext](../Layers/Decision.md)，明细接收器按 [JSONL v2](../Layers/Tracking.md) 读取 |
 
 ## 数据与上线
 
-- [广告埋点对接](广告埋点对接.md)列出五个点位、完整 `LoadId` 关联和 Bidding 响应编码。自定义接收器替换默认直报，同一笔收益只选一个入口。训练快照保留在本地。
+- [广告埋点对接](广告埋点对接.md)列出五个点位、完整 `LoadId` 关联和 Bidding 响应编码。自定义接收器替换默认直报，同一笔收益只选一个入口。默认 Firebase 不发送决策快照。
 - [固定数据与序列信息](PixelAntsColony-数据维度对齐.md) · [MAX 变现策略](AppLovin-MAX-广告变现策略总结.md) · [Pixel Ants Colony 收益分析](PixelAntsColony-广告收益数据分析.md)
 - [原分层文档](../Old/广告SDK代码分层.md)仅供回查历史方案。

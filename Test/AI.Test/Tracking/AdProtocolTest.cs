@@ -45,7 +45,10 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
             flow.PreloadOnSdkReady();
             flow.TryShowInterstitial("empty");
             flow.OnAdLoaded(AdFormat.INTER, "base", null, new AdPlatformInfo { ValueUsd = 0.5 });
-            flow.TryShowInterstitial("GameWin", context: new AdShowContext { LevelId = "01", UnitId = "round", Flag = "daily" });
+            flow.TryShowInterstitial("GameWin", context: new AdShowContext
+            {
+                LevelId = "01", UnitId = "round", Flag = "daily", RewardType = "ignored"
+            });
             var session = presenter.Requests.Single();
             session.OnDisplayed();
             TestAssert.That(rows.Select(row => row.Name).SequenceEqual(new[] { "ls_ad_request", "ls_fail_display", "ls_ad_load", "ls_ad_show" })
@@ -60,7 +63,8 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
             TestAssert.That(Equals(paid["value"], 0.007) && Equals(paid["currency"], "USD") && Equals(paid["ad_platform"], "AppLovin")
                 && Equals(paid["ad_unit_name"], "base") && Equals(paid["ad_format"], "INTER") && Equals(paid["ad_source"], "Meta")
                 && Equals(paid["ad_unique_id"], rows[0].Data["ad_unique_id"]) && Equals(paid["flag"], "daily")
-                && Equals(paid["level_id"], "01") && Equals(paid["unit_id"], "round") && Equals(paid["placement"], "GameWin"),
+                && Equals(paid["level_id"], "01") && Equals(paid["unit_id"], "round") && Equals(paid["placement"], "GameWin")
+                && !paid.ContainsKey("reward_type"),
                 "直报金额、渠道或对局归属错误.");
         }
 
@@ -106,8 +110,10 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
                     && Equals(rows[4].Data["value"], 0d), "成功响应、估值或归属错误.");
 
                 // 关闭后已换轮, 旧收益仍应回到原关卡. 未归属收益不借用最近一次展示.
-                flow.TryShowRewarded("slot", null, context: new AdShowContext { Flag = flag });
-                flow.TryShowRewarded("busy", null);
+                var context = new AdShowContext { Flag = flag, RewardType = "magic" };
+                flow.TryShowRewarded("Booster", null, context: context);
+                context.RewardType = "slot";
+                flow.TryShowRewarded("Booster", null, context: context);
                 var session = presenter.Requests.Single();
                 session.OnDisplayed();
                 session.OnAdClosed();
@@ -115,6 +121,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
                 session.OnRevenuePaid(0.01, "Meta", "exact");
                 flow.OnUnmatchedRevenue(AdFormat.REWARDED, "middle", 1, "Meta", "exact");
                 TestAssert.That(extras.Count == 2 && Equals(extras[0]["ad_unique_id"], actual) && Equals(extras[0]["flag"], flag)
+                    && Equals(extras[0]["reward_type"], "magic")
                     && extras[1].Count == 0 && rows.Count(row => row.Name == "ls_ad_show") == 1
                     && rows.All(row => row.Name is "ls_ad_request" or "ls_ad_load" or "ls_ad_show"), "收益重复或跨轮错配.");
             }

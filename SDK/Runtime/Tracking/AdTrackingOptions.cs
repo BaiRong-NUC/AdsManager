@@ -4,7 +4,6 @@ using System.IO;
 using LSFramework.Ads.Storage.Statistics;
 using LSFramework.Ads.Storage.Tracking;
 using LSFramework.Ads.Decision.Features;
-using LSFramework.Ads.Tracking.Samples;
 using LSFramework.Ads.Utils.Logging;
 #if UNITY_5_3_OR_NEWER
 using LSFramework.Ads.Tracking.Firebase;
@@ -26,7 +25,15 @@ namespace LSFramework.Ads.Tracking
 #endif
         public bool LocalStatistics { get; set; } = true; // 默认恢复并更新本地推理历史.
         public IAdStatisticsStore StatisticsStore { get; set; } // 可选的宿主存储, 未指定时按格式写入 JSON.
-        public AdSampleSource Samples { get; } = new AdSampleSource(); // 游戏提供的有效环境及底价.
+        public Func<AdFormat, string, double?> FloorUsd { get; set; } // 本地核对的有效底价, 不参与选档.
+        public string ConfigVersion { get; set; } // 当前单元配置版本.
+        public string ModelVersion { get; set; } // 当前预测模型版本.
+        public bool IsTest { get; set; } // 宿主指定的测试流量.
+#if UNITY_5_3_OR_NEWER
+        internal bool TestTraffic => IsTest || UnityEngine.Application.isEditor || UnityEngine.Debug.isDebugBuild;
+#else
+        internal bool TestTraffic => true;
+#endif
 
         /// <summary>仅在启用本地输出时读取宿主路径.</summary>
         /// <returns>当前应用的持久化根目录.</returns>
@@ -78,49 +85,20 @@ namespace LSFramework.Ads.Tracking
                 }
             }
 
-            // 自定义出口独占远程事件, 离线回归只使用测试提供的接收器.
+#if UNITY_5_3_OR_NEWER
+            // 游戏主动埋点和默认广告出口共用一个实例, 每次发送重新检查授权.
+            FirebaseReporter.Shared = new UnityFirebaseReporter(() => CanSend?.Invoke() == true);
+#endif
+            // 自定义出口替换自动广告上报, 不影响游戏主动调用公共入口.
             if (Sink != null)
                 sinks.Add(Sink);
 #if UNITY_5_3_OR_NEWER
             else
             {
-                // 在首次备货前绑定唯一出口, 每次发送时重新判断游戏授权.
-                var reporter = new UnityFirebaseReporter(() => CanSend?.Invoke() == true);
-                sinks.Add(FirebaseEventSink.CreateMax(reporter.LogEvent));
+                sinks.Add(FirebaseEventSink.CreateMax(FirebaseReporter.LogEvent));
             }
 #endif
             return new AdTracker(sinks.ToArray());
-        }
-
-        /// <summary>补齐宿主能直接读取的非身份信息.</summary>
-        /// <returns>保留游戏提供的实际底价、分层和版本.</returns>
-        internal AdSampleSource BindSamples()
-        {
-            return new AdSampleSource
-            {
-                Environment = ReadEnvironment,
-                Player = Samples.Player,
-                FloorUsd = Samples.FloorUsd
-            };
-        }
-
-        /// <summary>在主线程读取当前环境, 不用系统语言推断国家.</summary>
-        /// <returns>当前可见的业务及设备字段.</returns>
-        private AdEnvironment ReadEnvironment()
-        {
-            var value = Samples.Environment?.Invoke() ?? default;
-#if UNITY_5_3_OR_NEWER
-            value.AppVersion ??= UnityEngine.Application.version;
-            value.Platform ??= UnityEngine.Application.platform.ToString();
-            value.OsVersion ??= UnityEngine.SystemInfo.operatingSystem;
-            value.DeviceModel ??= UnityEngine.SystemInfo.deviceModel;
-            value.NetworkType ??= UnityEngine.Application.internetReachability.ToString();
-            if (UnityEngine.Application.isEditor || UnityEngine.Debug.isDebugBuild)
-                value.IsTest = true;
-#else
-            value.IsTest = true;
-#endif
-            return value;
         }
     }
 }

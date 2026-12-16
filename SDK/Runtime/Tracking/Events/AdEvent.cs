@@ -1,7 +1,6 @@
 using System;
 using System.Globalization;
 using LSFramework.Ads.Decision.Data;
-using LSFramework.Ads.Tracking.Samples;
 using LSFramework.Ads.Platform.Contracts;
 using LSFramework.Ads.Flow.Show;
 
@@ -20,8 +19,9 @@ namespace LSFramework.Ads.Tracking.Events
             set => this._responses = (AdNetworkResponse[])value?.Clone();
         }
 
-        public AdTrainingSample? Sample { get; set; } // 请求或正式采用时的可见状态.
-        public AdTrainingSample? PredictionInput { get; set; } // 仅正式采用时记录产生该结果的原始输入.
+        public AdDecisionSnapshot Adopted { get; set; } // 正式采用时的候选状态.
+        public AdDecisionSnapshot PredictionInput { get; set; } // 选档前可见的候选与宿主输入.
+        public string SelectionReason { get; set; } // 模型选档或回退原因.
         public double? PredictedEcpm { get; set; } // 本轮输出的美元 eCPM, 未得到有效预测时为空.
         public string DecisionId { get; set; } // 事件发生时所属的决策.
         public string LoadDecisionId { get; set; } // 实际库存加载时的决策.

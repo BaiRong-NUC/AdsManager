@@ -25,7 +25,28 @@ AdsManager.TryShowInterstitial("GameWin");
 
 `Init` 返回成功表示已接受启动请求，库存还需等待 MAX 加载。激励使用 `RewardedIds` 和 `TryShowRewarded(placement, onReward, onClose)`，仅在 `onReward` 发奖。无模型只加载基准。默认启用本地统计和梯度加载失败退档。
 
+## 接入预测
+
+在 `Init` 前设置 `config.Model` 和价格分界。用 `config.ModelContext` 返回 `LSFramework.Ads.Decision.Data.AdModelContext`，每次推理只读一次。固定字段为 `Country`、`DeviceBrand`、`OsVersion`、`Language`，序列字段为 `InstallDays`、`ActiveDays7D`、`SessionSeconds`、`TodayPlayTime`。格式与同格式广告历史由 SDK 补齐。旧接口迁移见[更新记录](CHANGELOG.md)。
+
 ## 数据出口
+
+激励展示时可直接传 `AdsManager.TryShowRewarded("Booster", onReward, onClose, rewardType: "magic")`。沿用当前对局，`rewardType` 仅覆盖本次展示的 `AdShowContext.RewardType`。插屏和未提供奖励类型的激励不发送 `reward_type`。`ad_platform` 固定为 `AppLovin`，格式读取 `ad_format`。
+
+游戏自定义事件在 `AdsManager.Init(config)` 成功返回后，从 Unity 主线程调用，无需创建接收器：
+
+```csharp
+using System.Collections.Generic;
+using LSFramework.Ads.Tracking.Firebase;
+
+FirebaseReporter.LogEvent("ls_booster_click", new Dictionary<string, object>
+{
+    ["level_id"] = "12",
+    ["booster_type"] = "magic"
+});
+```
+
+公共入口复用 `Tracking.CanSend`，不自动附加对局参数。未初始化、退出后或未授权时丢弃事件。自定义 `Tracking.Sink` 只替换广告出口，不接收游戏主动调用的 `FirebaseReporter.LogEvent`。不要再次手动发送 SDK 已经上报的广告事件。
 
 默认自动映射 `ls_ad_request`、`ls_ad_load`、`ls_ad_show`、`ls_fail_display` 和 `ad_impression`。仅在 MAX 回调收益可归属时计收，携带实际库存的 `ad_unique_id` 和可用的 `flag`。同名事件不会自动合并。
 

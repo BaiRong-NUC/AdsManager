@@ -1,5 +1,7 @@
 using LSFramework.Ads.Decision.Configuration;
-using LSFramework.Ads.Tracking.Samples;
+using System;
+using LSFramework.Ads.Decision.Data;
+using LSFramework.Ads.Tracking;
 using LSFramework.Ads.Decision.Features;
 
 namespace LSFramework.Ads.Flow
@@ -8,7 +10,8 @@ namespace LSFramework.Ads.Flow
     public sealed class AdFlowConfig
     {
         public bool LowerOnLoadFailure { get; set; } // 启动前开启后, 目标加载失败逐档退至基准.
-        public AdSampleSource Samples { get; set; } // 推理和训练样本共用的宿主输入.
+        public Func<AdModelContext> ModelContext { get; set; } // 推理前读取的宿主输入.
+        public AdTrackingOptions Diagnostics { get; set; } // 决策快照使用的版本与底价.
         public IAdStatisticsReader Statistics { get; set; } // 选档前读取的本地统计, 可独立于远程上报启用.
         internal AdUnitConfig Rewarded { get; } // 激励的单元与分界配置.
         internal AdUnitConfig Interstitial { get; } // 插屏的单元与分界配置.

@@ -85,6 +85,11 @@ namespace LSFramework.Ads.Tracking.Firebase
                     {
                         Add(extra, "ad_unique_id", data.LoadId);
                         Add(extra, "flag", data.ShowContext?.Flag);
+
+                        // 同一版位可对应多种奖励, 迟到收益只能使用原展示快照.
+                        var rewardType = data.ShowContext?.RewardType;
+                        if (item.Format == AdFormat.REWARDED && !string.IsNullOrWhiteSpace(rewardType))
+                            Add(extra, "reward_type", rewardType);
                     }
                     this._impression(item, extra);
                     break;

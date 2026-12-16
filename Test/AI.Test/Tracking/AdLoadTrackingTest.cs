@@ -9,7 +9,6 @@ using LSFramework.Ads.Tests.AI.Test.Scheduling;
 using LSFramework.Ads.Tests.Support;
 using LSFramework.Ads.Tracking;
 using LSFramework.Ads.Tracking.Events;
-using LSFramework.Ads.Tracking.Samples;
 
 namespace LSFramework.Ads.Tests.AI.Test.Tracking
 {
@@ -35,7 +34,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
             var target = events[2].Data;
             TestAssert.That(decision != null && events.All(item => item.Data.DecisionId == decision), "双档没有共用决策.");
             TestAssert.That(events[1].Data.ActualTier == AdTier.Base && events[1].Data.AdUnitId == "base"
-                && target.AdUnitId == "target" && target.TargetTier == AdTier.Middle && target.ActualTier == AdTier.Middle
+                && target.AdUnitId == "target" && target.TargetTier == (AdTier)2 && target.ActualTier == (AdTier)2
                 && target.LoadId != null && target.LoadId != events[1].Data.LoadId && target.LoadReason == AdLoadReason.Startup,
                 "基准和目标请求标识或档位错误.");
 
@@ -212,7 +211,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
             var sink = new RecordingAdEventSink();
             var config = new AdFlowConfig(new[] { "base", "target" })
             {
-                Samples = new AdSampleSource { FloorUsd = (_, _) => 0, Environment = () => new AdEnvironment { ConfigVersion = "v1" } }
+                Diagnostics = new AdTrackingOptions { FloorUsd = (_, _) => 0, ConfigVersion = "v1" }
             };
             using var flow = new AdFlow(config, new RecordingAdLoader(), new RecordingAdPresenter(), (_, _) => true,
                 _ => pending.Task, tracker: new AdTracker(sink));
@@ -222,19 +221,22 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
             TestAssert.That(request.DecisionId == null && sink.Events.Count == 2, "异步预测期间错误采用决策.");
 
             // 正式采用基准只确认结果, 不再次发单或记录加载成功.
-            config.Samples.FloorUsd = (_, _) => null;
+            config.Diagnostics.FloorUsd = (_, _) => null;
             pending.SetResult(null);
             var choice = sink.Events.Single(item => item.EventType == AdEventType.DecisionSelected).Data;
             var input = choice.PredictionInput ?? throw new InvalidOperationException("缺少预测前快照.");
-            var adopted = choice.Sample ?? throw new InvalidOperationException("缺少采用快照.");
+            var adopted = choice.Adopted ?? throw new InvalidOperationException("缺少采用快照.");
+            var ready = adopted.Candidates[0];
+            TestAssert.That(ready.Tier == 1 && ready.LoadId == request.LoadId && ready.CacheAgeMs >= 0 && !ready.IsRetrying
+                && ready.LowerBound == null && input.Candidates[1].LowerBound == 0, "异步加载来源或区间下界错误.");
             TestAssert.That(input.ThroughSequence == 0 && input.Candidates[0].State == "Idle"
-                && input.Candidates[0].FloorUsd == 0 && input.Environment.ConfigVersion == "v1"
+                && input.Candidates[0].FloorUsd == 0 && input.ConfigVersion == "v1"
                 && adopted.ThroughSequence == 2 && adopted.Candidates[0].State == "Ready"
                 && adopted.Candidates[0].FloorUsd == null, "采用时状态污染了原始预测输入.");
 
             // 一个接收器修改自己读取的候选列表, 不能改变其他接收器或文件看到的样本.
             input.Candidates[0].AdUnitId = "changed";
-            TestAssert.That(choice.PredictionInput.Value.Candidates[0].AdUnitId == "base", "候选快照未隔离.");
+            TestAssert.That(choice.PredictionInput.Candidates[0].AdUnitId == "base", "候选快照未隔离.");
             var resolved = sink.Events.Single(item => item.EventType == AdEventType.DecisionResolved).Data;
             TestAssert.That(sink.Events.Count == 4 && resolved.LoadId == request.LoadId && resolved.LoadDecisionId == null
                 && resolved.DecisionId != null && resolved.TargetAvailable == true, "异步决策复用库存时来源错误.");
@@ -260,8 +262,11 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
                 flow.OnAdLoaded(Format, "base");
                 TestAssert.That(loader.Requests.Count == 1 && flow.TryShowRewarded("test", null), "采集影响业务行为.");
             }
-            TestAssert.That(sink.Events.Count == 7 && sink.Events[3].EventType == AdEventType.DecisionResolved
-                && sink.Events.Last().EventType == AdEventType.ShowSubmitted,
+            TestAssert.That(sink.Events.Select(item => item.EventType).SequenceEqual(new[]
+                {
+                    AdEventType.DecisionSelected, AdEventType.LoadRequested, AdEventType.LoadSucceeded,
+                    AdEventType.DecisionResolved, AdEventType.ShowRequested, AdEventType.ShowSubmitted
+                }),
                 "接收器抛错阻断了后续采集.");
         }
 

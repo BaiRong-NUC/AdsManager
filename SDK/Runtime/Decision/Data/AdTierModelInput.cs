@@ -1,7 +1,6 @@
 using System;
 using System.Linq;
 using LSFramework.Ads.Decision.Features;
-using LSFramework.Ads.Tracking.Samples;
 
 namespace LSFramework.Ads.Decision.Data
 {
@@ -40,19 +39,19 @@ namespace LSFramework.Ads.Decision.Data
 
         /// <summary>从同一轮的宿主输入和同格式统计生成特征.</summary>
         /// <param name="format">广告格式.</param>
-        /// <param name="sample">推理前的宿主输入.</param>
+        /// <param name="context">推理前的宿主输入.</param>
         /// <param name="statistics">当前格式的本地统计.</param>
-        internal AdTierModelInput(AdFormat format, AdTrainingSample sample, AdStatisticsSnapshot statistics)
+        internal AdTierModelInput(AdFormat format, AdModelContext context, AdStatisticsSnapshot statistics)
         {
             Format = format;
-            Country = sample.Environment.Country ?? "UNKNOWN";
-            DeviceBrand = sample.Environment.DeviceBrand ?? "UNKNOWN";
-            OsVersion = sample.Environment.OsVersion?.Split('.')[0] ?? "UNKNOWN";
-            Language = sample.Environment.Language ?? "UNKNOWN";
-            InstallDays = sample.Environment.InstallDays;
-            ActiveDays7D = sample.Player?.ActiveDays7D;
-            SessionSeconds = sample.Player?.SessionSeconds;
-            TodayPlayTime = sample.Player?.TodayPlayTime;
+            Country = context.Country ?? "UNKNOWN";
+            DeviceBrand = context.DeviceBrand ?? "UNKNOWN";
+            OsVersion = context.OsVersion?.Split('.')[0] ?? "UNKNOWN";
+            Language = context.Language ?? "UNKNOWN";
+            InstallDays = context.InstallDays;
+            ActiveDays7D = context.ActiveDays7D;
+            SessionSeconds = context.SessionSeconds;
+            TodayPlayTime = context.TodayPlayTime;
 
             // 未启用统计与已启用但没有展示的零计数不同.
             if (statistics == null)

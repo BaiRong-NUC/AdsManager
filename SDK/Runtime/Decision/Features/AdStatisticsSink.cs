@@ -42,6 +42,14 @@ namespace LSFramework.Ads.Decision.Features
                 AdsLog.Warn("收到空统计事件, 已忽略.");
                 return;
             }
+
+            // 只为展示关联和价格结算进入统计锁, 其他事件仍由采集器正常分发.
+            var type = adEvent.EventType;
+            if (type != AdEventType.ShowSubmitted && type != AdEventType.ShowSucceeded &&
+                type != AdEventType.ShowFailed && type != AdEventType.RevenuePaid)
+                return;
+
+            // 在同一把锁内更新展示关联并登记持久化需求.
             lock (this._formats)
             {
                 if (this._disposed || !this._formats.TryGetValue(adEvent.Format, out var statistics))

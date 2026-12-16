@@ -9,12 +9,41 @@ using LSFramework.Ads.Tests.AI.Test.Preload;
 using LSFramework.Ads.Tests.Support;
 using LSFramework.Ads.Tracking;
 using LSFramework.Ads.Tracking.Events;
-using LSFramework.Ads.Tracking.Samples;
+using LSFramework.Ads.Decision.Data;
+using LSFramework.Ads.Decision.Features;
+using LSFramework.Ads.Tracking.Firebase;
 
 namespace LSFramework.Ads.Tests.AI.Test.Tracking
 {
     internal static class AdLocalTrackingTest
     {
+        /// <summary>对比默认出口和明细订阅, 预测只读一次, 普通事件不遍历候选.</summary>
+        internal static void SnapshotScope()
+        {
+            foreach (var detailed in new[] { false, true })
+            {
+                // 两档在选档前和采用时各观察一次, 无明细订阅时不应查询底价.
+                var reads = 0;
+                var floors = 0;
+                var config = new AdFlowConfig(new[] { "base", "target" })
+                {
+                    ModelContext = () => new AdModelContext { SessionSeconds = ++reads },
+                    Diagnostics = new AdTrackingOptions { FloorUsd = (_, _) => ++floors }
+                };
+                using var history = new AdStatisticsSink();
+                var firebase = FirebaseEventSink.CreateMax((_, _) => { });
+                var tracker = detailed ? new AdTracker(history, firebase, new RecordingAdEventSink()) : new AdTracker(history, firebase);
+                using var flow = new AdFlow(config, new RecordingAdLoader(), new RecordingAdPresenter(), (_, _) => true,
+                    TestPrices.First, tracker: tracker);
+
+                // 发单、合并请求和无库存拦截不能额外读宿主或候选.
+                flow.PreloadOnSdkReady();
+                flow.TryPreloadRewarded();
+                flow.TryShowRewarded("empty", null);
+                TestAssert.That(reads == 1 && floors == (detailed ? 4 : 0), "普通事件重复读取宿主或候选.");
+            }
+        }
+
         /// <summary>用临时目录反读完整机会, 核对候选快照、真实收入和分卷清理边界.</summary>
         internal static void ReadBack()
         {
@@ -28,15 +57,8 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
                 File.WriteAllText(other, "keep");
                 var config = new AdFlowConfig(new[] { "base", "target" })
                 {
-                    Samples = new AdSampleSource
-                    {
-                        FloorUsd = (_, id) => id == "base" ? null : 12.5,
-                        Player = () => new AdPlayerSnapshot
-                        {
-                            CurrentLevel = 0, ActiveDays = -1, IsPayer = false,
-                            TotalPurchaseUsd = double.NaN, DaysSinceLastPurchase = 0
-                        }
-                    }
+                    Diagnostics = new AdTrackingOptions { FloorUsd = (_, id) => id == "base" ? null : 12.5 },
+                    ModelContext = () => new AdModelContext { SessionSeconds = 0, ActiveDays7D = 8, InstallDays = -1 }
                 };
 
                 // 先产生完整的展示机会, 退出时不足 20 行也必须写完.
@@ -61,13 +83,13 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
                 var rows = File.ReadLines(path).Select(line => JsonSerializer.Deserialize<JsonElement>(line)).ToArray();
                 TestAssert.That(rows.Select(row => row.GetProperty("Sequence").GetInt32()).SequenceEqual(Enumerable.Range(1, rows.Length)),
                     "本地事件顺序不连续.");
-                // 真实零值与未付费状态保留, 非法计数、金额与不存在的付费日期均为空.
+                // 反读实际宿主字段, 确认零值与非法值分开, 未附加旧版玩家画像.
                 var input = rows[0].GetProperty("Data").GetProperty("PredictionInput");
-                var player = input.GetProperty("Player");
-                TestAssert.That(player.GetProperty("CurrentLevel").GetInt32() == 0 && !player.GetProperty("IsPayer").GetBoolean()
-                    && player.GetProperty("ActiveDays").ValueKind == JsonValueKind.Null
-                    && player.GetProperty("TotalPurchaseUsd").ValueKind == JsonValueKind.Null
-                    && player.GetProperty("DaysSinceLastPurchase").ValueKind == JsonValueKind.Null, "玩家数据缺失值处理错误.");
+                var context = input.GetProperty("Context");
+                TestAssert.That(rows.All(row => row.GetProperty("SchemaVersion").GetInt32() == 2)
+                    && context.EnumerateObject().Count() == 8 && context.GetProperty("SessionSeconds").GetInt64() == 0
+                    && context.GetProperty("ActiveDays7D").ValueKind == JsonValueKind.Null
+                    && context.GetProperty("InstallDays").ValueKind == JsonValueKind.Null, "决策上下文或版本错误.");
                 var tiers = input.GetProperty("Candidates");
                 TestAssert.That(tiers[0].GetProperty("FloorUsd").ValueKind == JsonValueKind.Null
                     && Math.Abs(tiers[1].GetProperty("FloorUsd").GetDouble() - 12.5) < 1e-9, "候选底价丢失.");
