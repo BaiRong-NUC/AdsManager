@@ -20,6 +20,7 @@ flowchart TD
         Tracking["Tracking · 事件采集<br/>关联请求、加载、展示和收益"]
         Contracts["Tracking/IAdEventSink<br/>订阅广告事件"]
         Decision -->|预测价格与单元| Flow
+        Decision -->|目标与选档结果| Tracking
         Flow -->|加载需求| Inventory
         Inventory -->|加载事件| Tracking
         Flow -->|展示与收益事件| Tracking
@@ -30,7 +31,8 @@ flowchart TD
     MAX -->|加载结果| Inventory
     MAX -->|展示结果与收益| Flow
     Contracts --> Local["本地 JSONL<br/>完整事件记录"]
-    Contracts --> Features["Decision/Features<br/>本地推理历史"]
+    Contracts -->|展示与收益| Features["Decision/Features<br/>本地推理历史"]
+    Features -->|同格式历史快照| Next[下一轮 Decision]
     Contracts --> Firebase["FirebaseEventSink<br/>数据组埋点映射"]
     Firebase -->|收益二选一| Revenue{"谁负责计收？"}
     Firebase --> Request["ls_ad_request"]
@@ -59,17 +61,18 @@ flowchart TD
 
 `AdLifecycleEvents` 和 `AdShowOpportunity` 将回调转换为事件，`AdTracker` 通过 `IAdEventSink` 分发。图中 `Decision/Features` 是本地订阅方，与 JSONL 各自按配置启用。两者都不直接上传文件。MAX 的 Bidding 字段含义见[平台适配层](Ads.md)。
 
-## Samples 的两种用途
+## JSONL v2 · 决策明细
 
-[AdSampleSource](../../SDK/Runtime/Tracking/Samples/AdTrainingSample.cs) 提供宿主输入。关闭事件采集后，Decision 仍可直接读它。启用采集时，[AdSampleCapture](../../SDK/Runtime/Flow/Sampling/AdSampleCapture.cs) 同时记录当时的候选库存，推理复用同一份环境和玩家快照。
+只有开启 `Tracking.LocalFiles` 且文件接收器创建成功，或自定义接收器实现 `IAdDecisionSnapshotSink` 时，[AdSampleCapture](../../SDK/Runtime/Flow/Sampling/AdSampleCapture.cs) 才在决策前后遍历候选。普通 `IAdEventSink`、Firebase 和本地统计单独启用时不触发明细。订阅明细后，同一采集器的接收器共享只读事件。
 
-| 数据 | 当前模型使用 | 仅作事件上下文的例子 |
-| --- | --- | --- |
-| `AdEnvironment` | 国家、品牌、系统主版本、语言、安装天数 | 实验组、配置版本、网络类型 |
-| [AdPlayerSnapshot](../../SDK/Runtime/Tracking/Samples/AdPlayerSnapshot.cs) | 近七天活跃天数、本次会话秒数、今日游戏秒数 | 当前关卡、付费情况 |
-| `AdCandidate` | 无 | 候选单元、底价、库存状态、缓存年龄 |
+| `DecisionSelected` 字段 | 记录内容 |
+| --- | --- |
+| `PredictionInput` | 预测前候选及读取的 8 项宿主输入 `Context`。未执行推理时 `Context` 为空 |
+| `Adopted` | 采用结果时的候选。异步期间新到的库存只出现在这个时点 |
+| 两个时点共用的结构 | UTC 毫秒、事件截止序号、配置与模型版本、测试标记。每档记录单元、区间下界、底价、库存状态、退避、缓存年龄及 `LoadId` |
+| `SelectionReason`、`PredictedEcpm`、`TargetTier` | 选档原因、预测价和原始目标，关闭明细仍可记录 |
 
-以上 8 项宿主输入加上请求格式、10 项本地历史组成 [19 项模型输入](Decision.md)。事件快照不等于完整的模型输入，能否上传取决于接收器映射。
+旧文件按行读取 `SchemaVersion`。v2 移除通用 `Sample` 和单独的占用事件。加载、重试和展示只记录各自事实。`Tracking.FloorUsd`、`ConfigVersion`、`ModelVersion`、`IsTest` 仅供诊断。模型独立读取 [19 项输入](Decision.md)，历史统计窗口不复制到事件里。
 
 ## 先找对 ID
 
@@ -91,14 +94,8 @@ flowchart TD
 | [决策与库存转换](../../SDK/Runtime/Tracking/AdLifecycleEvents.cs) | `DecisionSelected`、`DecisionResolved` | 采用目标与确认结果分开记录 |
 | 发单 | `LoadRequested` → `LoadSucceeded` / `LoadFailed` | 复用请求不重复计数，等待中的请求还没有结果 |
 | 维护 | `LoadRetryScheduled`、`LoadRetryCancelled`、`InventoryExpired` | 安排重试不等于已经再次请求 |
-| [展示机会](../../SDK/Runtime/Tracking/AdShowOpportunity.cs) | `ShowRequested` → `ShowRejected` 或 `InventoryReserved` → `ShowSubmitted` | 提交时绑定实际单元与 `LoadId`，被拒时不伪造库存 |
+| [展示机会](../../SDK/Runtime/Tracking/AdShowOpportunity.cs) | `ShowRequested` → `ShowRejected` 或 `ShowSubmitted` | 提交时绑定已占用的实际单元与 `LoadId`，被拒时不伪造库存 |
 | 展示会话 | `ShowSucceeded`、`ShowFailed`、`ShowClosed`、`RewardReceived` | 展示、结束和奖励是不同事实 |
 | 收益 | `RevenuePaid`、`RevenueUnmatched` | 未匹配的收益不能分给最近一次展示 |
-
-## 哪些是输入，哪些是结果
-
-[样本捕获](../../SDK/Runtime/Flow/Sampling/AdSampleCapture.cs)保留当时可见的候选和环境。`PredictionInput` 记录预测前样本，`Sample` 记录事件发生时的快照。模型读取的 [19 项特征](Decision.md) 包含由统计窗口计算的值，事件不逐项复制整个窗口。`DecisionSelected` 的 `PredictedEcpm` 和 `TargetTier` 是输出。真实梯度请求把原始预测价映射为 `ls_ad_request.predicted_value`，单位为美元/千次展示。
-
-游戏提供玩家快照，宿主补充环境与生效配置，核心采集广告行为。样本里存在字段不代表游戏已经赋值，更不代表已导出到 BigQuery。接收器异常被隔离，其他接收器继续处理；没有启用接收器就没有对应输出。
 
 **对外映射**只看[数据组协议](../Analyzes/广告埋点对接.md)。内部保留多个 ID，不要求数据组接收全部内部字段。

@@ -4,15 +4,20 @@
 
 ```mermaid
 flowchart TD
-    Host[宿主与请求格式] -->|5 项| Fixed[固定数据]
+    Host[AdsConfig.ModelContext] -->|4 项环境数据| Fixed[固定数据]
+    Request[Flow] -->|广告格式| Fixed
     Host -->|4 项游戏历史| Series[序列信息]
-    Stats[Features 同格式历史] -->|10 项广告特征| Series
+    Tracking[Tracking 展示和收益事件] --> Stats[Features 同格式历史]
+    Stats -->|历史快照| Build[计算 10 项广告特征]
+    Build --> Series
     Fixed --> Input[AdTierModelInput]
     Series --> Input
     Input --> Model[AdTierModel 预测下一次同格式展示的 eCPM]
     Model -->|美元每千次展示| Select[AdDecision 选档]
     Bands[当前格式的价格分界] --> Select
-    Select -->|目标档| Units[AdUnitConfig 映射单元] --> Flow[Flow 备货]
+    Select -->|目标档| Units[AdUnitConfig 映射单元]
+    Units -->|当前单元 ID| Flow[Flow 备货]
+    Select -->|预测价与档位| Flow
     Select -.-> Event[Tracking 记录预测价和目标档]
 ```
 
@@ -20,7 +25,7 @@ flowchart TD
 
 | 训练字段 | 推理时从哪里读 |
 | --- | --- |
-| `country`、`device_brand`、`language` | `Samples.Environment` 返回的国家、品牌和语言代码。国家不从语言推断 |
+| `country`、`device_brand`、`language` | [AdModelContext](../../SDK/Runtime/Decision/Data/AdModelContext.cs) 的 `Country`、`DeviceBrand`、`Language`。国家不从语言推断 |
 | `os_version` | 环境的系统版本，取第一个点号之前的部分。建议宿主提供规范化版本号 |
 | `ad_format` | Flow 当前处理的 `INTER` 或 `REWARDED` |
 
@@ -28,8 +33,8 @@ flowchart TD
 
 | 训练字段 | 推理时从哪里读 |
 | --- | --- |
-| `install_days` | `Environment.InstallDays`，宿主提供首次触达至今天数 |
-| `active_days_7d`、`session_duration`、`play_time_today` | `Samples.Player` 返回近七天活跃天数、本次游戏会话秒数和当日已结算游戏秒数 |
+| `install_days` | `InstallDays`，宿主提供首次触达至今天数 |
+| `active_days_7d`、`session_duration`、`play_time_today` | `ActiveDays7D`、`SessionSeconds`、`TodayPlayTime`，近七天活跃天数、本次游戏会话秒数和当日已结算游戏秒数 |
 | `ecpm_lag_1`、`ecpm_lag_2`、`ecpm_lag_3` | [Features](../../SDK/Runtime/Decision/Features/AdStatisticsSnapshot.cs) 同格式最近三笔已结算价格，最新在前 |
 | `ecpm_mean_3`、`ecpm_mean_10`、`ecpm_std_10` | 最近最多 3、10 笔的均值和最近最多 10 笔的总体标准差，分母为实际笔数 |
 | `seconds_since_last_ad` | 快照时间减最近确认展示时间，毫秒转秒。无展示或时钟倒退时为空 |
@@ -63,4 +68,6 @@ flowchart TD
 
 ## 旧版迁移
 
-将旧 `AdTierModel` 子类改成 `AdTierModelInput → Task<double?>` 函数，交给 `AdsConfig.Model` 或 `AdFlow` 的 `model`。移除 `runtime` 参数，改用 `Samples` 和 `Statistics`。已移除 `IAdDecisionRuntime`、`AdDecisionRuntime`、`AdDecisionHistory` 和双分支预推。旧 `AdsDecision` 文件不再读写，升级时保留原文件。
+将 `Tracking.Samples.Environment` 与 `Player` 合并为 `config.ModelContext = () => new AdModelContext { ... }`，命名空间为 `LSFramework.Ads.Decision.Data`。每次推理调用一次。宿主读取抛错时本轮回退基准。关卡、对局和奖励类型仍由 `UpdateGameContext` 单独传入。
+
+`AdTier.Base` 为 1，原 `Middle` 和 `High` 的数值仍为 2、3。业务按 `(int)tier` 读取编号，首个价格梯度为 2，十个梯度对应 2 至 11。分界决定模型价格映射，平台底价仅供诊断。

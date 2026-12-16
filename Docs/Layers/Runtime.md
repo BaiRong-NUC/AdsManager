@@ -16,11 +16,13 @@ Storage 写本地文件，Tracking/Firebase 将协议事件交给 Unity Firebase
 
 ```mermaid
 flowchart TD
-    Tracker[AdTracker] --> Local[本地明细]
-    Tracker --> Stats[本地统计]
+    Tracker[AdTracker] -->|LocalFiles| Local[本地 JSONL v2]
+    Tracker -->|LocalStatistics| Stats[本地统计]
+    Stats -->|历史快照| Decision[Decision]
     Tracker --> Sink{设置了自定义 Sink？}
     Sink -->|是| Host[自定义接收器]
-    Sink -->|否| Shared[FirebaseReporter.LogEvent]
+    Sink -->|否| Map[FirebaseEventSink]
+    Map -->|五个广告点位| Shared[FirebaseReporter.LogEvent]
     Game[游戏主动埋点] --> Shared
     Shared --> Reporter[UnityFirebaseReporter 检查授权并直报]
     Host -.可选转发.-> Firebase[Firebase Analytics]

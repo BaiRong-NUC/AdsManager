@@ -1,5 +1,11 @@
 # 更新记录
 
+## 未发布
+
+- 游戏环境与玩家输入从 `Tracking.Samples` 迁到 `AdsConfig.ModelContext`。仅保留推理所需的 8 项宿主字段，底价、版本和测试标记移至 `Tracking`。
+- JSONL v2 仅在 `DecisionSelected` 保留 `PredictionInput` 和 `Adopted`。自定义明细接收器需实现 `IAdDecisionSnapshotSink`。`InventoryReserved` 合并到 `ShowSubmitted`，其余事件编号不变。
+- `AdTier.Base` 仍为 1。原 `Middle`、`High` 改用 `(AdTier)2`、`(AdTier)3`，更多梯度依次递增。
+
 ## 1.0.0
 
 - 统一 Unity 入口为 `LSFramework.Ads.AdsManager.Init(config)`，替代 `UnityAdsManager.Configure` 和无参初始化。对局通过 `UpdateGameContext` 更新。
