@@ -1,0 +1,10 @@
+Data/
+Reports/
+Outputs/
+.venv/
+__pycache__/
+*.pyc
+.env
+*.json
+*.parquet
+*.csv

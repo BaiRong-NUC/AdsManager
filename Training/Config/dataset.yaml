@@ -1,0 +1,8 @@
+dataset: pixel-ants-colony.analytics_547473200
+location: US
+target_date: '20261214'
+history_days: 30
+platform: ANDROID
+formats: [INTER, REWARDED]
+preview_rows: 1000
+max_gib: 180

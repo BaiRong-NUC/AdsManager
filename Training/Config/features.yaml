@@ -1,0 +1,6 @@
+fixed: [country, device_brand, os_version, language, ad_format]
+game: [install_days, active_days_7d, session_duration, play_time_today]
+ads: [ecpm_lag_1, ecpm_lag_2, ecpm_lag_3, ecpm_mean_3, ecpm_mean_10, ecpm_std_10, seconds_since_last_ad, session_ad_count, today_ad_count, history_ad_count]
+excluded: [platform, traffic_source]
+metadata: [sample_id, user_key, event_timestamp, event_date, app_version, history_truncated]
+label: target_ecpm
