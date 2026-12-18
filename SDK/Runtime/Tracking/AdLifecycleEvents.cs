@@ -25,6 +25,7 @@ namespace LSFramework.Ads.Tracking
                 DecisionTimeMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
                 DecisionCountry = "UNKNOWN",
                 ConfigVersion = StrategyOptions?.ConfigVersion,
+                ModelVersion = StrategyOptions?.ModelVersion,
                 PolicyVersion = StrategyOptions?.PolicyVersion
             };
         }
@@ -54,14 +55,14 @@ namespace LSFramework.Ads.Tracking
         /// <summary>为每次业务请求绑定独立的展示机会.</summary>
         /// <param name="format">请求格式.</param>
         /// <param name="placement">业务版位.</param>
-        /// <param name="decisionId">当前决策标识.</param>
+        /// <param name="origin">请求时的决策来源.</param>
         /// <param name="target">当前目标.</param>
         /// <param name="context">请求时的业务快照.</param>
         /// <returns>本次机会的事件入口.</returns>
-        internal AdShowOpportunity Request(AdFormat format, string placement, string decisionId = null,
+        internal AdShowOpportunity Request(AdFormat format, string placement, AdDecisionOrigin origin = null,
             AdTier? target = null, AdShowContext? context = null)
         {
-            return new AdShowOpportunity(this._tracker, this._elapsed, format, placement, decisionId, target, context);
+            return new AdShowOpportunity(this._tracker, this._elapsed, format, placement, origin, target, context);
         }
 
         /// <summary>无法唯一归属的收益仅供核对, 不分配展示标识.</summary>
@@ -81,7 +82,7 @@ namespace LSFramework.Ads.Tracking
 
         /// <summary>记录正式决策或它的有效结果, 允许跨轮复用旧库存.</summary>
         /// <param name="format">决策所属格式.</param>
-        /// <param name="decisionId">当前正式决策标识.</param>
+        /// <param name="origin">本轮正式决策的不可变来源.</param>
         /// <param name="target">该轮目标.</param>
         /// <param name="available">实际目标可用性, 正式采用时为空.</param>
         /// <param name="source">确定结果的加载或库存来源, 无真实请求时为空.</param>
@@ -89,13 +90,14 @@ namespace LSFramework.Ads.Tracking
         /// <param name="predictedEcpm">预测输出, 单位为美元每千次展示.</param>
         /// <param name="reason">选档或回退原因.</param>
         /// <param name="summary">本轮正式选档的标量摘要, 仅确认库存状态时为空.</param>
-        internal void Decision(AdFormat format, string decisionId, AdTier target, bool? available = null,
+        internal void Decision(AdFormat format, AdDecisionOrigin origin, AdTier target, bool? available = null,
             AdLoadContext source = null, AdDecisionSnapshot prediction = null, double? predictedEcpm = null,
             string reason = null, AdDecisionSummary summary = null)
         {
             // 当前决策与库存来源分开保存, 禁止把旧库存重新归入本轮加载.
             var data = source == null ? default : FromLoad(source);
-            data.DecisionId = decisionId;
+            data.DecisionId = origin?.Id;
+            data.DecisionOrigin = origin;
             data.TargetTier = target;
             data.TargetAvailable = available;
             if (!available.HasValue)
@@ -155,12 +157,13 @@ namespace LSFramework.Ads.Tracking
 
         /// <summary>记录平台确认失效的原库存及其缓存时长.</summary>
         /// <param name="source">失效前的库存快照.</param>
-        /// <param name="decisionId">发现失效时的决策标识.</param>
+        /// <param name="origin">发现失效时的决策来源.</param>
         /// <param name="target">发现失效时的目标档位.</param>
-        internal void InventoryExpired(AdLoadContext source, string decisionId, AdTier? target)
+        internal void InventoryExpired(AdLoadContext source, AdDecisionOrigin origin, AdTier? target)
         {
             var data = FromLoad(source);
-            data.DecisionId = decisionId;
+            data.DecisionId = origin?.Id;
+            data.DecisionOrigin = origin;
             data.TargetTier = target;
             data.CacheDurationMs = (long?)(this._elapsed() - source.LoadedAt)?.TotalMilliseconds;
             this._tracker.Track(AdEventType.InventoryExpired, source.Format, data);
@@ -173,8 +176,10 @@ namespace LSFramework.Ads.Tracking
         {
             return new AdEventData
             {
-                DecisionId = source.DecisionId,
-                LoadDecisionId = source.DecisionId,
+                DecisionId = source.Origin?.Id,
+                LoadDecisionId = source.Origin?.Id,
+                DecisionOrigin = source.Origin,
+                LoadOrigin = source.Origin,
                 LoadId = source.LoadId,
                 ParentLoadId = source.ParentLoadId,
                 AdUnitId = source.AdUnitId,

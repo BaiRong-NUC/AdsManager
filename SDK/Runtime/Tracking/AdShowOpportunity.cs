@@ -22,11 +22,11 @@ namespace LSFramework.Ads.Tracking
         /// <param name="elapsed">单调时钟.</param>
         /// <param name="format">请求格式.</param>
         /// <param name="placement">业务版位.</param>
-        /// <param name="decisionId">请求时决策标识.</param>
+        /// <param name="origin">请求时地区、版本和决策标识.</param>
         /// <param name="target">请求时目标档.</param>
         /// <param name="context">请求时冻结的业务快照.</param>
         internal AdShowOpportunity(AdTracker tracker, Func<TimeSpan> elapsed, AdFormat format,
-            string placement, string decisionId, AdTier? target, AdShowContext? context)
+            string placement, AdDecisionOrigin origin, AdTier? target, AdShowContext? context)
         {
             this._tracker = tracker;
             this._elapsed = elapsed;
@@ -34,10 +34,27 @@ namespace LSFramework.Ads.Tracking
             this._format = format;
             this._data = new AdEventData
             {
-                ShowId = tracker.NewShowId(), Placement = placement, DecisionId = decisionId, TargetTier = target,
+                ShowId = tracker.NewShowId(),
+                Placement = placement,
+                DecisionId = origin?.Id,
+                DecisionOrigin = origin,
+                TargetTier = target,
                 ShowContext = context
             };
             tracker.Track(AdEventType.ShowRequested, format, this._data);
+        }
+
+        /// <summary>记录本次实际选库存的事实, 仅供后续拦截、提交和回调使用.</summary>
+        /// <param name="first">本轮首次进入库存选择, 未采用决策时为空.</param>
+        /// <param name="targetReady">原目标复核结果.</param>
+        /// <param name="baseReady">基准复核结果.</param>
+        /// <param name="fallbackReason">取得基准兜底时原目标不可用的原因.</param>
+        internal void RecordSelection(bool? first, bool? targetReady, bool? baseReady, string fallbackReason)
+        {
+            this._data.IsFirstOpportunity = first;
+            this._data.TargetReady = targetReady;
+            this._data.BaseReady = baseReady;
+            this._data.FallbackReason = fallbackReason;
         }
 
         /// <summary>只记录拦截原因, 不计入平台展示提交数.</summary>
@@ -55,17 +72,31 @@ namespace LSFramework.Ads.Tracking
         /// <param name="actual">实际提交档位.</param>
         internal void Submit(AdLoadContext source, string unit, AdTier actual)
         {
-            this._data.LoadDecisionId = source?.DecisionId;
+            this._data.LoadDecisionId = source?.Origin?.Id;
+            this._data.LoadOrigin = source?.Origin;
             this._data.LoadId = source?.LoadId;
             this._data.AdUnitId = unit;
             this._data.ActualTier = actual;
-            this._data.ShowSource = actual == AdTier.Base ? AdShowSource.Base : AdShowSource.Normal;
+            this._data.ShowSource = ResolveSource(actual);
             if (this._data.TargetTier.HasValue)
                 this._data.IsFallback = actual == AdTier.Base && this._data.TargetTier != actual;
 
             // 展示机会可能使用上一轮库存, 缓存年龄从实际加载完成算起.
             this._data.CacheDurationMs = (long?)(this._elapsed() - source?.LoadedAt)?.TotalMilliseconds;
             this._tracker.Track(AdEventType.ShowSubmitted, this._format, this._data);
+        }
+
+        /// <summary>基准兜底按展示轮次记录, 常规轮复用旧上探梯度时保留库存动作.</summary>
+        /// <param name="actual">实际占用的档位.</param>
+        /// <returns>供同格式历史区分普通展示和上探影响的动作.</returns>
+        private AdShowSource ResolveSource(AdTier actual)
+        {
+            var probe = this._data.DecisionOrigin?.IsProbe == true;
+            if (actual == AdTier.Base)
+                return probe ? AdShowSource.ProbeFallback : AdShowSource.Base;
+            if (this._data.LoadOrigin?.IsProbe == true && this._data.LoadDecisionId != this._data.DecisionId)
+                return AdShowSource.ReusedProbe;
+            return probe ? AdShowSource.Probe : AdShowSource.Normal;
         }
 
         /// <summary>平台确认后才记录展示成功.</summary>

@@ -19,9 +19,12 @@
 flowchart TD
     Request[业务请求展示] --> Check{格式启用且全屏空闲？}
     Check -->|否| Reject[拒绝本次请求]
-    Check -->|是| Reserve{目标或基准可占用？}
+    Check -->|是| First[正式决策首次机会标记]
+    First --> Reserve{目标或基准可占用？}
     Reserve -->|否| Reject
-    Reserve -->|是| Show[绑定会话并调用 Show]
+    Reserve -->|是| Show[绑定展示决策与实际库存来源并调用 Show]
+    Show -->|激励奖励| Reward[沿用原版位和奖励用途发奖一次]
+    Show -->|可归属收益| Income[按原会话计收，允许关闭后到达]
     Show -->|正常关闭| Close[释放占用并推进决策]
     Show -->|展示失败或调用异常| Fail[释放占用并安排异步补货]
     Close --> End[通知游戏结束]
@@ -40,6 +43,6 @@ flowchart TD
 | 展示失败 | 已提交后不在同一次机会改播第二条。只安排恢复实际占用的单元，到期仍要核实需求；不按正常关闭推进决策 |
 | 收益 | 与关闭分开处理。能定位原会话才归属，否则单列 `RevenueUnmatched` |
 
-`Finish` 只接受第一个终态，先释放库存和全屏展示权，再通知游戏。这样游戏在 `onClose` 内发起新请求时，原会话的重复回调不会释放新会话。
+`AdPreloadFlow` 按已采用的决策 ID 判断首次进入选库存的请求。无库存也算首次，启动中、格式停用和全屏忙在这一步之前结束。`AdReservation` 把已有复核结果交给 `AdShowOpportunity`，未检查的单元保留未知。`Finish` 只接受第一个终态，先释放库存和全屏展示权，再通知游戏。这样游戏在 `onClose` 内发起新请求时，原会话的重复回调不会释放新会话。
 
 **排查入口**：被拦截查 `ShowRejected` 的原因；已调用平台后失败查 `ShowFailed`。两者不能都计入平台展示失败率。数据组的事件映射见[埋点协议](../Analyzes/广告埋点对接.md)。

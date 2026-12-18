@@ -33,6 +33,8 @@ namespace LSFramework.Ads.Tracking.Events
         public double? PredictedEcpm { get; set; } // 本轮输出的美元 eCPM, 未得到有效预测时为空.
         public string DecisionId { get; set; } // 事件发生时所属的决策.
         public string LoadDecisionId { get; set; } // 实际库存加载时的决策.
+        public AdDecisionOrigin DecisionOrigin { get; set; } // 作出当前选择时的地区与版本, 展示回调沿用请求时的快照.
+        public AdDecisionOrigin LoadOrigin { get; set; } // 真实库存发单时的地区与版本, 可能早于本轮决策.
         public string LoadId { get; set; } // 本次真实加载的标识.
         public string ParentLoadId { get; set; } // 引起本次重试的失败加载标识.
         public string ShowId { get; set; } // 业务展示请求标识, 被拦截时也保留.

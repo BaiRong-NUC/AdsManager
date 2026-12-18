@@ -106,6 +106,7 @@ namespace LSFramework.Ads.Tracking.Firebase
                     {
                         // 迟到收益沿用原展示的决策和实际库存, 自定义出口与 MAX 直报共用这组字段.
                         Add(extra, "decision_id", data.DecisionId);
+                        Add(extra, "load_decision_id", data.LoadDecisionId);
                         Add(extra, "show_id", data.ShowId);
                         Add(extra, "revenue_id", data.RevenueId);
                         Add(extra, "ad_unique_id", data.LoadId);
@@ -184,6 +185,7 @@ namespace LSFramework.Ads.Tracking.Firebase
             if (ready)
             {
                 Add(row, "ad_unique_id", data.LoadId);
+                Add(row, "load_decision_id", data.LoadDecisionId);
                 Add(row, "code", data.ErrorCode);
                 Add(row, "message", data.ErrorMessage);
                 AddValue(row, data);

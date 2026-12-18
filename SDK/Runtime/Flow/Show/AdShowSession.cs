@@ -23,7 +23,7 @@ namespace LSFramework.Ads.Flow.Show
         private readonly AdPreloadFlow _preload; // 会话结束后接收结果的备货流程.
         private Action _onReward; // 尚未交付的奖励回调.
         private Action _onClose; // 本次请求结束时通知调用方的回调.
-        private bool _displayed; // 是否已记录本次展示.
+        internal bool WasDisplayed { get; private set; } // 确认展示后即使结束时报告失败, 仍允许匹配迟到收益.
         private bool _paid; // 是否已记录本次收益.
         private bool _rewarded; // 即使没有业务回调也只记录一次奖励.
         private readonly AdShowOpportunity _opportunity; // 本次请求的关联快照, 允许关闭后回传收益.
@@ -64,11 +64,11 @@ namespace LSFramework.Ads.Flow.Show
         /// <summary>记录本次实际展示的单元, 与游戏收到奖励的时间独立.</summary>
         public void OnDisplayed()
         {
-            if (IsFinished || this._displayed)
+            if (IsFinished || WasDisplayed)
             {
                 return;
             }
-            this._displayed = true;
+            WasDisplayed = true;
             this._opportunity?.Display();
             AdsLog.Info($"展示反馈, format={Format}, target={this._selected}, tier={this._actual}, id={AdUnitId}, placement={Placement}.");
         }

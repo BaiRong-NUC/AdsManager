@@ -216,7 +216,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
                 var paid = rows.Single(row => row.Name == "ad_impression").Data;
                 TestAssert.That(Equals(rows[0].Data["predicted_value"], 5.6) && Equals(rows[1].Data["load_duration_ms"], 87L)
                     && Equals(paid["value"], 0.0052) && Equals(paid["ad_unique_id"], baseline)
-                    && Equals(paid["show_id"], show.ShowId) && Equals(paid["decision_id"], current)
+                    && Equals(paid["show_id"], show.ShowId) && Equals(paid["decision_id"], current) && Equals(paid["load_decision_id"], previous)
                     && Equals(paid["revenue_id"], show.RevenueId) && Equals(paid["flag"], "daily")
                     && paid.ContainsKey("reward_type") == (format == AdFormat.REWARDED), "实际库存收入或激励用途归属错误.");
             }

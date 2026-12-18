@@ -19,7 +19,7 @@ namespace LSFramework.Ads.Inventory.Maintenance
         private AdUnitInventory _baseline; // 已启动维护的基准单元.
         private AdUnitInventory _target; // 最近维护的非基准单元.
         private AdTier? _tier; // 本轮需要的目标, 等待预测时为空.
-        private string _decisionId; // 当前决策的事件标识.
+        private AdDecisionOrigin _origin; // 当前备货需求的来源, 已有库存仍保留原始发单来源.
         private bool? _reported; // 过滤同一目标重复的可用性通知.
 
         /// <summary>绑定同一格式共用的加载与维护能力.</summary>
@@ -39,15 +39,15 @@ namespace LSFramework.Ads.Inventory.Maintenance
         /// <summary>换轮时暂停旧目标, 确认换档才撤销原单元的等待.</summary>
         /// <param name="tier">本轮目标.</param>
         /// <param name="id">已映射的单元 ID.</param>
-        /// <param name="decisionId">本轮标识.</param>
+        /// <param name="origin">本轮决策来源.</param>
         /// <param name="originalTarget">首次选档.</param>
         /// <param name="predictedEcpm">本轮预测价.</param>
-        internal void SetTarget(AdTier? tier, string id, string decisionId, AdTier? originalTarget, double? predictedEcpm)
+        internal void SetTarget(AdTier? tier, string id, AdDecisionOrigin origin, AdTier? originalTarget, double? predictedEcpm)
         {
             this._originalTarget = originalTarget;
             this._predictedEcpm = predictedEcpm;
             this._tier = tier;
-            this._decisionId = decisionId;
+            this._origin = origin;
             this._reported = null;
             if (!tier.HasValue || this._target == null)
                 return;
@@ -133,7 +133,7 @@ namespace LSFramework.Ads.Inventory.Maintenance
             // 固定真实请求的来源, 后续换轮不会修改该请求的归属.
             if (tier == this._tier)
                 this._reported = null;
-            var plan = new AdLoadPlan(reason, this._decisionId, this._originalTarget, tier, parent,
+            var plan = new AdLoadPlan(reason, this._origin, this._originalTarget, tier, parent,
                 tier == AdTier.Base ? null : this._predictedEcpm);
             try
             {
@@ -194,32 +194,37 @@ namespace LSFramework.Ads.Inventory.Maintenance
                 return;
             var ready = Check(unit, tier);
             ScheduleReview(unit, tier);
-            if (ready)
+            if (ready == AdReadiness.Ready)
                 Report(unit, tier, true, unit.LoadContext);
         }
 
         /// <summary>展示前仅复核指定单元, 占用顺序由流程层决定.</summary>
         /// <param name="unit">候选库存.</param>
         /// <param name="tier">候选档位.</param>
-        /// <returns>是否取得占用权.</returns>
-        internal bool TryReserve(AdUnitInventory unit, AdTier tier)
+        /// <returns>实际取得占用权时返回 Ready, 否则保留本次复核结果.</returns>
+        internal AdReadiness Reserve(AdUnitInventory unit, AdTier tier)
         {
-            if (!Check(unit, tier) || !unit.TryReserve())
-                return false;
+            var readiness = Check(unit, tier);
+            if (readiness != AdReadiness.Ready)
+                return readiness;
+
+            // 复核期间库存可能已被占用, 只有最终占用成功才向流程报告可用.
+            if (!unit.TryReserve())
+                return AdReadiness.NotReady;
             Report(unit, tier, true, unit.LoadContext);
-            return true;
+            return AdReadiness.Ready;
         }
 
         /// <summary>复核和展示共享相同的失效处理.</summary>
         /// <param name="unit">待检查单元.</param>
         /// <param name="tier">实际档位.</param>
-        /// <returns>平台是否确认可用.</returns>
-        private bool Check(AdUnitInventory unit, AdTier tier)
+        /// <returns>本地状态或平台复核结果.</returns>
+        private AdReadiness Check(AdUnitInventory unit, AdTier tier)
         {
             return unit.Expiration.Check(unit, this._isReady, source =>
             {
                 if (source != null && Needs(unit, tier))
-                    this._loader.Events?.InventoryExpired(source, this._decisionId, this._originalTarget);
+                    this._loader.Events?.InventoryExpired(source, this._origin, this._originalTarget);
                 ScheduleRefill(unit, tier, AdLoadReason.Expired);
             });
         }
@@ -247,7 +252,7 @@ namespace LSFramework.Ads.Inventory.Maintenance
             if (tier != this._originalTarget || tier != this._tier || this._reported == available)
                 return;
             this._reported = available;
-            this._loader.Events?.Decision(unit.Format, this._decisionId, tier, available, source);
+            this._loader.Events?.Decision(unit.Format, this._origin, tier, available, source);
         }
     }
 }

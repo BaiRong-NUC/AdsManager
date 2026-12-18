@@ -106,7 +106,7 @@ namespace LSFramework.Ads.Flow
             // 已停用的格式沿用原有拒绝分类. 已完成首轮选档的格式保留当时的决策来源.
             var preload = format == AdFormat.INTER ? this._interstitial : this._rewarded;
             var reason = preload == null ? AdRejectReason.FormatDisabled : AdRejectReason.SdkNotReady;
-            this._preloader.Events?.Request(format, placement, preload?.DecisionId, preload?.OriginalTarget, context)
+            this._preloader.Events?.Request(format, placement, preload?.Origin, preload?.OriginalTarget, context)
                 .Reject(reason);
         }
 #endif

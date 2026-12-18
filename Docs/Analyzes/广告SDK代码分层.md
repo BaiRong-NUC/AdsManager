@@ -15,8 +15,8 @@ flowchart TD
     Features[Decision/Features] -->|同格式历史| Decision
     Flow -->|格式、选档或退档请求| Decision
     Decision -.预测价、目标档与当前单元.-> Flow
-    Flow -->|备货与占用| Inventory[Inventory · 库存]
-    Inventory -.占用结果或加载失败.-> Flow
+    Flow -->|备货计划与决策来源、占用请求| Inventory[Inventory · 库存]
+    Inventory -.占用结果、实际复核状态或加载失败.-> Flow
     Inventory -->|加载与查询| Platform[Platform · MAX Bidding]
     Platform -.加载结果与就绪状态.-> Inventory
     Flow -->|提交展示会话| Platform
@@ -79,14 +79,14 @@ sequenceDiagram
     F->>D: 请求下一档
     D-->>F: 退至基准，不重复预测或发单
     F->>I: 展示机会 S1，申请基准
-    I-->>F: 复核后占用 L1
+    I-->>F: 复核后占用 L1，返回基准状态和加载来源
     F->>P: 提交绑定 L1 的展示会话
     P-->>F: 确认展示、关闭
     F->>D: 开始下一轮
     P-->>F: 可归属的迟到收益仍记入 S1 / L1
 ```
 
-目标加载失败和业务展示成功同时成立。`TargetTier` 保留第 2 档，`ActualTier` 为基准，`IsFallback` 为真。数据组的 `ad_unique_id` 应取实际展示的 `L1`。
+目标加载失败和业务展示成功同时成立。`TargetTier` 保留第 2 档，`ActualTier` 为基准，`IsFallback` 为真，`FallbackReason=LoadFailed`。数据组的 `ad_unique_id` 取实际展示的 `L1`。跨轮复用时，[AdDecisionOrigin](../../SDK/Runtime/Decision/Data/AdDecisionOrigin.cs) 分别固定展示决策和发单来源的地区及版本。查询异常、未查和明确未就绪按[展示机会字段表](广告埋点对接.md)区分。
 
 ## 旧代码迁移
 

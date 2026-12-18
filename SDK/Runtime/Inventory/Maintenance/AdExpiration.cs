@@ -5,6 +5,17 @@ using LSFramework.Ads.Inventory.Loading;
 
 namespace LSFramework.Ads.Inventory.Maintenance
 {
+    /// <summary>一次库存检查的实际结果, 查询异常与平台明确拒绝分开记录.</summary>
+    internal enum AdReadiness
+    {
+        NotReady, // 尚无库存或检查时状态已变化.
+        Ready, // 平台复核通过.
+        InFlightAtShow, // 单元仍在加载.
+        LoadFailed, // 当前空闲单元上一次加载失败.
+        Expired, // 就绪库存经平台复核已失效.
+        ReadinessError // 查询异常, 保留原库存.
+    }
+
     /// <summary>每个单元独立维护一次复核或补货任务, 由平台判断库存是否失效.</summary>
     internal sealed class AdExpiration
     {
@@ -57,11 +68,16 @@ namespace LSFramework.Ads.Inventory.Maintenance
         /// <param name="unit">待复核的单元.</param>
         /// <param name="isReady">平台实时就绪查询.</param>
         /// <param name="expired">释放库存后通知维护流程安排补货.</param>
-        /// <returns>查询确认当前库存仍可使用时返回 true.</returns>
-        internal bool Check(AdUnitInventory unit, Func<AdFormat, string, bool> isReady, Action<AdLoadContext> expired)
+        /// <returns>本次本地检查或平台复核的结果.</returns>
+        internal AdReadiness Check(AdUnitInventory unit, Func<AdFormat, string, bool> isReady, Action<AdLoadContext> expired)
         {
+            // 未到达就绪状态时只读现有库存信息, 不额外访问平台.
+            if (unit.State == AdUnitInventoryState.Loading)
+                return AdReadiness.InFlightAtShow;
+            if (unit.State == AdUnitInventoryState.Idle && unit.ConsecutiveFailures > 0)
+                return AdReadiness.LoadFailed;
             if (this._checking || unit.State != AdUnitInventoryState.Ready)
-                return false;
+                return AdReadiness.NotReady;
 
             // 查询异常无法证明库存失效, 保留原库存并跳过本次展示.
             var version = this._version;
@@ -74,7 +90,7 @@ namespace LSFramework.Ads.Inventory.Maintenance
             catch (Exception exception)
             {
                 AdsLog.Warn($"平台就绪查询失败, format={unit.Format}, id={unit.AdUnitId}, 保留库存. {exception}");
-                return false;
+                return AdReadiness.ReadinessError;
             }
             finally
             {
@@ -83,16 +99,16 @@ namespace LSFramework.Ads.Inventory.Maintenance
 
             // 平台查询可能同步触发占用、重新加载或退出, 旧结果不能修改新库存.
             if (version != this._version || unit.State != AdUnitInventoryState.Ready)
-                return false;
+                return AdReadiness.NotReady;
             if (ready)
-                return true;
+                return AdReadiness.Ready;
 
             // 释放库存前保留原始来源, 过期事件和缓存时长均对应原请求.
             var source = unit.LoadContext;
             unit.MarkUnavailable();
             AdsLog.Info($"平台库存失效, format={unit.Format}, id={unit.AdUnitId}, loadedAt={source?.LoadedAt}.");
             expired(source);
-            return false;
+            return AdReadiness.Expired;
         }
     }
 }

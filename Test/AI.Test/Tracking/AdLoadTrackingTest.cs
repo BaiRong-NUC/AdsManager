@@ -211,17 +211,20 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
             var sink = new RecordingAdEventSink();
             var config = new AdFlowConfig(new[] { "base", "target" })
             {
-                Diagnostics = new AdTrackingOptions { FloorUsd = (_, _) => 0, ConfigVersion = "v1" }
+                Diagnostics = new AdTrackingOptions { FloorUsd = (_, _) => 0, ConfigVersion = "v1" },
+                ModelContext = () => new AdModelContext { Country = "Japan" }
             };
             using var flow = new AdFlow(config, new RecordingAdLoader(), new RecordingAdPresenter(), (_, _) => true,
                 _ => pending.Task, tracker: new AdTracker(sink));
             flow.PreloadOnSdkReady();
             flow.OnAdLoaded(Format, "base");
             var request = sink.Events.First().Data;
-            TestAssert.That(request.DecisionId == null && sink.Events.Count == 2, "异步预测期间错误采用决策.");
+            TestAssert.That(request.DecisionId == null && request.LoadOrigin.Country == "JP" && request.LoadOrigin.ConfigVersion == "v1"
+                && sink.Events.Count == 2, "异步预测期间丢失来源或提前采用决策.");
 
             // 正式采用基准只确认结果, 不再次发单或记录加载成功.
             config.Diagnostics.FloorUsd = (_, _) => null;
+            config.Diagnostics.ConfigVersion = "v2";
             pending.SetResult(null);
             var choice = sink.Events.Single(item => item.EventType == AdEventType.DecisionSelected).Data;
             var input = choice.PredictionInput ?? throw new InvalidOperationException("缺少预测前快照.");
@@ -239,6 +242,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
             TestAssert.That(choice.PredictionInput.Candidates[0].AdUnitId == "base", "候选快照未隔离.");
             var resolved = sink.Events.Single(item => item.EventType == AdEventType.DecisionResolved).Data;
             TestAssert.That(sink.Events.Count == 4 && resolved.LoadId == request.LoadId && resolved.LoadDecisionId == null
+                && resolved.LoadOrigin == request.LoadOrigin && resolved.DecisionOrigin.ConfigVersion == "v1"
                 && resolved.DecisionId != null && resolved.TargetAvailable == true, "异步决策复用库存时来源错误.");
         }
 

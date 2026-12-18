@@ -66,9 +66,7 @@ namespace LSFramework.Ads.Inventory.Loading
 
             // 只为实际取得加载资格的请求登记策略和来源, 且先于平台可能同步返回的结果.
             var requestLoader = this._loader as IAdRequestLoader;
-            var loadId = Events?.NewLoadId();
-            if (requestLoader != null && loadId == null)
-                loadId = Guid.NewGuid().ToString("N");
+            var loadId = Events?.NewLoadId() ?? Guid.NewGuid().ToString("N");
             var source = new AdLoadContext(unit.Format, unit.AdUnitId, plan, loadId, this._elapsed());
             unit.LoadContext = source;
             unit.LoadCompleted = completed;

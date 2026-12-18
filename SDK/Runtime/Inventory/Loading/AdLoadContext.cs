@@ -7,7 +7,7 @@ namespace LSFramework.Ads.Inventory.Loading
     /// <summary>取得库存加载权前的备货意图, 不分配请求 ID.</summary>
     internal readonly struct AdLoadPlan
     {
-        internal string DecisionId { get; } // 请求所属决策, 异步推理期间允许为空.
+        internal AdDecisionOrigin Origin { get; } // 备货时的只读来源, 异步推理期间允许缺少决策 ID.
         internal AdTier? Target { get; } // 计划制定时的目标档位.
         internal AdTier? Actual { get; } // 本次要准备的档位.
         internal AdLoadReason Reason { get; } // 触发备货的来源.
@@ -17,16 +17,16 @@ namespace LSFramework.Ads.Inventory.Loading
 
         /// <summary>固定发单前的单元选择, 直接按单元预加载时可省略决策字段.</summary>
         /// <param name="reason">备货原因.</param>
-        /// <param name="decisionId">已采用的决策标识.</param>
+        /// <param name="origin">已知的决策来源.</param>
         /// <param name="target">目标档位.</param>
         /// <param name="actual">单元对应的实际档位.</param>
         /// <param name="parent">本次重试对应的原始失败请求.</param>
         /// <param name="predictedEcpm">梯度预测价, 美元每千次展示.</param>
-        internal AdLoadPlan(AdLoadReason reason, string decisionId = null, AdTier? target = null,
+        internal AdLoadPlan(AdLoadReason reason, AdDecisionOrigin origin = null, AdTier? target = null,
             AdTier? actual = null, AdLoadContext parent = null, double? predictedEcpm = null)
         {
             Reason = reason;
-            DecisionId = decisionId;
+            Origin = origin;
             Target = target;
             Actual = actual;
             Parent = parent;
@@ -39,7 +39,7 @@ namespace LSFramework.Ads.Inventory.Loading
     {
         internal AdFormat Format { get; } // 本次请求的广告格式.
         internal string AdUnitId { get; } // 实际请求的广告单元.
-        internal string DecisionId { get; } // 发单时的正式决策, 尚未采用时为空.
+        internal AdDecisionOrigin Origin { get; } // 发单时的只读来源, 跨轮和迟到回调均复用该对象.
         internal AdTier? TargetTier { get; } // 发单时的目标档位.
         internal double? PredictedEcpm { get; } // 发单时记录的预测价.
         internal AdTier? ActualTier { get; } // 实际加载档位, 直接按 ID 加载时未知.
@@ -60,7 +60,7 @@ namespace LSFramework.Ads.Inventory.Loading
         {
             Format = format;
             AdUnitId = adUnitId;
-            DecisionId = plan.DecisionId;
+            Origin = plan.Origin;
             TargetTier = plan.Target;
             PredictedEcpm = plan.PredictedEcpm;
             ActualTier = plan.Actual;

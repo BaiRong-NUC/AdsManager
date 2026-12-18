@@ -22,8 +22,8 @@ flowchart TD
         Decision -->|预测价格与单元| Flow
         Decision -->|目标与选档结果| Tracking
         Flow -->|加载需求| Inventory
-        Inventory -->|加载事件| Tracking
-        Flow -->|展示与收益事件| Tracking
+        Inventory -->|LoadId 与发单来源| Tracking
+        Flow -->|ShowId、两份来源、展示、奖励与收益| Tracking
         Tracking --> Contracts
     end
 
@@ -86,12 +86,15 @@ flowchart TD
 | --- | --- | --- |
 | `DecisionId` | 当前正式采用的目标 | 每轮采用时变化。预测期间允许为空 |
 | `LoadDecisionId` | 实际库存发单时所属决策 | 跨轮复用时仍保持原值 |
+| `DecisionOrigin`、`LoadOrigin` | 两个时点各自的 `Id`、`Country`、`ConfigVersion`、`PolicyVersion`、`ModelVersion`、`IsProbe` | 在决策和发单时冻结。加载来源在占用后进入展示链，奖励、关闭、失败及迟到收入沿用同一份值 |
 | `LoadId` | 一次真实加载及其库存 | 每次发单新建；自动重试用 `ParentLoadId` 指向上次失败 |
 | `ShowId` | 一次进入采集流程的业务展示机会 | 每次请求新建，即使无库存也能记录 |
 | `RevenueId` | 一次收益记录 | 不能假定与游戏既有收益事件共享 |
 | `SessionId`、`Sequence`、`EventId` | 运行周期、周期内顺序、单条事件 | 同毫秒按序号区分，同一条事件分发到多个接收器时 ID 不变 |
 
 同轮退档沿用 `DecisionId` 和原始 `TargetTier`，`ActualTier` 记录实际档位。`LowerTier` 发单获得新 `LoadId`，不算同档 `Retry`。梯度加载沿用原 `PredictedEcpm`，独立基准加载留空。低档可用不会把原目标的 `DecisionResolved` 改成成功。
+
+`ShowSource` 记录实际动作。常规基准和梯度分别取 `Base`、`Normal`。当策略选择上探时，目标展示和基准兜底分别为 `Probe`、`ProbeFallback`，后续轮次复用该梯度为 `ReusedProbe`。`ShowRequested` 仅冻结当时已知的展示决策与游戏快照。实际选库存后才添加首次机会和复核状态，成功占用后才绑定库存加载来源。[跨轮时序与远程字段](../Analyzes/广告埋点对接.md)
 
 ## 按阶段查事件
 

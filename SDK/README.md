@@ -31,6 +31,8 @@ AdsManager.TryShowInterstitial("GameWin");
 
 ## 数据出口
 
+展示提交、提交后失败及已归属收益分别保留本次展示的 `decision_id` 和库存来源的 `load_decision_id`。发单时还在等待模型返回的基准没有来源决策 ID。展示机会还记录本轮是否首次选库存、实际复核结果和基准兜底原因。奖励、关闭和收益各按自己的回调记录。
+
 开启本地统计后，`AdsManager.Statistics.Read(AdFormat.INTER)` 和 `Read(AdFormat.REWARDED)` 分别返回对应格式的快照。`RecentShows` 按确认展示倒序返回最近三笔，`IsSettled` 区分待结算和已收零元。`RecentEcpm` 取最近十笔已结算价格。切换国家时继续使用同格式历史。
 
 激励展示时可直接传 `AdsManager.TryShowRewarded("Booster", onReward, onClose, rewardType: "magic")`。沿用当前对局，`rewardType` 仅覆盖本次展示的 `AdShowContext.RewardType`。插屏和未提供奖励类型的激励不发送 `reward_type`。`ad_platform` 固定为 `AppLovin`，格式读取 `ad_format`。

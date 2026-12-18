@@ -7,15 +7,17 @@
 ```mermaid
 stateDiagram-v2
     [*] --> Idle
-    Idle --> Loading: 仍需备货且允许发单
+    Idle --> Loading: 取得加载权后分配 LoadId 并冻结来源
     Loading --> Ready: 加载成功
     Loading --> Idle: 加载失败或调用异常
-    Ready --> Reserved: 展示前复核通过并占用
+    Ready --> Reserved: 复核通过并占用原 LoadId
     Ready --> Idle: 确认失效
     Reserved --> Idle: 正常关闭或展示失败
 ```
 
 **`Idle` 不一定可以发单**。退避、禁用、本轮额度耗尽是额外限制。`Loading` 复用在途请求，`Ready` 复用已有库存，`Reserved` 等会话结束。复用不会生成新加载 ID。
+
+`AdLoadPlan` 和 `AdLoadContext` 只持有发单时的只读 `AdDecisionOrigin`。预加载期间还在等待模型返回时，基准可携带地区和版本，决策 ID 留空。`AdReadiness` 把本次检查的在途、加载失败、明确过期、查询异常或可用结果交给 Flow。平台复核异常时保留原库存，后续仍可复核。
 
 ## 谁负责再次加载
 

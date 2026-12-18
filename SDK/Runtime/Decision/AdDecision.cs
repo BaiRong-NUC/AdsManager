@@ -25,7 +25,7 @@ namespace LSFramework.Ads.Decision
         internal AdTier? Target { get; private set; } // 当前备货档位, 等待预测时为空.
         internal string TargetId => Target.HasValue ? this._config.UnitId(Target.Value) : null; // 当前备货单元.
         internal double? PredictedEcpm { get; private set; } // 同一轮退档保留原始预测价.
-        internal string DecisionId { get; private set; } // 正式采用时分配的关联键.
+        internal AdDecisionOrigin Origin { get; private set; } // 当前轮次的来源, 预测完成前没有正式决策 ID.
 
         /// <summary>绑定预测所需的只读输入与结果出口.</summary>
         /// <param name="config">本格式已校验的价格和单元配置.</param>
@@ -50,7 +50,7 @@ namespace LSFramework.Ads.Decision
         {
             OriginalTarget = Target = null;
             PredictedEcpm = null;
-            DecisionId = null;
+            Origin = null;
             _ = SelectAsync(++this._version);
         }
 
@@ -104,6 +104,10 @@ namespace LSFramework.Ads.Decision
                         before.ModelInput = input;
                         before.RecentShows = statistics?.RecentShows.ToArray();
                     }
+                    // 宿主或底价查询可能重入流程. 已过期时不能覆盖新一轮的备货来源.
+                    if (version != this._version)
+                        return;
+                    Origin = summary?.FreezeOrigin(null);
                     var price = await this._model(input);
 
                     // 价格恰好命中分界时进入高一档, 第一个梯度从编号 2 开始.
@@ -141,7 +145,6 @@ namespace LSFramework.Ads.Decision
                 before = this._events?.Snapshot(format);
             OriginalTarget = Target = target;
             PredictedEcpm = predictedEcpm;
-            DecisionId = this._events?.NewDecisionId();
 
             // 当前常规选档直接按原预测价查表. 无有效预测时只记录实际采用的基准目标.
             if (summary != null && predictedEcpm.HasValue)
@@ -149,9 +152,10 @@ namespace LSFramework.Ads.Decision
                 summary.ReferenceEcpm = predictedEcpm;
                 summary.NormalTier = target;
             }
+            Origin = summary?.FreezeOrigin(this._events.NewDecisionId());
             this._events?.Decision(
                 format,
-                DecisionId,
+                Origin,
                 target,
                 prediction: before,
                 predictedEcpm: PredictedEcpm,

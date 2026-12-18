@@ -1,6 +1,4 @@
 using System;
-using LSFramework.Ads.Decision.Data;
-using LSFramework.Ads.Inventory;
 using LSFramework.Ads.Flow.Preload;
 using LSFramework.Ads.Tracking;
 using LSFramework.Ads.Tracking.Events;
@@ -52,7 +50,7 @@ namespace LSFramework.Ads.Flow.Show
             if (IsFullScreenBusy)
             {
                 if (reservation != null)
-                    this._events?.Request(reservation.Format, placement, reservation.DecisionId,
+                    this._events?.Request(reservation.Format, placement, reservation.Origin,
                         reservation.OriginalTarget, context).Reject(AdRejectReason.FullScreenBusy);
                 AdShowSession.NotifyClosed(onClose, placement);
                 return false;
@@ -72,14 +70,15 @@ namespace LSFramework.Ads.Flow.Show
             // 查询 SDK 就绪状态也可能同步重入. 选档期间先拦住其他入口, 两档都不可用时立即放行下次请求.
             // 将点击时的决策绑定到本次会话. 后续平台查询或占用可能推进下一轮.
             var selected = reservation.OriginalTarget;
-            AdTier actual;
             AdShowOpportunity opportunity;
-            AdUnitInventory unit;
+            AdReservation result;
             this._isReserving = true;
             try
             {
-                opportunity = this._events?.Request(reservation.Format, placement, reservation.DecisionId, selected, context);
-                reservation.TryReserveForShow(out unit, out actual);
+                var first = reservation.BeginOpportunity();
+                opportunity = this._events?.Request(reservation.Format, placement, reservation.Origin, selected, context);
+                result = reservation.ReserveForShow();
+                opportunity?.RecordSelection(first, result.TargetReady, result.BaseReady, result.FallbackReason);
             }
             finally
             {
@@ -87,7 +86,7 @@ namespace LSFramework.Ads.Flow.Show
             }
 
             // 没有可用单元时, 先释放选档标记再通知调用方本次请求已结束.
-            if (unit == null)
+            if (result.Unit == null)
             {
                 opportunity?.Reject(AdRejectReason.NoInventory);
                 AdShowSession.NotifyClosed(onClose, placement);
@@ -95,7 +94,7 @@ namespace LSFramework.Ads.Flow.Show
             }
 
             // 在同一调度线程上先绑定实际单元再调用平台, 同步和迟到事件都由原会话处理.
-            var session = new AdShowSession(unit, placement, onReward, onClose, reservation, selected, actual, opportunity);
+            var session = new AdShowSession(result.Unit, placement, onReward, onClose, reservation, selected, result.Actual, opportunity);
             this._currentShow = session;
             session.RecordSubmission();
             try

@@ -11,6 +11,7 @@ namespace LSFramework.Ads.Tracking.Events
         public string DecisionCountry { get; set; } // 决策使用的国家或地区代码, 未知为 UNKNOWN.
         public string PolicyVersion { get; set; } // 生效的策略版本.
         public string ConfigVersion { get; set; } // 生效的单元与价格分界配置版本.
+        public string ModelVersion { get; set; } // 决策开始时配置的模型版本.
 
         // 常规推荐和上探候选分别记录, 最终采用的目标仍由 AdEventData.TargetTier 保存.
         public double? ReferenceEcpm { get; set; } // 本轮查常规档的参考价, 单位为美元 eCPM.
@@ -35,6 +36,14 @@ namespace LSFramework.Ads.Tracking.Events
         /// <summary>复制标量和只读字符串, 隔离调用方及各接收器对同一轮数据的修改.</summary>
         /// <returns>可独立修改的决策摘要副本.</returns>
         internal AdDecisionSummary Copy() => (AdDecisionSummary)MemberwiseClone();
+
+        /// <summary>只把归因用的少量标量交给库存与展示, 不保留可变的选档摘要.</summary>
+        /// <param name="id">已采用的决策 ID, 等待预测期间为空.</param>
+        /// <returns>当前轮次的不可变来源.</returns>
+        internal AdDecisionOrigin FreezeOrigin(string id)
+        {
+            return new AdDecisionOrigin(id, DecisionCountry, ConfigVersion, PolicyVersion, ModelVersion, IsProbe);
+        }
     }
 
     /// <summary>只描述当时的候选, 不代表真实发单.</summary>

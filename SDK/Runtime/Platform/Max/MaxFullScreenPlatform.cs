@@ -195,14 +195,17 @@ namespace LSFramework.Ads.Platform.Max
             {
                 return;
             }
-            // 收益也可能先于展示, 因此会话独立记录展示成功.
-            this._session.OnDisplayed();
-            var binding = this._awaitingRevenue.Find(item => item.Session == this._session);
+            // 先绑定原会话的素材和渠道, 防止展示事件接收器重入后把信息写到下一次展示.
+            var session = this._session;
+            if (session.WasDisplayed)
+                return;
+            var binding = this._awaitingRevenue.Find(item => item.Session == session);
             if (binding != null)
             {
                 binding.Creative = info?.CreativeIdentifier;
                 binding.Network = info?.NetworkName;
             }
+            session.OnDisplayed();
         }
 
         /// <summary>在未结算展示中匹配收益, MAX 缺少展示流水号时只确认唯一归属.</summary>
@@ -211,7 +214,8 @@ namespace LSFramework.Ads.Platform.Max
         /// <param name="info">收入, 渠道, 素材和版位信息.</param>
         private void RecordRevenue(AdFormat format, string id, MaxSdkBase.AdInfo info)
         {
-            if (info == null || info.Revenue < 0)
+            // 无效金额不能消耗待结算关联, 同一展示仍可能收到有效收入.
+            if (info == null || !(info.Revenue >= 0 && info.Revenue <= double.MaxValue))
             {
                 return;
             }
@@ -255,7 +259,7 @@ namespace LSFramework.Ads.Platform.Max
         /// <param name="session">与失败回调匹配的原会话.</param>
         private void ForgetFailedShow(AdShowSession session)
         {
-            if (session != null && !ConsumeUnmatched(session.Format, session.AdUnitId))
+            if (session != null && !session.WasDisplayed && !ConsumeUnmatched(session.Format, session.AdUnitId))
             {
                 this._awaitingRevenue.RemoveAll(binding => binding.Session == session);
             }

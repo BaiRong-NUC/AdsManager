@@ -11,6 +11,16 @@ using LSFramework.Ads.Utils.Scheduling;
 
 namespace LSFramework.Ads.Flow.Preload
 {
+    /// <summary>当前选择的实际结果, 供会话和采集共同使用.</summary>
+    internal struct AdReservation
+    {
+        internal AdUnitInventory Unit; // 已占用单元, 无库存时为空.
+        internal AdTier Actual; // 成功占用时的档位.
+        internal bool? TargetReady; // 原目标状态, 未查或查询异常时为空.
+        internal bool? BaseReady; // 基准状态, 未查或查询异常时为空.
+        internal string FallbackReason; // 原目标是梯度且占用基准时的兜底原因.
+    }
+
     /// <summary>协调单格式的选档时机、备货顺序和展示兜底.</summary>
     public sealed class AdPreloadFlow
     {
@@ -19,12 +29,13 @@ namespace LSFramework.Ads.Flow.Preload
         private readonly AdInventoryMaintenance _maintenance; // 当前格式独立的维护任务.
         private bool _ready; // 宿主已允许发单.
         private bool _stopped; // 退出后停止备货.
+        private string _lastOpportunityDecisionId; // 最近进入选库存阶段的决策, 同轮退档或回调重入时只标记一次.
         private AdLoadReason _reason; // 异步预测完成后沿用的备货原因.
         internal AdFormat Format { get; } // 当前广告格式.
         internal string BaseId { get; } // 常备的基准单元.
         private AdTier? Target => this._decision.Target; // 实际尝试的目标档位.
         internal AdTier? OriginalTarget => this._decision.OriginalTarget; // 本轮展示归因的原始目标.
-        internal string DecisionId => this._decision.DecisionId; // 当前预测轮次.
+        internal AdDecisionOrigin Origin => this._decision.Origin; // 请求时可见的地区、版本和决策标识.
 
         /// <summary>建立单格式流程, 首轮预测可以早于平台就绪.</summary>
         /// <param name="loader">共享加载入口.</param>
@@ -69,6 +80,9 @@ namespace LSFramework.Ads.Flow.Preload
                 return false;
             this._ready = true;
             this._reason = reason;
+            // 异步预测尚未正式采用时, 先发出的基准也应保留本轮已读取的地区与版本.
+            if (!Target.HasValue)
+                UpdateDemand();
             var requested = this._maintenance.Ensure(this._inventory.GetOrCreate(Format, BaseId), AdTier.Base, reason);
             return PrepareTarget(reason) || requested;
         }
@@ -105,37 +119,87 @@ namespace LSFramework.Ads.Flow.Preload
 
         /// <summary>同步当前备货需求, 保留首次预测供加载事件归因.</summary>
         private void UpdateDemand() => this._maintenance.SetTarget(Target, this._decision.TargetId,
-            DecisionId, OriginalTarget, this._decision.PredictedEcpm);
+            Origin, OriginalTarget, this._decision.PredictedEcpm);
 
         /// <summary>按目标优先、基准兜底申请展示, 查询时不创建库存.</summary>
         /// <param name="unit">成功占用的库存, 缺货时为空.</param>
         /// <returns>本次是否取得占用权.</returns>
-        public bool TryReserveForShow(out AdUnitInventory unit) => TryReserveForShow(out unit, out _);
-
-        /// <summary>记录真正占用的档位, 退档后不能从原目标推断.</summary>
-        /// <param name="unit">成功占用的单元.</param>
-        /// <param name="actual">占用成功时的实际档位.</param>
-        /// <returns>是否获得库存.</returns>
-        internal bool TryReserveForShow(out AdUnitInventory unit, out AdTier actual)
+        public bool TryReserveForShow(out AdUnitInventory unit)
         {
-            unit = null;
-            actual = AdTier.Base;
+            unit = ReserveForShow().Unit;
+            return unit != null;
+        }
+
+        /// <summary>只在通过格式和全屏互斥检查后登记业务机会, 无库存也消耗本轮首次标记.</summary>
+        /// <returns>是否首次进入选库存, 未正式采用决策时为空.</returns>
+        internal bool? BeginOpportunity()
+        {
+            if (Origin?.Id == null)
+                return null;
+            var first = this._lastOpportunityDecisionId != Origin.Id;
+            this._lastOpportunityDecisionId = Origin.Id;
+            return first;
+        }
+
+        /// <summary>先尝试当前梯度, 失败后只复核一次基准.</summary>
+        /// <returns>占用结果和实际观察到的就绪状态.</returns>
+        internal AdReservation ReserveForShow()
+        {
+            var result = new AdReservation();
             if (this._stopped)
-                return false;
+                return result;
+
+            // 因加载失败退档后只保留原原因, 不把当前梯度的复核结果当成原目标的就绪状态.
+            var original = OriginalTarget;
             var current = Target;
-            if (current.HasValue && current != AdTier.Base &&
-                this._inventory.TryGet(Format, this._decision.TargetId, out var candidate) && this._maintenance.TryReserve(candidate, current.Value))
+            var unavailable = AdReadiness.LoadFailed;
+            if (current.HasValue && current != AdTier.Base)
             {
-                actual = current.Value;
-                unit = candidate;
-                return true;
+                var status = Reserve(this._decision.TargetId, current.Value, out var candidate);
+                if (current == original)
+                {
+                    result.TargetReady = ReadyValue(status);
+                    unavailable = status;
+                }
+                if (status == AdReadiness.Ready)
+                {
+                    result.Unit = candidate;
+                    result.Actual = current.Value;
+                    return result;
+                }
             }
 
-            // 目标仍在途或平台确认已失效时, 直接尝试基准.
-            if (!this._inventory.TryGet(Format, BaseId, out var baseline) || !this._maintenance.TryReserve(baseline, AdTier.Base))
-                return false;
-            unit = baseline;
-            return true;
+            // 原目标为基准时共用复核结果, 未取得库存时不产生兜底原因.
+            var baselineStatus = Reserve(BaseId, AdTier.Base, out var baseline);
+            result.BaseReady = ReadyValue(baselineStatus);
+            if (original == AdTier.Base)
+                result.TargetReady = result.BaseReady;
+            if (baselineStatus == AdReadiness.Ready)
+            {
+                result.Unit = baseline;
+                result.Actual = AdTier.Base;
+                if (original > AdTier.Base)
+                    result.FallbackReason = unavailable.ToString();
+            }
+            return result;
+        }
+
+        /// <summary>只查询已有单元, 无库存时不创建实例.</summary>
+        /// <param name="id">候选单元 ID.</param>
+        /// <param name="tier">该单元的实际档位.</param>
+        /// <param name="unit">查到的单元, 仅 Ready 时已占用.</param>
+        /// <returns>实际复核结果.</returns>
+        private AdReadiness Reserve(string id, AdTier tier, out AdUnitInventory unit)
+        {
+            return this._inventory.TryGet(Format, id, out unit) ? this._maintenance.Reserve(unit, tier) : AdReadiness.NotReady;
+        }
+
+        /// <summary>平台查询异常时保留未知, 区别于明确失效.</summary>
+        /// <param name="status">本次复核结果.</param>
+        /// <returns>就绪、未就绪或未知.</returns>
+        private static bool? ReadyValue(AdReadiness status)
+        {
+            return status == AdReadiness.ReadinessError ? (bool?)null : status == AdReadiness.Ready;
         }
 
         /// <summary>正常关闭启动下一轮, 展示失败只恢复实际消耗的单元.</summary>

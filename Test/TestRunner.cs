@@ -37,6 +37,8 @@ namespace LSFramework.Ads.Tests
             Run("可选采集", AdLoadTrackingTest.OptionalTracking);
             Run("跨请求迟到回调", AdLoadIsolationTest.LateCallbacks);
             Run("展示机会与迟到收益", AdOpportunityTest.AttributeRevenue);
+            Run("跨国家库存与迟到激励收益", AdOpportunityTest.CrossCountryRevenue);
+            Run("兜底原因与平台复核次数", AdOpportunityTest.FallbackChecks);
             Run("决策明细按需读取", AdLocalTrackingTest.SnapshotScope);
             Run("自动上报复用选档输入", AdLocalTrackingTest.StrategyScope);
             Run("地区代码与模型输入一致性", AdLocalTrackingTest.CountryInputs);
