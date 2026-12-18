@@ -2,6 +2,22 @@
 
 [训练代码改造计划](../Docs/Analyzes/训练代码改造计划.md) · 已有实验、分阶段目录、文件迁移顺序与验收标准
 
+## 环境和离线检查
+
+在仓库根目录使用编辑器选定的 Python 3.14 环境。基础依赖为 [requirements.txt](requirements.txt)，完整分析依赖已包含基础依赖。以下命令使用 PowerShell，类型检查和测试共用当前 Python 解释器，Pyright 使用 `standard` 模式。
+
+```powershell
+python -m pip install -r Training/Analysis/requirements.txt
+$python = (Get-Command python).Source
+$sources = 'Training', 'Test/AI.Test/Training', 'Test/AI.Test/Tracking/test_decision_details.py'
+& $python -W error -m compileall -q -f -x '[/\\]\.venv[/\\]' @sources
+npx --yes pyright --pythonpath $python @sources
+ruff check @sources
+& $python -W error -m unittest discover -s Training/Tests
+& $python -W error -m unittest discover -s Test/AI.Test/Training
+& $python -W error -m unittest discover -s Test/AI.Test/Tracking -p test_decision_details.py
+```
+
 历史价格样本按一次 Android 插屏或激励的有效美元展示生成。新版 SDK 的决策明细按 `DecisionId` 关联。[训练与推理特征对照](../Docs/Analyzes/PixelAntsColony-数据维度对齐.md) · [上报点位与本地数据](../Docs/Analyzes/广告埋点对接.md)
 
 ## 从 BigQuery 读取 SDK 决策
@@ -10,24 +26,24 @@
 
 ```powershell
 # 默认只预估扫描量, 日期举例, 实际使用新版 SDK 的投放日期.
-python Training/Dataset/decisions.py --start 20261213 --end 20261214 --through 20261215
+python -m Training.Dataset.Decisions --start 20261213 --end 20261214 --through 20261215
 
 # 读取决策日与随访日, 按运行分批生成决策明细.
-python Training/Dataset/decisions.py --start 20261213 --end 20261214 --through 20261215 --run
+python -m Training.Dataset.Decisions --start 20261213 --end 20261214 --through 20261215 --run
 ```
 
-- [入口](Dataset/decisions.py) 使用 [dataset.yaml](Config/dataset.yaml) 的数据集、位置、平台、格式及 `max_gib`。省略日期时只取 `target_date`。`--start` 至 `--end` 为闭区间，`--through` 可向后延长以接收跨日回调，默认等于 `--end`。日期按 GA 属性日计算。
-- [查询](Dataset/decisions.sql) 默认读取项目的 `events_intraday_YYYYMMDD`。日导出用 `--source daily` 读取 `events_YYYYMMDD`。一次选一种表源。`--run` 才检查所需日表并执行带服务端计费上限的查询。缺表、超限或解码失败时保留上次有效文件。
+- [入口](Dataset/Decisions/decisions.py) 使用 [dataset.yaml](Config/dataset.yaml) 的数据集、位置、平台、格式及 `max_gib`。省略日期时只取 `target_date`。`--start` 至 `--end` 为闭区间，`--through` 可向后延长以接收跨日回调，默认等于 `--end`。日期按 GA 属性日计算。
+- [查询](Dataset/Decisions/decisions.sql) 默认读取项目的 `events_intraday_YYYYMMDD`。日导出用 `--source daily` 读取 `events_YYYYMMDD`。一次选一种表源。`--run` 才检查所需日表并执行带服务端计费上限的查询。缺表、超限或解码失败时保留上次有效文件。
 - 查询在云端对 `stream_id + user_pseudo_id` 加批内随机盐生成 `user_key`，排除缺失安装键和可识别的测试安装。按安装与 SDK 运行分组，跨日取数在同一批完成。仅在同一批内使用 `user_key` 关联安装。
 - 输出为 `Training/Data/Decisions/<intraday或daily>/<起始日>-<决策截止日>-<随访截止日>/decisions.parquet`。命令行显示决策总数、同键快照数、匹配率及缺失数。匹配率分母是已收到的正式决策，包含跳过推理的样本。按地区与格式核对见[点位文档](../Docs/Analyzes/广告埋点对接.md#渠道响应编码-v1)。
 
-[关联逻辑](Dataset/decision_details.py) 按完整键去重，同键业务内容冲突时报告错误。每个 `decision_id` 一行，保留没有快照、加载、展示或收益的决策。可用 `pyarrow.parquet.read_table` 读取嵌套字段。
+[关联逻辑](Dataset/Decisions/decision_details.py) 按完整键去重，同键业务内容冲突时报告错误。每个 `decision_id` 一行，保留没有快照、加载、展示或收益的决策。可用 `pyarrow.parquet.read_table` 读取嵌套字段。
 
 | Parquet 字段 | 含义 |
 | --- | --- |
 | `user_key`、`decision_id`、`event_date`、`event_timestamp`、`app_version`、`geo_country` | 批内安装键、决策键、GA 日期及微秒时间、应用版本和平台观测地区 |
 | `summary` | `ls_ad_decision` 的选档摘要，含实际输入地区 `decision_country`、广告格式、开始时间、目标和策略信息 |
-| `snapshot` | 同键 `ls_ad_snapshot`。[解码器](Dataset/decision_snapshot.py) 校验整数 `snapshot_version=1`、`through_sequence`、输入状态和紧凑字段。快照未到时整个字段为空 |
+| `snapshot` | 同键 `ls_ad_snapshot`。[解码器](Dataset/Decisions/decision_snapshot.py) 校验整数 `snapshot_version=1`、`through_sequence`、输入状态和紧凑字段。快照未到时整个字段为空 |
 | `snapshot.features` | 按 [features.yaml](Config/features.yaml) 顺序恢复 19 项实际输入，国家和格式来自摘要，其余来自快照。状态 `ready` 或 `no_statistics` 才有输入，关闭统计时历史为空。真实零值保留 |
 | `snapshot.inventory_before`、`snapshot.inventory_adopted`、`snapshot.recent_shows` | 预测前和采用时库存分开，近期三次确认展示保留待结算位置。仅预测前可见的值能用于当时的输入 |
 | `loads[]` | 原发单决策下按 `ad_unique_id` 归并的 `request` 和可空的 `result`。每轮最多两笔梯度，Base 独立加载。常规退一档为 `LowerTier`，上探失败回原常规档为 `ProbeNormal` |
@@ -52,7 +68,7 @@ $period = '20261116-20261215'
 
 `Reports/<起止日期>/Features/Charts/correlation_19.png` 显示 19 项输入和末行、末列的 `target_ecpm`。`correlation_with_ecpm.csv` 为 20×20 矩阵，`correlation.csv` 只含输入。变更模型参数后请使用新的缓存目录，避免复用旧预测。
 
-仅在需要新一批样本时使用 `Training/Dataset/month.py --end YYYYMMDD`，默认预估预热查询；加 `--run` 后分两步扫描前置 30 日和目标 30 日，每步均设扫描上限。已有历史任务用 `--history 历史任务号`，已有两步结果再加 `--resume 目标任务号`，可在匿名表有效期内恢复下载。查询与 Storage Read API 可能产生费用。
+仅在需要新一批样本时使用 `python -m Training.Dataset.Impressions month --end YYYYMMDD`，默认预估预热查询；加 `--run` 后分两步扫描前置 30 日和目标 30 日，每步均设扫描上限。已有历史任务用 `--history 历史任务号`，已有两步结果再加 `--resume 目标任务号`，可在匿名表有效期内恢复下载。查询与 Storage Read API 可能产生费用。
 
 ## 单日运行
 
@@ -63,10 +79,10 @@ python -m venv Training/.venv
 $python = 'Training/.venv/Scripts/python.exe'
 & $python -m pip install -r Training/requirements.txt
 & $python -m unittest discover -s Training/Tests
-& $python Training/Dataset/generate.py
+& $python -m Training.Dataset.Impressions day
 ```
 
-默认只检查日表清单与预估扫描量。修改 [dataset.yaml](Config/dataset.yaml) 可切换目标日。确认费用后执行 `& $python Training/Dataset/generate.py --run`。每次执行是独立批次，同日重新运行会替换上次输出。网络中断时，在匿名结果有效期内使用 `--resume 任务编号`，不重复执行历史查询。只重新校验本地文件用 `& $python Training/Dataset/validate.py`。
+默认只检查日表清单与预估扫描量。修改 [dataset.yaml](Config/dataset.yaml) 可切换目标日。确认费用后执行 `& $python -m Training.Dataset.Impressions day --run`。每次执行是独立批次，同日重新运行会替换上次输出。网络中断时，在匿名结果有效期内使用 `--resume 任务编号`，不重复执行历史查询。只重新校验本地文件用 `& $python -m Training.Dataset.Impressions validate`。
 
 ## 文件与口径
 

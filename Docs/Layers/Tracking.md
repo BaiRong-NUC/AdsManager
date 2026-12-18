@@ -115,7 +115,7 @@ flowchart TD
     Join --> Dataset[decisions.parquet 与快照匹配率]
 ```
 
-[训练入口](../../Training/Dataset/decisions.py) 从七个远程点位恢复每轮决策。模型特征只取决策中的国家和格式及快照中的 17 项实际输入。`inventory_adopted`、真实请求、展示和收益单独存放。缺快照、无发单、无展示或暂无收入都保留决策。[命令与字段](../../Training/README.md)
+[训练入口](../../Training/Dataset/Decisions/decisions.py) 从七个远程点位恢复每轮决策。模型特征只取决策中的国家和格式及快照中的 17 项实际输入。`inventory_adopted`、真实请求、展示和收益单独存放。缺快照、无发单、无展示或暂无收入都保留决策。[命令与字段](../../Training/README.md)
 
 ## 先找对 ID
 

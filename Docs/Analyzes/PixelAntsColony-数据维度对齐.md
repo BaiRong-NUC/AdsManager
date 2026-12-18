@@ -58,4 +58,4 @@
 
 </details>
 
-[SDK 输入定义](../../SDK/Runtime/Decision/Data/AdTierModelInput.cs) · [BigQuery 入口](../../Training/Dataset/decisions.py) · [快照解码](../../Training/Dataset/decision_snapshot.py) · [历史推理表](../Old/PixelAntsColony-推理特征值.docx) · [历史训练表](../Old/PixelAntsColony-训练特征值.docx)
+[SDK 输入定义](../../SDK/Runtime/Decision/Data/AdTierModelInput.cs) · [BigQuery 入口](../../Training/Dataset/Decisions/decisions.py) · [快照解码](../../Training/Dataset/Decisions/decision_snapshot.py) · [历史推理表](../Old/PixelAntsColony-推理特征值.docx) · [历史训练表](../Old/PixelAntsColony-训练特征值.docx)

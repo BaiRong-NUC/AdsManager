@@ -51,15 +51,24 @@
 - 分层图中箭头从数据提供方指向接收方, 请求与返回分别标注. 清理字段或迁移模块时核对生产者、配置、消费方、持久化版本、测试、Unity `.meta`、包说明及分层文档. 兼容旧存档或公开接口时说明保留依据.
 - 涉及远程埋点时对照 `Docs/Analyzes/广告埋点对接.md` 的流程图和字段表. SDK 默认自动上报 `ls_ad_decision`、`ls_ad_snapshot`、`ls_ad_request`、`ls_ad_load`、`ls_ad_opportunity`、`ls_fail_display`、`ad_impression`. 正式选档按同一 `decision_id` 发送摘要和紧凑快照各一条. `ls_ad_show` 等游戏业务点位由游戏按需调用 `FirebaseReporter.LogEvent` 发送.
 - 每次真实发单使用新的完整 `LoadId` 作为 `ad_unique_id`, 后续沿用实际库存标识. MAX 收益直报仅计已归属的有效收益, 附带原展示的 `flag` 和 `ad_unique_id`, 不推测缺失归属. 游戏负责授权和 Firebase 就绪, 接入前排除重复收益来源. 自定义 `Tracking.Sink` 替换默认出口, 同一笔收益只报一次. 采集和写入失败不能打断广告流程.
-- 本地 JSONL `SchemaVersion=1` 用于调试. 训练端直接读取 Firebase 导出的 BigQuery 点位, 远程快照独立使用 `snapshot_version=1`. 变更点位时同步核对 `Training/Dataset/decisions.sql`、`decisions.py`、`decision_details.py`、`decision_snapshot.py`、两端测试和字段说明. `DecisionId` 和 `LoadDecisionId` 分别标识当前选择和库存来源.
+- 本地 JSONL `SchemaVersion=1` 用于调试. 训练端直接读取 Firebase 导出的 BigQuery 点位, 远程快照独立使用 `snapshot_version=1`. 变更点位时同步核对 `Training/Dataset/Decisions/` 下的 `decisions.sql`、`decisions.py`、`decision_details.py`、`decision_snapshot.py`、两端测试和字段说明. `DecisionId` 和 `LoadDecisionId` 分别标识当前选择和库存来源.
 - MAX 使用 Bidding. `WaterfallInfo` 是响应容器, 不根据响应顺序推断竞价排名. 仅采集协议允许的响应字段和脱敏原因, 不上传原始响应或凭据.
 - 回归测试使用模拟平台和本地接收器, 不发送真实广告请求或分析事件. Release 构建后运行 `dotnet run --project Test/Ads.Tests.csproj -c Release --no-build`.
 - 用户要求提交时, 按可独立审查的职责分批提交, 标题沿用 `emoji type(scope): 中文摘要`.
 
+## 训练代码
+
+- 从仓库根目录按 `Training/README.md` 的 `python -m Training.…` 命令运行. 统一使用 `Training.*` 包导入, Python 文件、函数、参数和局部变量用 `snake_case`. 新版 SDK 上线前直接迁移入口和数据结构, 同步更新调用方、测试、文档与流程图.
+- `Training/Config/` 保存数据源、SDK 特征和实验参数. `Dataset/settings.py` 管理路径和配置, `Dataset/Impressions/` 获取并校验历史展示, `Dataset/Decisions/` 处理七个点位、快照与跨轮归属. 取数测试使用模拟 BigQuery 客户端.
+- `Analysis/` 负责分布、热力图、消融和敏感性分析. `Ecpm/` 依次由 `Prepare/` 准备样本和切分, `Train/` 拟合及还原价格, `Evaluate/` 比较误差和档位, `Export/` 打包并反读验证. 各阶段用 `__main__.py` 解析参数, 分析与训练复用同一份实现. 首测后按需在 `DecisionRevenue/` 扩展收入预测.
+- `Data/` 保存原始样本, `Reports/` 保存报告, `Outputs/` 按模型、运行编号和阶段保存中间文件与交付包. 仅在同一匿名批次内关联安装. 用 `sample_id` 对齐切分与预测, 标明特征时点、缺失值、真实零价、目标变换与回退规则.
+- 训练脚本、SQL 和测试也要写中文批注. Python 模块和函数用文档字符串说明职责、参数与返回值, 在取数、时间切分、历史可见性、目标还原、指标分母和导出校验等步骤前说明处理原因. 现有回归放 `Training/Tests/`, AI 新增训练用例放 `Test/AI.Test/Training/`, 决策点位回归放 `Test/AI.Test/Tracking/`.
+
 ## 警告处理
 
-- 新增或修改 C# 代码时, 尽量做到编译器和 ReSharper 零新增警告. 提交前运行 `dotnet build AdsManager.slnx -c Release` 检查编译器输出, 并核对 ReSharper 在本次改动处报告的问题.
-- 优先修正触发警告的代码. 若已有对外契约要求保留原写法, 在代码旁说明兼容原因, 仅对相关成员或最小代码段抑制对应检查.
+- 新增或修改的代码须消除错误和警告. C# 提交前运行 `dotnet build AdsManager.slnx -c Release` 检查编译器输出, 并核对 ReSharper 在改动处报告的问题.
+- Python 使用编辑器选定的解释器及完整分析依赖. 提交前按 `Training/README.md` 检查全部训练源码和相关测试, 要求编译、Pyright/Pylance 标准模式和 Ruff 零错误、零警告, 并用 `-W error` 运行离线回归.
+- 从产生诊断的代码修正类型和业务分支. 为混合字段字典和查询参数列表明确键值类型, 访问联合返回值的专属属性前先判断实际类型, 显式处理缺失值. 禁止靠降低检查级别、跳过文件、笼统忽略类型或过滤警告通过检查.
 
 ## 命名规范
 
