@@ -3,16 +3,20 @@ evaluation: {platform: ANDROID, country: US, ad_format: INTER}
 # 与 AdsConfig 中美国插屏 P10 至 P90 的分界一致, 等值进入较高档.
 boundaries: [6.856, 10.1298, 13.1969, 16.8942, 22.8908, 30.8466, 43.9469, 72.206, 125.323]
 # 固定输入顺序, 只使用结算历史, 避免把历史表和 SDK 口径不同的会话时长引入首版.
-features: [country, ad_format, ecpm_lag_1, ecpm_lag_2, ecpm_lag_3, ecpm_mean_3, ecpm_mean_10, ecpm_std_10, history_ad_count]
+feature_sets:
+  history: [country, ad_format, ecpm_lag_1, ecpm_lag_2, ecpm_lag_3, ecpm_mean_3, ecpm_mean_10, ecpm_std_10, history_ad_count]
+  compact: [country, ad_format, ecpm_lag_1, ecpm_mean_3, history_ad_count]
 # 全量切分复用历史实验种子. 三个价格目标使用同一训练预算和损失.
 seed: 20261214
 fit:
   iterations: 120
-  depth: 6
-  learning_rate: 0.07
   loss_function: MAE
   task_type: CPU
   thread_count: 6
   nan_mode: Min
   # 250 个已知地区加 UNKNOWN, 由等值分支表达类别, 方便跨端还原.
   one_hot_max_size: 251
+# 小范围网格比较同一轮数下的树深度和学习率, 所有配置只看验证集选型.
+trials:
+  standard: {depth: 6, learning_rate: 0.07}
+  shallow: {depth: 4, learning_rate: 0.05}

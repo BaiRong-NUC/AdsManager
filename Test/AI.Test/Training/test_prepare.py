@@ -11,7 +11,7 @@ import pandas as pd
 from Training.Dataset.settings import ROOT, config
 from Training.Ecpm.artifacts import run_path, stage
 from Training.Ecpm.Prepare.samples import countries, prepare, prepared
-from Training.Ecpm.Prepare.splits import SPLITS
+from Training.Ecpm.Prepare.splits import SPLITS, development
 
 
 class PrepareTests(unittest.TestCase):
@@ -53,12 +53,19 @@ class PrepareTests(unittest.TestCase):
             with patch("Training.Ecpm.Prepare.samples.ROOT", run):
                 prepare("20261214", run, config("ecpm"))
             data, settings = prepared(run)
-            self.assertIn("country", settings["features"])
+            for features in settings["feature_sets"].values():
+                self.assertIn("country", features)
             self.assertEqual(set(data["country"]), {"US", "JP"})
             self.assertEqual(len(data), len(frame))
+            dev = development(data)
             for name in SPLITS:
-                self.assertEqual(int(data[name].sum()), 20)
-            self.assertEqual(data.groupby("user_key")["安装"].nunique().max(), 1)
+                self.assertEqual(int(data[f"test_{name}"].sum()), 20)
+                self.assertFalse((data[name] & ~dev).any())
+            self.assertEqual(data.groupby("user_key")["test_安装"].nunique().max(), 1)
+            self.assertEqual(data.loc[dev].groupby("user_key")["安装"].nunique().max(), 1)
+            self.assertLess(
+                data["event_timestamp"][dev].max(), data["event_timestamp"][data["test_时间"]].min()
+            )
 
             # 破坏一个阶段文件时, 同批次的另一个文件仍存在也必须拒绝使用.
             (run / "Prepare/splits.parquet").write_bytes(b"partial")

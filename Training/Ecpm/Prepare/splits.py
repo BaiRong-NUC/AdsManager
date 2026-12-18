@@ -22,3 +22,20 @@ def splits(frame: pd.DataFrame, seed: int = SEED) -> Iterator[tuple[str, pd.Seri
     # 按安装首次出现的顺序打乱, 允许验证安装使用其在预测之前的同格式历史.
     users = np.random.default_rng(seed).permutation(frame["user_key"].unique())
     yield SPLITS[1], frame["user_key"].isin(users[: len(users) // 5])
+
+
+def partition(frame: pd.DataFrame, seed: int) -> pd.DataFrame:
+    """按原切分和随机种子锁定两组测试样本, 仅在剩余开发集上生成两组内部验证标记."""
+    result = pd.DataFrame(index=frame.index)
+    for name, mask in splits(frame, seed):
+        result[f"test_{name}"] = mask
+    # 任何测试行均不得出现在另一种切分的训练或验证里. 两个测试视角允许交叠.
+    dev = ~result.any(axis=1)
+    for name, mask in splits(frame.loc[dev, ["user_key", "event_timestamp"]], seed):
+        result[name] = mask.reindex(frame.index, fill_value=False)
+    return result
+
+
+def development(data: pd.DataFrame) -> pd.Series:
+    """从准备好的样本返回两组测试集并集之外的行, 供候选训练和选型后重新拟合."""
+    return ~(data["test_时间"] | data["test_安装"])

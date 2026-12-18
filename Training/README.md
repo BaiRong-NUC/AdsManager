@@ -24,7 +24,9 @@ ruff check @sources
 
 在仓库根目录运行 `python -m Training.Ecpm.Prepare --period 20261116-20261215 --run-id ecpm-v1`。第一次运行需要该批次的 `samples.parquet` 和 `manifest.json`。训练保留所有地区的插屏与激励，国家和格式作为类别输入，历史只取同安装同格式。首测的美国插屏范围和十档分界用于评估。[实验配置](Config/ecpm.yaml) · [地区词表](Config/countries.yaml)
 
-`Outputs/Ecpm/<run_id>/Prepare/` 保存按时间排序的样本、按 `sample_id` 关联的 `splits.parquet` 和批次清单。两列布尔值分别代表时间与安装验证集，`False` 代表该切分的训练集。同一时刻整体留出，安装隔离按全量批次固定抽取约 20% 安装。
+`Outputs/Ecpm/<run_id>/Prepare/` 保存按时间排序的样本、按 `sample_id` 关联的 `splits.parquet` 和批次清单。先排除 `test_时间` 与 `test_安装` 的并集，再按 `时间`、`安装` 两列在开发集内部留出验证行。两组分别以同一时刻和同一安装为界。
+
+运行 `python -m Training.Ecpm.Train --run-id ecpm-v1`。每个验证视角都评估两组特征、三个价格目标和两组超参数。`Train/` 按切分和候选保存 `model.cbm`，每种切分用一份 `predictions.parquet` 按样本键记录基线、还原后的各候选价格与回退来源。
 
 ## 从 BigQuery 读取 SDK 决策
 
