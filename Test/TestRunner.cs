@@ -26,6 +26,7 @@ namespace LSFramework.Ads.Tests
             Run("模型损坏和版本校验", EcpmModelReaderTest.Corrupted);
             Run("对称树条件和叶下标", EcpmModelTest.Score);
             Run("双格式模型输入投影", EcpmModelTest.Projection);
+            Run("价格目标还原与实模预测", EcpmModelTest.Prices);
 
             // 在接入广告业务前独立验证事件身份、快照和投递隔离.
             Run("采集标识", AdTrackerTest.UniqueIds);

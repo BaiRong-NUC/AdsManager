@@ -60,6 +60,41 @@ namespace LSFramework.Ads.Decision.Model
             };
         }
 
+        /// <summary>从冻结的同格式输入预测下一次展示的美元 eCPM.</summary>
+        /// <param name="input">同一时点读取的模型输入, 包含最近一笔已结算价格.</param>
+        /// <returns>还原后的非负价格, 缺少历史或结果非有限时为空.</returns>
+        internal double? Predict(AdTierModelInput input)
+        {
+            // 三个候选目标只在有历史的行上拟合, 冷启动交给选档流程处理.
+            if (!(input.LastEcpm is { } last) || !(last >= 0 && last <= double.MaxValue))
+                return null;
+            var raw = Score(input);
+            return Restore(this._model.Target, raw, last);
+        }
+
+        /// <summary>按导出的训练目标还原价格, 与 Training/Ecpm/Train/targets.py 保持同一口径.</summary>
+        /// <param name="target">文件中记录的目标类型.</param>
+        /// <param name="raw">所有树计算出的原始分数.</param>
+        /// <param name="last">原始双精度末价, 单位为美元 eCPM.</param>
+        /// <returns>有效价格下限为零, 无效计算结果为空.</returns>
+        internal static double? Restore(string target, double raw, double last)
+        {
+            if (double.IsNaN(raw) || double.IsInfinity(raw))
+                return null;
+
+            // 变化量允许为负, 先用原精度相加再截断. 超出浮点范围的结果不能当作最低价.
+            var price = target switch
+            {
+                "delta" => last + raw,
+                "direct" => raw,
+                "log" => Math.Exp(raw) - 1d,
+                _ => throw new InvalidDataException($"无法还原目标 {target}.")
+            };
+            if (double.IsNaN(price) || double.IsInfinity(price))
+                return null;
+            return Math.Max(0d, price);
+        }
+
         /// <summary>从已归一化的同轮快照计算原始分数, 并发推理各自使用独立栈空间.</summary>
         /// <param name="input">调用前已经固定的国家、格式与同格式统计.</param>
         /// <returns>尚未还原的模型输出.</returns>
