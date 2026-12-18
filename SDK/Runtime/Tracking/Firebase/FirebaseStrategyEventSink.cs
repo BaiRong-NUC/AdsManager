@@ -6,12 +6,14 @@ using static LSFramework.Ads.Tracking.Firebase.FirebaseEventSink;
 
 namespace LSFramework.Ads.Tracking.Firebase
 {
-    /// <summary>由 FirebaseEventSink 自动转发决策和展示机会的标量字段, 独立于候选快照与收益.</summary>
-    public sealed class FirebaseStrategyEventSink : IAdEventSink
+    /// <summary>将正式选档的摘要、紧凑快照与业务展示机会映射为独立点位.</summary>
+    public sealed class FirebaseStrategyEventSink : ICompactSnapshotSink
     {
         private readonly Action<string, IReadOnlyDictionary<string, object>> _log; // 每次调用检查授权的事件出口.
 
-        /// <summary>绑定两个扩展点位共用的事件出口.</summary>
+        bool ICompactSnapshotSink.NeedsSnapshot => true; // 单独绑定策略接收器也需要预测前和采用时两份状态.
+
+        /// <summary>绑定三个策略点位共用的事件出口.</summary>
         /// <param name="log">Unity 使用 FirebaseReporter.LogEvent, 离线验证使用本地接收器.</param>
         public FirebaseStrategyEventSink(Action<string, IReadOnlyDictionary<string, object>> log)
         {
@@ -88,6 +90,9 @@ namespace LSFramework.Ads.Tracking.Firebase
             Add(row, "normal_shows_since_probe", summary?.NormalShowsSinceProbe);
             Add(row, "last_probe_result", summary?.LastProbeResult);
             this._log("ls_ad_decision", row);
+
+            // 两个点位沿用同一个完整决策标识. 后续库存反馈、退档和重试不会再次发送.
+            this._log("ls_ad_snapshot", FirebaseSnapshotEncoder.Encode(data));
         }
 
         /// <summary>按业务机会的当前状态附加已知字段, 保留原决策和实际库存两条来源.</summary>

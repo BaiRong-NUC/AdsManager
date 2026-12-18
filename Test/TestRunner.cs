@@ -46,7 +46,9 @@ namespace LSFramework.Ads.Tests
             Run("重入选档与待分发收益截止序号", AdLocalTrackingTest.QueuedRevenueCutoff);
             Run("候选禁用与可请求状态", AdLocalTrackingTest.DisabledCandidate);
             Run("本地决策快照反读", AdLocalTrackingTest.ReadBack);
-            Run("SDK 自动上报六个广告点位", AdProtocolTest.AllowedEvents);
+            Run("SDK 自动上报七个广告点位", AdProtocolTest.AllowedEvents);
+            Run("双格式快照完整字段与库存编码", AdLocalTrackingTest.CompactSnapshot);
+            Run("快照缺失状态和发送隔离", AdLocalTrackingTest.SnapshotFailures);
             Run("跨实例加载与收益关联", AdProtocolTest.Attribute);
             Run("MAX 收益直报映射", AdProtocolTest.DirectRevenue);
             Run("连续失败与展示失败", AdProtocolTest.Failures);

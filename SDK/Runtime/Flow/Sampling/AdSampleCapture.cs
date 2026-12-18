@@ -30,9 +30,7 @@ namespace LSFramework.Ads.Flow.Sampling
         /// <returns>允许部分宿主字段缺失的样本.</returns>
         internal AdDecisionSnapshot Capture(AdFormat format, TimeSpan elapsed)
         {
-            // 只有训练出口且动态授权关闭时, 跳过候选遍历与宿主底价回调.
-            if (!this._tracker.CanCapture())
-                return null;
+            // 流程层只在存在订阅时绑定采样入口. 两类订阅共用同一个观察时刻和截止序号.
             var source = this._config.Diagnostics;
             var sample = new AdDecisionSnapshot
             {
@@ -57,26 +55,28 @@ namespace LSFramework.Ads.Flow.Sampling
             {
                 var id = config.AdUnitIds[index];
                 this._inventory.TryGet(format, id, out var unit);
-                var loaded = unit?.State == AdUnitInventoryState.Ready ? unit.LoadContext?.LoadedAt : null;
                 candidates[index] = new AdCandidate
                 {
                     Tier = index + 1,
-                    AdUnitId = id,
                     State = (unit?.State ?? AdUnitInventoryState.Idle).ToString(),
-                    LoadId = unit?.LoadContext?.LoadId,
                     IsRetrying = unit?.Retry.Pending == true,
                     IsDisabled = unit?.Retry.Disabled == true,
-                    CanRequest = unit == null || (unit.State == AdUnitInventoryState.Idle && !unit.Retry.Blocked && !unit.Expiration.Pending),
-                    CacheAgeMs = (long?)(elapsed - loaded)?.TotalMilliseconds
+                    CanRequest = unit == null || (unit.State == AdUnitInventoryState.Idle && !unit.Retry.Blocked && !unit.Expiration.Pending)
                 };
 
-                // 区间下界来自选档配置, 与平台实际底价分别记录.
+                // 仅完整明细保留库存来源、缓存时间和配置下界. 远程快照按档号解码状态.
+                if (!this._tracker.NeedsCandidateDetails)
+                    continue;
+                var loaded = unit?.State == AdUnitInventoryState.Ready ? unit.LoadContext?.LoadedAt : null;
+                candidates[index].AdUnitId = id;
+                candidates[index].LoadId = unit?.LoadContext?.LoadId;
+                candidates[index].CacheAgeMs = (long?)(elapsed - loaded)?.TotalMilliseconds;
                 if (index > 0 && config.PriceBoundaries != null)
                     candidates[index].LowerBound = index == 1 ? 0 : config.PriceBoundaries[index - 2];
             }
 
             // 同一时点使用同一个底价提供方. 无法确认有效底价时留空, 不按档位序号猜测价格.
-            var readFloor = source?.FloorUsd;
+            var readFloor = this._tracker.NeedsCandidateDetails ? source?.FloorUsd : null;
             for (var index = 0; readFloor != null && index < candidates.Length; index++)
             {
                 var id = candidates[index].AdUnitId;

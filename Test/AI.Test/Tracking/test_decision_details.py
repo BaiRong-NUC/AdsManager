@@ -1,89 +1,203 @@
-"""离线核对首版决策明细、重传和跨轮关联, 使用临时分卷与模拟远程点位."""
+"""模拟 BigQuery 导出结构, 离线验证 SDK 七个点位与训练决策的关联."""
 
-import json
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import Mock
 
-import yaml
+import pyarrow.parquet as pq
 
 TRAINING = Path(__file__).resolve().parents[3] / 'Training'
 sys.path.insert(0, str(TRAINING / 'Dataset'))
-from decision_details import MODEL_FIELDS, decision_index, link_points, read_events
+from decision_details import KEYS, decision_rows, parameters
+from decision_snapshot import MODEL_FIELDS, decode_snapshot, inventory_states, recent_shows
+from decisions import config, download, prepare, query
+
+
+def event(name, day='20261214', **data):
+    """把给定的 SDK 参数转成 GA4 单行事件, 时间相同以便检测对回调顺序的错误依赖."""
+    kinds = {str: 'string_value', int: 'int_value', float: 'double_value'}
+    params = [{'key': key, 'value': {kinds[type(value)]: value}} for key, value in data.items()]
+    return {'event_name': name, 'event_date': day, 'event_timestamp': 1234567,
+            'geo_country': 'Brazil', 'app_version': '2', 'event_params': params}
+
+
+class Results(list):
+    """模拟 BigQuery 按运行分组的分页结果."""
+
+    @property
+    def total_rows(self):
+        """返回服务端报告的运行组数."""
+        return len(self)
 
 
 class DecisionDetailsTests(unittest.TestCase):
-    """单独验证采集输出, 不访问 Firebase 或 BigQuery."""
+    """覆盖直接查询、缺失快照、状态解码、跨轮实际库存与重复收益."""
 
-    def test_first_version_and_join(self):
-        """验证首版两份快照、跳过推理和异步采用, 重传不扩大点位行数."""
-        # 第一轮未执行模型, 第二轮使用同格式历史进行预测. 等待期间基准从加载中变成就绪.
-        initial = {'ThroughSequence': 0, 'Candidates': [], 'ModelInput': None}
-        model = dict.fromkeys(MODEL_FIELDS)
-        model.update(Country='JP', Format=0, LastEcpm=0, TodayAdCount=1)
-        before = {'ThroughSequence': 2, 'Candidates': [{'State': 'Loading'}], 'ModelInput': model}
-        adopted = {'ThroughSequence': 3, 'Candidates': [{'State': 'Ready'}], 'ModelInput': None}
-        rows = [
-            dict(SchemaVersion=1, EventId='E1', EventType='DecisionSelected', Format='INTER', Sequence=1,
-                 Data={'DecisionId': 'D1', 'PredictionInput': initial, 'Adopted': initial}),
-            dict(SchemaVersion=1, EventId='E4', EventType='DecisionSelected', Format='INTER', Sequence=4,
-                 Data={'DecisionId': 'D2', 'PredictionInput': before, 'Adopted': adopted}),
+    def setUp(self):
+        """准备两天的导出, 第二天仅用于随访. 两次决策共享旧基准广告."""
+        self.settings = dict(config('dataset'), source='intraday', start_date='20261214',
+                             target_date='20261214', through_date='20261215')
+        self.current = dict(decision_id='run-D2', ad_format='INTER')
+        self.snapshot = dict(decision_id='run-D2', snapshot_version=1, input_status='ready', through_sequence=5,
+                             device_brand='Brand', history_ad_count=1, ecpm_lag_1=0., session_duration=0,
+                             inventory_state='1001|2004', recent_shows='30000,2,0|120000,1,1')
+        self.events = [
+            event('ls_ad_decision', decision_id='run-D1', ad_format='INTER', decision_country='US'),
+            event('ls_ad_request', decision_id='run-D1', ad_format='INTER', ad_unique_id='run-L1', actual_tier=1),
+            event('ls_ad_load', ad_format='INTER', ad_unique_id='run-L1', success=1, value=0.06),
+            event('ls_ad_decision', **self.current, decision_country='JP', target_tier=3, ecpm_lag_2=12.),
+            event('ls_ad_snapshot', **self.snapshot),
+            event('ls_ad_request', **self.current, ad_unique_id='run-L2', actual_tier=3, predicted_value=5.6),
+            event('ls_ad_load', ad_format='INTER', ad_unique_id='run-L2', success=0, code=204),
+            event('ls_ad_opportunity', **self.current, show_id='run-S1', event_id='run-E8', show_status='rejected'),
+            event('ls_fail_display', **self.current, show_id='run-S1', is_ready=0),
         ]
 
-        # 两个出口以不同字段顺序交付同一批事件, 去重后每轮只保留一个决策.
-        with tempfile.TemporaryDirectory() as folder:
-            first = Path(folder) / 'first.jsonl'
-            retry = Path(folder) / 'retry.jsonl'
-            first.write_text('\n'.join(json.dumps(row) for row in rows), encoding='utf-8')
-            retry.write_text('\n'.join(json.dumps(row, sort_keys=True) for row in rows), encoding='utf-8')
-            decisions = decision_index(read_events([first, retry]))
-        self.assertEqual(len(decisions), 2)
-        self.assertIsNone(decisions['D1']['features'])
-        self.assertEqual(decisions['D2']['schema_version'], 1)
-        self.assertEqual(decisions['D2']['prediction_input'], before)
-        self.assertEqual(decisions['D2']['adopted'], adopted)
+        # 新一轮先发生无库存拒绝, 随后复用旧基准. 状态乱序且收入跨日到达, 各键必须单独去重.
+        self.show = dict(self.current, show_id='run-S2', load_decision_id='run-D1', ad_unique_id='run-L1')
+        self.events.extend([
+            event('ls_ad_opportunity', **self.show, event_id='run-E10', show_status='displayed', is_fallback=1),
+            event('ls_ad_opportunity', **self.current, show_id='run-S2', event_id='run-E9', show_status='requested'),
+            event('ls_ad_decision', '20261215', decision_id='run-D3', ad_format='INTER'),
+            event('ad_impression', '20261215', **self.show, revenue_id='run-R1', currency='USD', value=0.0052),
+        ])
 
-        # 核对训练名称和顺序. 展示决策 D2 使用 D1 库存, 平台地区与决策国家可以不同.
-        contract = yaml.safe_load((TRAINING / 'Config/features.yaml').read_text(encoding='utf-8'))
-        points = [{'decision_id': 'D2', 'load_decision_id': 'D1', 'ad_format': 'INTER', 'geo_country': 'Brazil'},
-                  {'decision_id': 'missing'}, {'ad_unique_id': 'L9'}]
-        linked = list(link_points(points, decisions))
-        features = linked[0]['decision_detail']['features']
+    def group(self, events):
+        """为同一运行内的事件列表添加模拟的匿名安装键."""
+        return {'user_key': 'install', 'events': events}
+
+    def test_decision_join(self):
+        """核对左连接、跨轮归属及快照特征, 重复交付不能扩大训练样本或金额."""
+        rows = list(decision_rows(self.group(self.events * 2), '20261214'))
+        self.assertEqual(len(rows), 2)
+        self.assertIsNone(rows[0]['snapshot'])
+        self.assertEqual(rows[0]['opportunities'], [])
+        current = rows[1]
+
+        # 同名的决策摘要历史值和平台观测地区不能填充或替换实际模型输入.
+        features = current['snapshot']['features']
+        contract = config('features')
         self.assertEqual(list(features), contract['fixed'] + contract['game'] + contract['ads'])
-        self.assertEqual(features['country'], 'JP')
-        self.assertEqual(features['ad_format'], 'INTER')
-        self.assertEqual(features['ecpm_lag_1'], 0)
+        self.assertEqual((features['country'], features['ad_format'], current['geo_country']), ('JP', 'INTER', 'Brazil'))
+        self.assertEqual(features['ecpm_lag_1'], 0.)
+        self.assertEqual(features['session_duration'], 0)
         self.assertIsNone(features['ecpm_lag_2'])
-        self.assertEqual(linked[0]['geo_country'], 'Brazil')
-        self.assertEqual(linked[0]['load_detail']['event_id'], 'E1')
-        self.assertEqual(len(linked), len(points))
-        self.assertTrue(all(row['decision_detail'] is None for row in linked[1:]))
+        self.assertEqual(current['snapshot']['inventory_before'][0]['state'], 'Loading')
+        self.assertEqual(current['snapshot']['inventory_adopted'][0]['state'], 'Ready')
+        self.assertTrue(current['snapshot']['inventory_adopted'][1]['disabled'])
+        self.assertFalse(current['snapshot']['recent_shows'][0]['settled'])
 
-    def test_invalid_records(self):
-        """同键冲突、残行、不支持的版本和超前快照不能作为有效预测输入."""
-        # 两个时点显式为空的首版事件可以读取. 不支持的版本、缺字段、残行和同键冲突应定位到对应行.
-        row = dict(SchemaVersion=1, EventId='E1', EventType='DecisionSelected', Format='INTER',
-                   Sequence=1, Data={'DecisionId': 'D1', 'PredictionInput': None, 'Adopted': None})
-        invalid = ['{', json.dumps({**row, 'Sequence': 2}),
-                   json.dumps({**row, 'EventId': 'E2', 'Data': {'DecisionId': 'D2', 'PredictionInput': None}})]
-        for version in (2, 3, True, 1.0, '1', None):
-            invalid.append(json.dumps({**row, 'EventId': 'E2', 'SchemaVersion': version}))
-        with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / 'invalid.jsonl'
-            for bad in invalid:
-                path.write_text(json.dumps(row) + '\n' + bad, encoding='utf-8')
-                with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, 'invalid.jsonl 第 2 行'):
-                    list(read_events([path]))
+        # 发单失败和使用前一轮基准获得收入都属于本轮事实. 收益去重后只在展示决策出现一次.
+        self.assertEqual(len(current['loads']), 1)
+        self.assertEqual(current['loads'][0]['result']['success'], 0)
+        rejected, shown = current['opportunities']
+        self.assertEqual(rejected['failure']['is_ready'], 0)
+        self.assertEqual(rejected['revenues'], [])
+        self.assertEqual(shown['inventory_load'], rows[0]['loads'][0])
+        self.assertEqual([stage['show_status'] for stage in shown['stages']], ['requested', 'displayed'])
+        self.assertEqual([paid['value'] for paid in shown['revenues']], [0.0052])
 
-        # 内存入口同样只接受首版. 显式未采样的输入留空, 截止序号必须早于正式采用.
-        self.assertIsNone(decision_index([row])['D1']['features'])
-        with self.assertRaisesRegex(ValueError, 'SchemaVersion'):
-            decision_index([{**row, 'SchemaVersion': 2}])
-        row['Data']['PredictionInput'] = {'ThroughSequence': 1}
-        with self.assertRaisesRegex(ValueError, '截止序号'):
-            decision_index([row])
-        # 有效决策只能关联同格式广告点位.
-        row['Sequence'] = 2
-        with self.assertRaisesRegex(ValueError, '格式'):
-            list(link_points([{'decision_id': 'D1', 'ad_format': 'REWARDED'}], decision_index([row])))
+    def test_missing_and_zero(self):
+        """跳过推理、关闭统计、尚未加载、缺收益和真实零收益分别保持原语义."""
+        skipped = dict(snapshot_version=1, input_status='skipped', through_sequence=0)
+        for status in ('skipped', 'input_error', 'unavailable'):
+            decoded = decode_snapshot(self.current, dict(skipped, input_status=status))
+            self.assertIsNone(decoded['features'])
+        partial = decode_snapshot(self.current, dict(skipped, input_status='no_statistics'))
+        self.assertIsNone(partial['features']['history_ad_count'])
+        self.assertIsNone(partial['recent_shows'])
+        self.assertEqual(recent_shows('none'), [])
+        self.assertEqual(inventory_states(None), (None, None))
+
+        # 发单后尚无结果, 回调未到和实收零元不能混为同一种结果.
+        events = self.events[:6] + self.events[7:-1]
+        current = list(decision_rows(self.group(events), '20261214'))[1]
+        self.assertIsNone(current['loads'][0]['result'])
+        self.assertEqual(current['opportunities'][1]['revenues'], [])
+        events.append(event('ad_impression', **self.show, revenue_id='run-R2', currency='USD', value=0.))
+        current = list(decision_rows(self.group(events), '20261214'))[1]
+        self.assertEqual(current['opportunities'][1]['revenues'][0]['value'], 0.)
+
+    def test_decode_protocol(self):
+        """拒绝截断、未知版本、非法来源、时间倒序和错误的统计口径."""
+        before, after = inventory_states('0102102030|0001042020')
+        self.assertTrue(before[0]['can_request'] and before[1]['retrying'] and after[2]['disabled'])
+        self.assertEqual(before[-1]['state'], 'Reserved')
+        self.assertEqual(recent_shows('0,5,1')[0]['source'], 'ReusedProbe')
+        for text in ('', '01', '01|0101', '01|09', '01|41', '01|01|01', '01' * 25 + '|' + '01' * 25):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                inventory_states(text)
+        for text in ('1,6,1', '-1,1,1', '1,1,2', '3,1,0|2,2,1', '0,0,0|' * 3 + '0,0,0'):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                recent_shows(text)
+
+        # 布尔值和浮点数即使等于 1 也不能冒充版本号. 时间与特征异常须报告对应决策.
+        changes = [{'snapshot_version': value} for value in (0, 2, 1., '1', True, None)]
+        changes += [{'through_sequence': -1}, {'input_status': 'invalid'}, {'input_status': 'no_statistics'},
+                    {'ecpm_lag_1': float('inf')}, {'session_ad_count': 1.5}, {'active_days_7d': 8}]
+        for change in changes:
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                decode_snapshot(self.current, {**self.snapshot, **change})
+
+    def test_conflicting_keys(self):
+        """拒绝收益同键不同金额、跨格式错配、实际库存来源冲突和重复参数."""
+        conflicts = [event('ad_impression', **self.show, revenue_id='run-R1', currency='USD', value=9.),
+                     event('ls_ad_request', decision_id='run-D2', ad_format='REWARDED', ad_unique_id='run-L5'),
+                     event('ls_fail_display', **dict(self.show, load_decision_id='run-D2'))]
+        for item in conflicts:
+            with self.subTest(item=item), self.assertRaises(ValueError):
+                list(decision_rows(self.group(self.events + [item]), '20261214'))
+        duplicate = event('ls_ad_snapshot', **self.snapshot)
+        duplicate['event_params'] *= 2
+        with self.assertRaises(ValueError):
+            parameters(duplicate)
+
+    def test_query_limits(self):
+        """验证两种表源只取其一、跨日范围、匿名参数、默认预检与服务端费用上限."""
+        sql, params, tables = prepare(self.settings)
+        self.assertIn('events_intraday_*', sql)
+        self.assertTrue(all(f"'{key}'" in sql for key in KEYS))
+        self.assertTrue(all(f"'{key}'" in sql for key in MODEL_FIELDS if key != 'country'))
+        self.assertEqual(len(tables), 2)
+        self.assertEqual(next(p.value for p in params if p.name == 'through'), '20261215')
+        self.assertIn('events_*', prepare(dict(self.settings, source='daily'))[0])
+        with self.assertRaises(ValueError):
+            prepare(dict(self.settings, dataset='invalid`'))
+        with self.assertRaises(ValueError):
+            prepare(dict(self.settings, through_date='20261213'))
+        with self.assertRaises(ValueError):
+            prepare(dict(self.settings, start_date='2026121'))
+
+        # 预检与超限时均不能执行真实查询. 允许执行时, 客户端与服务端使用相同上限.
+        client = Mock()
+        limit = self.settings['max_gib'] * 2**30
+        client.query.return_value.total_bytes_processed = limit + 1
+        self.assertIsNone(query(client, self.settings, False))
+        with self.assertRaises(ValueError):
+            query(client, self.settings, True)
+        self.assertEqual(client.query.call_count, 2)
+        self.assertTrue(all(call.kwargs['job_config'].dry_run for call in client.query.call_args_list))
+        client.query.return_value.total_bytes_processed = limit
+        query(client, self.settings, True)
+        self.assertEqual(client.get_table.call_count, 2)
+        self.assertEqual(client.query.call_args.kwargs['job_config'].maximum_bytes_billed, limit)
+
+    def test_parquet(self):
+        """反读导出的嵌套 Parquet, 验证匹配率分母、合法零值和下载中断时的旧文件保护."""
+        job = Mock()
+        job.result.return_value = Results([self.group(self.events)])
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'decisions.parquet'
+            self.assertEqual(download(job, self.settings, path), (2, 1))
+            first, second = pq.read_table(path).to_pylist()
+            self.assertIsNone(first['snapshot'])
+            self.assertEqual(second['snapshot']['features']['ecpm_lag_1'], 0.)
+            self.assertEqual(second['opportunities'][1]['revenues'][0]['value'], 0.0052)
+
+            # 新一批返回空结果, 上一次已验证的样本仍然可读.
+            job.result.return_value = Results()
+            with self.assertRaises(ValueError):
+                download(job, self.settings, path)
+            self.assertEqual(pq.read_metadata(path).num_rows, 2)

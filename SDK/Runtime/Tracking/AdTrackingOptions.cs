@@ -20,10 +20,9 @@ namespace LSFramework.Ads.Tracking
         public bool LocalFiles { get; set; } // 正式环境由宿主明确开启.
 #endif
         public IAdEventSink Sink { get; set; } // 自定义接收器替换默认 Firebase 出口, 防止同笔收益重复上报.
-        public IAdDecisionSnapshotSink TrainingSink { get; set; } // 可选训练明细接收器, 独立于游戏和默认广告出口, 后台顺序交付.
-        public bool EnableStrategyEvents { get; set; } = true; // 默认自动发送决策和展示机会, 兼容需要关闭这两个点位的宿主.
+        public bool EnableStrategyEvents { get; set; } = true; // 默认自动发送决策、快照和展示机会.
         public string PolicyVersion { get; set; } // 业务提供的选档策略版本, 与单元配置和模型版本独立.
-        public Func<bool> CanSend { get; set; } = () => true; // 默认由游戏获授权后初始化. 绑定训练接收器时须允许在后台读取授权状态.
+        public Func<bool> CanSend { get; set; } = () => true; // 游戏获授权后初始化, 每次投递 Firebase 时重新检查.
         public bool LocalStatistics { get; set; } = true; // 默认恢复并更新本地推理历史.
         public IAdStatisticsStore StatisticsStore { get; set; } // 可选的宿主存储, 未指定时按格式写入 JSON.
         public Func<AdFormat, string, double?> FloorUsd { get; set; } // 本地核对的有效底价, 不参与选档.
@@ -50,14 +49,12 @@ namespace LSFramework.Ads.Tracking
         /// <summary>在核心首次推理前绑定输出, 文件失败时保留远程接收器.</summary>
         /// <param name="local">本次管理器拥有的记录器.</param>
         /// <param name="statistics">管理器拥有的统计接收器, 未启用时为空.</param>
-        /// <param name="training">管理器在退出时排空的训练队列, 未订阅时为空.</param>
         /// <returns>两种全屏格式共享的采集器.</returns>
-        internal AdTracker Create(out AdJsonLinesSink local, out AdStatisticsSink statistics, out AdTrainingDispatcher training)
+        internal AdTracker Create(out AdJsonLinesSink local, out AdStatisticsSink statistics)
         {
             // 先恢复统计, 后续外部接收器读取时能看到当前事件.
             local = null;
             statistics = null;
-            training = null;
             var sinks = new List<IAdEventSink>();
             if (LocalStatistics)
             {
@@ -93,15 +90,8 @@ namespace LSFramework.Ads.Tracking
             FirebaseReporter.Shared = new UnityFirebaseReporter(() => CanSend?.Invoke() == true);
 #endif
             // 自定义出口替换自动广告上报, 不影响游戏主动调用公共入口.
-            var receiver = TrainingSink;
             if (Sink != null)
-            {
-                // 同一实例重复配置时只按训练接收器绑定, 避免同步重复写入和绕过授权.
-                if (!ReferenceEquals(Sink, receiver))
-                    sinks.Add(Sink);
-                else
-                    AdsLog.Warn("同一实例同时配置为 Sink 和 TrainingSink, 仅按训练接收器交付.");
-            }
+                sinks.Add(Sink);
 #if UNITY_5_3_OR_NEWER
             else
             {
@@ -109,19 +99,6 @@ namespace LSFramework.Ads.Tracking
                 sinks.Add(FirebaseEventSink.CreateMax(FirebaseReporter.LogEvent, EnableStrategyEvents));
             }
 #endif
-            // 训练队列始终独立于广告上报和本地统计, 单个接收器创建失败不影响其他入口.
-            if (receiver != null)
-            {
-                try
-                {
-                    training = new AdTrainingDispatcher(receiver, () => CanSend?.Invoke() == true);
-                    sinks.Add(training);
-                }
-                catch (Exception exception)
-                {
-                    AdsLog.Warn($"训练队列创建失败, 本次仅使用其他出口. {exception}");
-                }
-            }
             return new AdTracker(sinks.ToArray());
         }
     }

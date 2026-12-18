@@ -2,7 +2,6 @@ using System;
 using System.Threading;
 using LSFramework.Ads.Decision.Features;
 using LSFramework.Ads.Storage.Tracking;
-using LSFramework.Ads.Tracking;
 #if UNITY_5_3_OR_NEWER
 using LSFramework.Ads.Platform.Max;
 using LSFramework.Ads.Tracking.Firebase;
@@ -23,7 +22,6 @@ namespace LSFramework.Ads
         private static AdFlow _flow; // 已开放给游戏调用的广告流程.
         private static AdJsonLinesSink _local; // 宿主退出时排空的本地队列.
         private static AdStatisticsSink _statistics; // 由宿主创建和释放的统计接收器.
-        private static AdTrainingDispatcher _training; // 随本次初始化创建的可选训练明细队列.
         public static IAdStatisticsReader Statistics => _statistics; // 未启用本地统计时为空.
 #if UNITY_5_3_OR_NEWER
         private static MaxFullScreenPlatform _platform; // 本次运行订阅 MAX 事件的适配器.
@@ -58,11 +56,11 @@ namespace LSFramework.Ads
 
             // 先接入采集, 保留首轮决策和 SDK 首次就绪时的加载.
             var flowConfig = config.BuildFlowConfig();
-            var tracker = config.Tracking.Create(out _local, out _statistics, out _training);
+            var tracker = config.Tracking.Create(out _local, out _statistics);
             flowConfig.Statistics = _statistics;
-            // 详细文件和远程采集分别受宿主控制, 未配置时不能把决策快照当作训练历史.
+            // 统计、调试文件和广告出口均可独立关闭.
             if (flowConfig.HasEnabledFormats && !tracker.Enabled)
-                AdsLog.Warn("未配置广告事件接收器, 本次运行不会保留训练事件. 请检查 AdsConfig.Tracking.");
+                AdsLog.Warn("未配置广告事件接收器, 本次运行不会保留广告事件. 请检查 AdsConfig.Tracking.");
 #if UNITY_5_3_OR_NEWER
             // 在调用 MAX 前保存启动状态, 防止异步初始化期间重复订阅或更换配置.
             _platform = new MaxFullScreenPlatform();
@@ -101,8 +99,6 @@ namespace LSFramework.Ads
             }
 #else
             // 独立 .NET 测试进程使用可单步推进的模拟平台.
-            if (_training != null)
-                AppDomain.CurrentDomain.ProcessExit += (_, __) => _training.Dispose();
             var platform = new SimulatedAdPlatform(context, CancellationToken.None);
             var flow = new AdFlow(flowConfig, platform, platform, platform.IsReady, config.Model, tracker: tracker);
 
@@ -252,8 +248,6 @@ namespace LSFramework.Ads
             _statistics = null;
             _local?.Dispose();
             _local = null;
-            _training?.Dispose();
-            _training = null;
         }
 
         /// <summary>每次进入 Play Mode 重置宿主, 兼容关闭 Domain Reload 的编辑器设置.</summary>

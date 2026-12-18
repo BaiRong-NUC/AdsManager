@@ -19,16 +19,9 @@ namespace LSFramework.Ads.Tracking
 
         public string SessionId { get; } = Guid.NewGuid().ToString("N"); // 当前运行的随机标识, 不包含设备或玩家信息.
         public bool Enabled => this._sinks.Length != 0; // 调用方可据此跳过字段准备和关联 ID 分配.
-        internal bool NeedsSnapshots { get; } // 是否有接收器订阅决策候选明细.
+        internal bool NeedsSnapshots { get; } // 是否需要在选档前后冻结库存和输入.
+        internal bool NeedsCandidateDetails { get; } // 完整明细订阅者需要单元、底价、缓存时长等字段.
         internal long LastSequence => Interlocked.Read(ref this._dispatchedSequence); // 重入时仍在排队的事件尚未进入历史.
-
-        /// <summary>检查当前是否至少有一个有效明细订阅, 授权变化后下一轮即时生效.</summary>
-        /// <returns>需要遍历本轮候选时为真.</returns>
-        internal bool CanCapture()
-        {
-            return Array.Exists(this._sinks, sink => sink is IAdDecisionSnapshotSink &&
-                (!(sink is IConditionalSnapshotSink conditional) || conditional.CanCapture()));
-        }
 
         /// <summary>按注入顺序绑定接收器, 不提供接收器时关闭采集.</summary>
         /// <param name="sinks">接收器列表, 每一项都必须是有效实例.</param>
@@ -41,7 +34,11 @@ namespace LSFramework.Ads.Tracking
             this._sinks = (IAdEventSink[])sinks.Clone();
             if (Array.IndexOf(this._sinks, null) >= 0)
                 throw new ArgumentException("事件接收器不能为空.", nameof(sinks));
-            NeedsSnapshots = Array.Exists(this._sinks, sink => sink is IAdDecisionSnapshotSink);
+
+            // 同时启用调试和远程点位时只采样一次, 各出口自行选择所需字段.
+            NeedsCandidateDetails = Array.Exists(this._sinks, sink => sink is IAdDecisionSnapshotSink);
+            NeedsSnapshots = NeedsCandidateDetails || Array.Exists(this._sinks, sink =>
+                sink is ICompactSnapshotSink compact && compact.NeedsSnapshot);
         }
 
         /// <summary>正式采用新目标时分配决策标识.</summary>

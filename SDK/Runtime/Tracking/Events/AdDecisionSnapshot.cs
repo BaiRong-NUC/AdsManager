@@ -61,7 +61,7 @@ namespace LSFramework.Ads.Tracking.Events
         public string LoadId { get; set; } // 在途或可用库存来源.
     }
 
-    /// <summary>仅详细接收器需要的决策时点快照.</summary>
+    /// <summary>选档时点的只读快照, 完整明细和紧凑上报共用库存观测与输入.</summary>
     [DataContract]
     public sealed class AdDecisionSnapshot
     {

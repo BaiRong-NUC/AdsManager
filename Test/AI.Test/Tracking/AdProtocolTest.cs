@@ -18,7 +18,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
 {
     internal static class AdProtocolTest
     {
-        /// <summary>验证默认出口只投递六个广告点位, 关闭策略上报后只投递四个基础点位.</summary>
+        /// <summary>验证默认出口只投递七个广告点位, 关闭策略上报后只投递四个基础点位.</summary>
         internal static void AllowedEvents()
         {
             // 分别创建默认出口和关闭策略上报的出口, 为两者提供相同的激励生命周期事件.
@@ -47,12 +47,13 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
                 && basicNames.Count(name => name == "ad_impression") == 1,
                 "基础出口漏报、重复上报或混入了游戏业务事件.");
 
-            // 默认出口在基础点位之外只增加选档和机会状态, 游戏自行决定是否记录业务点击.
+            // 全生命周期中只有正式选档产生快照, 游戏自行决定是否记录业务点击.
             TestAssert.That(new AdTrackingOptions().EnableStrategyEvents
                 && names.Count(name => name == "ls_ad_decision") == 1
+                && names.Count(name => name == "ls_ad_snapshot") == 1
                 && names.Count(name => name == "ls_ad_opportunity") == 6
-                && names.Where(name => name != "ls_ad_decision" && name != "ls_ad_opportunity").SequenceEqual(basicNames),
-                "默认出口应只增加选档和展示机会两个点位.");
+                && names.Where(name => name is not ("ls_ad_decision" or "ls_ad_snapshot" or "ls_ad_opportunity")).SequenceEqual(basicNames),
+                "默认出口应只增加选档、快照和展示机会三个点位.");
         }
 
         /// <summary>在相同的单元配置下组合三种国家输入与两种广告格式, 校验决策协议全字段和缺失值.</summary>
@@ -99,7 +100,10 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
                     // 同一轮先采用目标再收到库存结果, 只能投递一条决策. 价格、档号和布尔值分别核对类型.
                     tracker.Track(AdEventType.DecisionSelected, format, data);
                     tracker.Track(AdEventType.DecisionResolved, format, data);
-                    var decision = rows.Single();
+                    var decision = rows.Single(entry => entry.Name == "ls_ad_decision");
+                    var snapshot = rows.Single(entry => entry.Name == "ls_ad_snapshot").Data;
+                    TestAssert.That(Equals(snapshot["decision_id"], data.DecisionId) && Equals(snapshot["input_status"], "unavailable"),
+                        "无输入的外部事件应保留决策键并标明快照不可用.");
                     var row = decision.Data;
                     TestAssert.That(decision.Name == "ls_ad_decision" && row.Count == 24
                         && Equals(row["decision_country"], country ?? "UNKNOWN") && Equals(row["ad_format"], format.ToString())
@@ -122,7 +126,11 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
 
             // 冷启动没有可用历史, 无穷值和过长字符串也只省略对应字段, 保留合法零值.
             var cold = new List<IReadOnlyDictionary<string, object>>();
-            var stream = new AdTracker(FirebaseEventSink.CreateMax((_, row) => cold.Add(row)));
+            var stream = new AdTracker(FirebaseEventSink.CreateMax((name, row) =>
+            {
+                if (name == "ls_ad_decision")
+                    cold.Add(row);
+            }));
             stream.Track(AdEventType.DecisionSelected, AdFormat.INTER, new AdEventData
             {
                 DecisionId = stream.NewDecisionId(),
@@ -273,7 +281,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
             }
         }
 
-        /// <summary>只配置插屏基准单元, 验证 SDK 自动投递全部六个点位且只计收一次.</summary>
+        /// <summary>只配置插屏基准单元, 验证 SDK 自动投递全部七个点位且只计收一次.</summary>
         internal static void DirectRevenue()
         {
             // 先触发无库存, 再成功加载并展示同一条插屏.
@@ -312,8 +320,9 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
             // 首次请求被拒, 第二次确认展示并关闭一次. 关闭后自然换轮, 自动产生第二条决策.
             var opportunities = rows.Where(row => row.Name == "ls_ad_opportunity").Select(row => row.Data).ToArray();
             TestAssert.That(rows.Select(row => row.Name).ToHashSet().SetEquals(
-                    ["ls_ad_decision", "ls_ad_request", "ls_ad_load", "ls_ad_opportunity", "ls_fail_display", "ad_impression"])
+                    ["ls_ad_decision", "ls_ad_snapshot", "ls_ad_request", "ls_ad_load", "ls_ad_opportunity", "ls_fail_display", "ad_impression"])
                 && rows.Count(row => row.Name == "ls_ad_decision") == 2
+                && rows.Count(row => row.Name == "ls_ad_snapshot" && Equals(row.Data["input_status"], "skipped")) == 2
                 && opportunities.Select(row => (string)row["show_status"]).SequenceEqual(
                     ["requested", "rejected", "requested", "submitted", "displayed", "closed"]),
                 "默认单一出口未完整记录两次展示机会和下一轮选档.");
@@ -376,7 +385,8 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
                 }
                 var actual = requests[2]["ad_unique_id"];
                 var loaded = rows.Single(row => row.Name == "ls_ad_load" && Equals(row.Data["ad_unique_id"], actual)).Data;
-                TestAssert.That(rows.Count == 6 && rows.Count(row => row.Name == "ls_ad_decision") == 1
+                TestAssert.That(rows.Count == 7 && rows.Count(row => row.Name == "ls_ad_decision") == 1
+                    && rows.Count(row => row.Name == "ls_ad_snapshot") == 1
                     && Equals(loaded["load_duration_ms"], 0L) && Equals(loaded["network_responses"], "03:1:0:")
                     && Equals(loaded["ad_source"], "Meta") && Equals(loaded["value"], 0d), "成功响应、估值或归属错误.");
 
@@ -423,7 +433,8 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
             var loads = rows.Where(row => row.Name == "ls_ad_load").ToArray();
             // 两次退避后分别重新发单, 父键仅指向紧邻的失败请求. 等待退避的时间不算加载耗时.
             var attempts = rows.Where(row => row.Name == "ls_ad_request").Select(row => row.Data).ToArray();
-            TestAssert.That(attempts.Length == 3 && !attempts[0].ContainsKey("parent_load_id")
+            TestAssert.That(attempts.Length == 3 && rows.Count(row => row.Name == "ls_ad_snapshot") == 1
+                && !attempts[0].ContainsKey("parent_load_id")
                 && Equals(attempts[1]["parent_load_id"], attempts[0]["ad_unique_id"])
                 && Equals(attempts[2]["parent_load_id"], attempts[1]["ad_unique_id"])
                 && Equals(attempts[2]["load_reason"], "Retry")

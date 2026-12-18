@@ -2,40 +2,37 @@
 
 历史价格样本按一次 Android 插屏或激励的有效美元展示生成。新版 SDK 的决策明细按 `DecisionId` 关联。[训练与推理特征对照](../Docs/Analyzes/PixelAntsColony-数据维度对齐.md) · [上报点位与本地数据](../Docs/Analyzes/广告埋点对接.md)
 
-## SDK 决策明细与广告点位
+## 从 BigQuery 读取 SDK 决策
 
-[decision_details.py](Dataset/decision_details.py) 读取 SDK 本地分卷或授权训练接收器导出的首版 JSONL。每行 `SchemaVersion` 必须为整数 `1`。`DecisionSelected` 的 `Data` 必须包含 `PredictionInput` 和 `Adopted` 两个键，未采样时值为 `null`。版本或结构不匹配时，读取器报告对应文件和行号。
+在 Firebase 项目中把 Google Analytics 关联到 BigQuery，确认所选导出包含七个广告点位。SDK 默认自动发送，设备上的统计 JSON 和调试 JSONL 留在本地。使用下方[环境与凭据](#单日运行)，在仓库根目录运行命令。
 
-把已展开的广告点位放在 `points.jsonl`，每行一个 JSON 对象，保留 `decision_id`、`load_decision_id`、`ad_format` 和所需的原始参数。以下示例从仓库根目录读取 `Training/Data/Details` 中的文件。
+```powershell
+# 默认只预估扫描量, 日期举例, 实际使用新版 SDK 的投放日期.
+python Training/Dataset/decisions.py --start 20261213 --end 20261214 --through 20261215
 
-```python
-import json
-from pathlib import Path
-from Training.Dataset.decision_details import decision_index, link_points, read_events
-
-# 按完整 EventId 去重, 只使用正式采用事件建立两个时点的索引.
-folder = Path('Training/Data/Details')
-decisions = decision_index(read_events(sorted(folder.glob('ads-*.jsonl'))))
-
-# 按两个决策 ID 分别关联, 未采到明细的点位仍计入总行数.
-with (folder / 'points.jsonl').open(encoding='utf-8-sig') as stream:
-    points = (json.loads(line) for line in stream if line.strip())
-    total = 0
-    matched = 0
-    for row in link_points(points, decisions):
-        total += 1
-        matched += row['decision_detail'] is not None
-    print(total, matched)
+# 读取决策日与随访日, 按运行分批生成决策明细.
+python Training/Dataset/decisions.py --start 20261213 --end 20261214 --through 20261215 --run
 ```
 
-| 字段 | 训练端含义 |
-| --- | --- |
-| `decision_detail`、`load_detail` | 当前决策和库存发单决策。ID 未采集或明细缺失时返回 `None`，跨轮时两份可以不同 |
-| `features` | 取 `Data.PredictionInput.ModelInput` 的 19 项输入，名称和顺序与 [features.yaml](Config/features.yaml) 一致。缺历史价格为空，真实 0 保留，跳过推理或未采集预测前快照时整组为 `None` |
-| `prediction_input`、`adopted` | 分别读取 `Data.PredictionInput` 和 `Data.Adopted`。两次观察各有自己的 `ThroughSequence`，采用时的库存可能已变化 |
-| `summary` | 决策摘要。客户端地区为 `DecisionCountry`，平台导出的 `geo.country` 另存为点位的 `geo_country` |
+- [入口](Dataset/decisions.py) 使用 [dataset.yaml](Config/dataset.yaml) 的数据集、位置、平台、格式及 `max_gib`。省略日期时只取 `target_date`。`--start` 至 `--end` 为闭区间，`--through` 可向后延长以接收跨日回调，默认等于 `--end`。日期按 GA 属性日计算。
+- [查询](Dataset/decisions.sql) 默认读取项目的 `events_intraday_YYYYMMDD`。日导出用 `--source daily` 读取 `events_YYYYMMDD`。一次选一种表源。`--run` 才检查所需日表并执行带服务端计费上限的查询。缺表、超限或解码失败时保留上次有效文件。
+- 查询在云端对 `stream_id + user_pseudo_id` 加批内随机盐生成 `user_key`，排除缺失安装键和可识别的测试安装。按安装与 SDK 运行分组，跨日取数在同一批完成。仅在同一批内使用 `user_key` 关联安装。
+- 输出为 `Training/Data/Decisions/<intraday或daily>/<起始日>-<决策截止日>-<随访截止日>/decisions.parquet`。命令行显示决策总数、同键快照数、匹配率及缺失数。匹配率分母是已收到的正式决策，包含跳过推理的样本。按地区与格式核对见[点位文档](../Docs/Analyzes/广告埋点对接.md#渠道响应编码-v1)。
 
-`read_events` 对相同 `EventId`、内容一致的重传只保留第一条。遇到残行或同键冲突时报告文件和行号。`decision_index` 校验决策唯一性、截止序号、特征字段和广告格式。`link_points` 保留传入点位的粒度，按机会汇总时另用 `show_id`，收入按 `revenue_id` 去重。[采集协议和时序](../Docs/Analyzes/广告埋点对接.md)
+[关联逻辑](Dataset/decision_details.py) 按完整键去重，同键业务内容冲突时报告错误。每个 `decision_id` 一行，保留没有快照、加载、展示或收益的决策。可用 `pyarrow.parquet.read_table` 读取嵌套字段。
+
+| Parquet 字段 | 含义 |
+| --- | --- |
+| `user_key`、`decision_id`、`event_date`、`event_timestamp`、`app_version`、`geo_country` | 批内安装键、决策键、GA 日期及微秒时间、应用版本和平台观测地区 |
+| `summary` | `ls_ad_decision` 的选档摘要，含实际输入地区 `decision_country`、广告格式、开始时间、目标和策略信息 |
+| `snapshot` | 同键 `ls_ad_snapshot`。[解码器](Dataset/decision_snapshot.py) 校验整数 `snapshot_version=1`、`through_sequence`、输入状态和紧凑字段。快照未到时整个字段为空 |
+| `snapshot.features` | 按 [features.yaml](Config/features.yaml) 顺序恢复 19 项实际输入，国家和格式来自摘要，其余来自快照。状态 `ready` 或 `no_statistics` 才有输入，关闭统计时历史为空。真实零值保留 |
+| `snapshot.inventory_before`、`snapshot.inventory_adopted`、`snapshot.recent_shows` | 预测前和采用时库存分开，近期三次确认展示保留待结算位置。仅预测前可见的值能用于当时的输入 |
+| `loads[]` | 原发单决策下按 `ad_unique_id` 归并的 `request` 和可空的 `result`。每次真实重试独立保留 |
+| `opportunities[]` | 展示决策下每个 `show_id` 一项。`stages` 按 `event_id` 去重排序，`failure` 是可选的展示失败，`inventory_load` 通过实际加载 ID 追溯，`load_decision_id` 保留原发单决策 |
+| `opportunities[].revenues[]` | `ad_impression` 按 `revenue_id` 去重，仅保留有效美元实收。空数组代表窗口内未观察到可归属收入，实收为零则有一条 `value=0` 记录 |
+
+本阶段输出关联明细。收益观察窗口、标签与模型训练见[任务 14–17](../Docs/Analyzes/插屏主动上探V1任务表.md)。以下命令用于历史单次展示的 `target_ecpm` 分析。
 
 ## 30 天对照
 

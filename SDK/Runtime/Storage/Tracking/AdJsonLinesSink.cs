@@ -5,7 +5,6 @@ using System.IO;
 using System.Linq;
 using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
-using System.Text;
 using System.Threading;
 using LSFramework.Ads.Tracking.Events;
 using LSFramework.Ads.Utils.Logging;
@@ -31,7 +30,7 @@ namespace LSFramework.Ads.Storage.Tracking
         [DataContract]
         private sealed class Row
         {
-            [DataMember] public int SchemaVersion = AdEvent.SchemaVersion; // 与训练出口共用同一版本.
+            [DataMember] public int SchemaVersion = AdEvent.SchemaVersion; // 本地调试文件版本.
             [DataMember] public string SessionId; // 运行周期.
             [DataMember] public string EventId; // 跨输出端去重键.
             [DataMember] public long Sequence; // 同毫秒事件排序.
@@ -52,21 +51,6 @@ namespace LSFramework.Ads.Storage.Tracking
                 Format = item.Format.ToString();
                 Data = item.Data;
             }
-        }
-
-        /// <summary>按本地文件的相同版本编码一条训练明细, 供接收端直接复用, 不访问磁盘.</summary>
-        /// <param name="item">训练接收器收到的原始只读事件, 重传沿用原事件.</param>
-        /// <returns>一条不带换行符的 JSON 记录.</returns>
-        public static string Serialize(AdEvent item)
-        {
-            if (item == null)
-                throw new ArgumentNullException(nameof(item));
-
-            // 每个调用独立创建序列化器, 不与本地写盘线程共享缓冲.
-            using var stream = new MemoryStream();
-            var serializer = new DataContractJsonSerializer(typeof(Row));
-            serializer.WriteObject(stream, new Row(item));
-            return Encoding.UTF8.GetString(stream.GetBuffer(), 0, (int)stream.Length);
         }
 
         /// <summary>创建本地记录器, 首次写入时创建目录.</summary>

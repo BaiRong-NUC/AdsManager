@@ -4,7 +4,7 @@
 
 | 要查什么 | 文档 |
 | --- | --- |
-| 六个上报点位、手机存档、训练明细及关联 ID | [广告埋点对接与本地数据](广告埋点对接.md) |
+| 七个上报点位、手机存档、BigQuery 决策取数及关联 ID | [广告埋点对接与本地数据](广告埋点对接.md) |
 | 19 项输入分别由谁提供、如何计算 | [训练与推理特征对照](PixelAntsColony-数据维度对齐.md) |
 | 常规选档、美国插屏上探、失败退档及训练标签 | [MAX 变现策略与上探 V1](AppLovin-MAX-广告变现策略总结.md) |
 | 当前进度、下一项开发任务、验收用例 | [SDK 改造任务表](插屏主动上探V1任务表.md) |
@@ -42,20 +42,20 @@ flowchart TD
     Check -->|是，恢复历史| Features
     Check -->|否，从空历史开始| Features
     Features -->|历史快照| Next[下一轮 Decision]
-    Next -->|明细订阅时附带实际 19 项输入和三笔展示| Tracking
-    Tracking -->|可选明细| Local[Storage · JSONL v1]
-    Tracking -->|TrainingSink 授权入队| Queue[训练明细队列]
-    Queue -->|后台复核授权| Training[宿主训练接收器]
-    Training -->|导出 v1 明细| Join[Training · 按决策 ID 关联]
-    Local -->|本地核对 v1 分卷| Join
+    Next -->|复用实际 19 项输入和三次展示| Tracking
+    Flow -->|预测前与采用时的库存| Tracking
+    Tracking -->|可选调试明细| Local[Storage · JSONL v1]
     Tracking -->|默认广告出口| Mapping[FirebaseEventSink]
     Mapping -->|加载请求、加载结果、展示失败与收益| Reporter[FirebaseReporter.LogEvent]
-    Mapping -->|自动映射决策与机会| Strategy[FirebaseStrategyEventSink]
+    Mapping -->|自动映射策略点位| Strategy[FirebaseStrategyEventSink]
     Strategy -->|ls_ad_decision 与 ls_ad_opportunity| Reporter
+    Strategy -->|同键快照| Encode[FirebaseSnapshotEncoder]
+    Encode -->|ls_ad_snapshot| Reporter
     Game[游戏] -->|主动业务事件| Reporter
     Reporter -->|授权通过| Firebase[Firebase Analytics]
     Firebase -->|配置导出后| BQ[BigQuery]
-    BQ -->|展开广告点位| Join
+    BQ -->|按运行返回七个点位| Join[Training · 按决策 ID 关联]
+    Join -->|每个正式决策一行| Dataset[decisions.parquet]
 ```
 
 **每种格式每轮最多预测一次。** 宿主提供 8 项，Flow 提供广告格式，Decision 从 `IAdStatisticsReader` 读取同格式历史并计算 10 项特征。模型输出下一次同格式展示的预期 eCPM。未注入模型时只准备基准。正常关闭后读取新的内存快照，无需查询 BigQuery 或扫描 JSONL。Utils 为各模块提供日志与调度。
@@ -71,6 +71,7 @@ flowchart TD
 | [Tracking](../Layers/Tracking.md) | 决策、加载、展示和收益 | 带关联 ID 的事件，分发给已配置的接收器 |
 | [Platform](../Layers/Ads.md) | 加载与展示请求 | MAX 结果、奖励与收益回调 |
 | [Storage](../Layers/Runtime.md) | 统计摘要、可选事件明细 | 本地 JSON 与 JSONL |
+| [Training](../../Training/README.md) | Firebase 的 BigQuery 导出表 | 按决策关联的 Parquet、快照匹配率 |
 | [Utils](../Layers/Utils.md) | 调度与日志调用 | 主线程投递、取消与统一日志 |
 
 接入见[游戏业务](../Layers/Game.md)和[统一入口](../Layers/Host.md)。[接口索引](../Layers/Contracts.md)按使用方列出契约。
@@ -116,6 +117,6 @@ sequenceDiagram
 | `Contracts` | `AdFormat` 在根命名空间，展示上下文在 `Flow.Show`，加载上下文和结果在 `Inventory.Loading`，平台接口在 `Platform.Contracts` |
 | `Statistics` 和存储接口 | 统计读取在 `Decision.Features`，存储在 `Storage.Statistics`，首版格式见[本地统计存档 v1](../Layers/Decision.md) |
 | `IAdEventSink` 和 Firebase 适配 | `Tracking` 和 `Tracking.Firebase`，移除单参数构造，默认自动注册 |
-| 原玩家、环境与候选样本 | 游戏输入改用 [AdsConfig.ModelContext](../Layers/Decision.md)，本地与训练接收器共用 [JSONL v1](../Layers/Tracking.md)。训练端分别读取 `PredictionInput` 和 `Adopted` |
+| 原玩家、环境与候选样本 | 游戏输入改用 [AdsConfig.ModelContext](../Layers/Decision.md)。[训练端](../../Training/Dataset/decisions.py) 读取同键决策和快照，按两段库存区分预测前与采用时。[JSONL v1](../Layers/Tracking.md) 供本地核对 |
 
 [原分层文档](../Old/广告SDK代码分层.md)仅供回查历史方案。

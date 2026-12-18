@@ -15,11 +15,11 @@
 | `TryShowRewarded(placement, onReward, onClose)` | 平台 Show 调用正常返回 | 仅在 onReward 发奖 |
 | `TryShowInterstitial(placement, onClose)` | 同上 | 请求被拒时可同步调用 onClose |
 
-回到前台复核库存，失焦时 `FlushTracking()` 请求保存。退出时取消任务、释放平台订阅、关闭本地接收器并限时排空训练队列。外部 `Sink` 和 `TrainingSink` 实例由游戏管理。
+回到前台复核库存，失焦时 `FlushTracking()` 请求保存。退出时取消任务、释放平台订阅、关闭本地接收器。外部 `Sink` 实例由游戏管理。
 
-## 订阅训练明细
+## 选档快照
 
-初始化前把 `IAdDecisionSnapshotSink` 实例赋给 `config.Tracking.TrainingSink`。SDK 为训练明细创建独立队列，默认六个广告点位仍自动发送。开启后 `Tracking.CanSend` 也在后台调用，授权判断使用线程安全的内存状态。[接入代码](../../SDK/README.md#训练明细) · [交付流程](Runtime.md)
+默认出口在首轮选档前绑定。每次正式采用目标时，SDK 用同一个 `decision_id` 发送 `ls_ad_decision` 与 `ls_ad_snapshot`。`Tracking.EnableStrategyEvents=false` 会同时关闭这两项和 `ls_ad_opportunity`。`LocalFiles` 单独控制 JSONL 调试文件，训练端直接读取 Firebase 的 BigQuery 导出。[接入说明](../../SDK/README.md#决策快照与本地调试) · [交付流程](Runtime.md)
 
 ## 只保留一个收入入口
 
@@ -27,4 +27,4 @@
 
 默认由 [AdTrackingOptions](../../SDK/Runtime/Tracking/AdTrackingOptions.cs) 自动绑定 `FirebaseEventSink.CreateMax`，无需宏或手动注册。游戏仍须检查第三方自动采集和旧游戏回调是否覆盖同一笔收益。使用 SDK 直报时移除重复来源，不能依赖同名事件自动合并。
 
-如需动态授权，在初始化前设置 `config.Tracking.CanSend = () => firebaseReady && consentGranted`，未放行的事件不补发。默认六个广告点位由 SDK 触发。若保留原游戏收入入口，则设置 `config.Tracking.Sink = new FirebaseEventSink(log, impression)` 替换默认出口。`log` 自动接收其余五个事件，`impression` 在原收益事件发送前合并字段。自定义出口自行检查授权。详见[埋点协议](../Analyzes/广告埋点对接.md)。
+如需动态授权，在初始化前设置 `config.Tracking.CanSend = () => firebaseReady && consentGranted`，未放行的事件不补发。默认七个广告点位由 SDK 触发。若保留原游戏收入入口，则设置 `config.Tracking.Sink = new FirebaseEventSink(log, impression)` 替换默认出口。`log` 自动接收其余六个事件，`impression` 在原收益事件发送前合并字段。自定义出口自行检查授权。详见[埋点协议](../Analyzes/广告埋点对接.md)。

@@ -12,7 +12,8 @@
 | [IAdRequestLoader](../../SDK/Runtime/Platform/Contracts/IAdRequestLoader.cs) | Inventory → 支持原请求 ID 的平台 | 额外传 `loadId`，成功和失败均须原样回传 |
 | [IAdPresenter](../../SDK/Runtime/Platform/Contracts/IAdPresenter.cs) | Flow → 广告平台 | 已绑定的 `AdShowSession` → 原会话接收展示、奖励、关闭、失败和收益 |
 | [IAdEventSink](../../SDK/Runtime/Tracking/IAdEventSink.cs) | Tracking → 各接收器 | `Track(AdEvent)`，不改变广告处理结果 |
-| [IAdDecisionSnapshotSink](../../SDK/Runtime/Tracking/IAdEventSink.cs) | Tracking → 本地 JSONL 或显式订阅者 | 接收同一批生命周期事件，决策附带两次候选观察。通过 `Tracking.TrainingSink` 绑定时由 SDK 检查授权并后台交付 |
+| [IAdDecisionSnapshotSink](../../SDK/Runtime/Tracking/IAdEventSink.cs) | Tracking → 本地 JSONL 或显式订阅者 | 接收同一批生命周期事件，决策附带两次完整候选观察，含可选底价和库存来源 |
+| [ICompactSnapshotSink](../../SDK/Runtime/Tracking/IAdEventSink.cs) | Tracking → 内部策略点位映射 | 订阅同一份模型输入和两段库存状态。开关在初始化时确定，Firebase 发送授权逐条判断 |
 | [IAdStatisticsReader](../../SDK/Runtime/Decision/Features/IAdStatisticsReader.cs) | Decision 或游戏 → Decision/Features | 格式 → 统计快照 |
 | [IAdStatisticsStore](../../SDK/Runtime/Storage/Statistics/IAdStatisticsStore.cs) | Decision/Features → Storage | 按格式恢复和保存统计摘要 |
 

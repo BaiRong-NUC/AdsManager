@@ -22,11 +22,16 @@ def config(name):
     return yaml.safe_load((ROOT / 'Config' / f'{name}.yaml').read_text(encoding='utf-8'))
 
 
-def prepare(settings):
-    """校验单日范围并拼接只读查询, 返回 SQL 与带类型参数."""
-    dataset = settings['dataset']
+def dataset_name(dataset):
+    """校验不能绑定为查询参数的数据集路径, 返回允许用于表名的原值."""
     if not re.fullmatch(r'[a-z][a-z0-9-]+\.[A-Za-z0-9_]+', dataset):
         raise ValueError('数据集名称不合法.')
+    return dataset
+
+
+def prepare(settings):
+    """校验单日范围并拼接只读查询, 返回 SQL 与带类型参数."""
+    dataset = dataset_name(settings['dataset'])
     target = datetime.strptime(settings['target_date'], '%Y%m%d')
     days = settings['history_days']
     if days < 6 or settings['max_gib'] <= 0 or settings['preview_rows'] <= 0:

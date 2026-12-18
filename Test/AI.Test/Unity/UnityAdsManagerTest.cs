@@ -1,10 +1,7 @@
 using System;
 using System.Collections.Generic;
-using System.Collections.Concurrent;
 using System.Linq;
-using System.Runtime.CompilerServices;
 using System.Threading;
-using System.Threading.Tasks;
 using LSFramework.Ads.Flow.Show;
 using LSFramework.Ads.Decision.Data;
 using LSFramework.Ads.Tests.AI.Test.Tracking;
@@ -32,25 +29,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
                 Action reward = () => rewards++;
                 TestAssert.That(!AdsManager.TryShowRewarded("revive", reward, close) && closes == 1, "未初始化应结束点击.");
                 var sink = new RecordingAdEventSink();
-                // 阻塞训练接收器的第一条写入, 验证普通接收器和游戏流程仍能继续推进.
-                var mainThread = Environment.CurrentManagedThreadId;
-                var delivered = new ConcurrentQueue<AdEvent>();
-                var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-                var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-                var authorized = new StrongBox<bool>(true);
-                var training = new RecordingAdEventSink();
-                training.OnTrack = item =>
-                {
-                    delivered.Enqueue(item);
-                    if (item.Sequence != 1)
-                        return;
-
-                    // 首条失败后仍需交付新授权的后续事件, 原队列内被撤销授权的记录必须丢弃.
-                    if (Environment.CurrentManagedThreadId != mainThread)
-                        entered.SetResult();
-                    release.Task.Wait(TimeSpan.FromSeconds(5));
-                    throw new InvalidOperationException("模拟训练接收器写入失败.");
-                };
+                // 用本地接收器替换广告出口, 仍由统一入口绑定模型及两种格式的统计.
                 var config = new AdsConfig(
                     rewardedIds: new[] { "test-fallback", "test-target" },
                     interstitialIds: new[] { "inter-base" });
@@ -62,10 +41,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
                 TestAssert.That(config.Tracking.LocalStatistics && config.LowerOnLoadFailure, "统一入口应默认启用历史和退档.");
                 config.Tracking.StatisticsStore = store;
                 config.Tracking.Sink = sink;
-                config.Tracking.TrainingSink = training;
-                config.Tracking.CanSend = () => Volatile.Read(ref authorized.Value);
                 TestAssert.That(AdsManager.Init(config) && AdsManager.Init(config), "重复初始化应复用已启动的宿主.");
-                TestAssert.That(entered.Task.Wait(TimeSpan.FromSeconds(3)), "训练明细未独立在后台交付.");
                 AdsManager.UpdateGameContext(new AdShowContext { UnitId = "first" });
                 TestAssert.That(context.PendingCount == 3, "宿主首轮应安排两个激励单元及一个插屏单元.");
                 TestAssert.That(sink.Events[0].EventType == AdEventType.DecisionSelected
@@ -73,12 +49,8 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
                     && sink.Events[0].Data.PredictionInput?.Context?.ActiveDays7D == 4
                     && sink.Events[0].Data.PredictionInput?.ModelVersion == "test-model", "宿主漏记首轮输入、版本或模拟流量标记.");
                 TestAssert.That(!AdsManager.TryPreloadRewarded(), "首轮在途应合并重复预加载.");
-                // 在首条仍写入时撤销授权并点击, 恢复后只允许新产生的回调进入训练接收器.
-                Volatile.Write(ref authorized.Value, false);
+                // 模拟平台尚未返回, 此次点击应结束且不消耗后续加载的库存.
                 TestAssert.That(!AdsManager.TryShowRewarded("revive", reward, close) && closes == 2, "尚未就绪应立即结束点击.");
-                var deniedThrough = sink.Events.Last().Sequence;
-                Volatile.Write(ref authorized.Value, true);
-                release.SetResult();
 
                 // 按入队顺序投递激励基准、激励最高档和插屏基准档的加载结果, 再展示已就绪的激励.
                 context.Advance();
@@ -118,11 +90,9 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
                     sink.Events.Count(item => item.EventType == AdEventType.RewardReceived) == 2,
                     "宿主应独立保存本地统计并保留被拦截的机会.");
 
-                // 核对后台恢复后事件顺序、共享 ID、重复初始化和授权边界. 失败的第一条没有自动重试.
-                var expected = sink.Events.Where(item => item.Sequence == 1 || item.Sequence > deniedThrough).ToArray();
-                TestAssert.That(SpinWait.SpinUntil(() => delivered.Count >= expected.Length, 3000)
-                    && delivered.SequenceEqual(expected) && expected[0].Data.PredictionInput.ModelInput.ActiveDays7D == 4,
-                    "授权撤销后补发了积压明细、重复绑定或训练失败阻断后续事件.");
+                // 两次初始化仍共享一条事件序列, 详细接收器能取得真实输入.
+                TestAssert.That(sink.Events.Select(item => item.EventId).Distinct().Count() == sink.Events.Count
+                    && sink.Events[0].Data.PredictionInput?.ModelInput?.ActiveDays7D == 4, "重复绑定或遗漏首轮输入.");
             }
             finally
             {

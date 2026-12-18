@@ -1,6 +1,6 @@
 # Pixel Ants Colony 训练与推理特征对照
 
-**当前模型共 19 项输入。** 游戏通过 `AdsConfig.ModelContext` 提供 8 项，Flow 提供格式，SDK 从同格式历史计算 10 项。核对一次实际预测时读 `DecisionSelected.Data.PredictionInput.ModelInput`。[上报点位与本地存档](广告埋点对接.md) · [训练字段配置](../../Training/Config/features.yaml)
+**当前模型共 19 项输入。** 游戏通过 `AdsConfig.ModelContext` 提供 8 项，Flow 提供格式，SDK 从同格式历史计算 10 项。训练端从 BigQuery 按 `decision_id` 关联两个点位，`ls_ad_decision` 提供 `decision_country` 和 `ad_format`，`ls_ad_snapshot` 提供其余 17 个同名字段。调试时用本地 `DecisionSelected.Data.PredictionInput.ModelInput` 核对。[上报点位与本地存档](广告埋点对接.md) · [训练字段配置](../../Training/Config/features.yaml)
 
 ## 固定数据（5 项）
 
@@ -37,7 +37,8 @@
 
 ## 样本核对
 
-- **时点**　推理前读取一次宿主。按 `SessionId` 和 `ThroughSequence` 还原可见范围，`Adopted` 仅用于核对采用时的候选。历史 SQL 用展示时间近似，排除同微秒及以后记录。
+- **时点**　预测前读取一次宿主。`through_sequence` 对应本地 `PredictionInput.ThroughSequence`。训练读取 `snapshot.features`，`inventory_before` 记录当时库存，`inventory_adopted` 只用于核对采用时的变化。历史 SQL 用展示时间近似，排除同微秒及以后记录。
+- **匹配**　快照缺失时 `snapshot` 为空。只有 `input_status` 为 `ready` 或 `no_statistics` 时才恢复输入。快照和摘要同名的历史价格取快照值。`recent_shows` 中保留的待结算位置与价格序列分别解析。
 - **缺失**　未知数值留空，未知地区为 `UNKNOWN`，真实零值保留。关闭本地统计时十项广告特征为空。`platform`、`traffic_source`、安装标识、版本和时间用于核对。
 - **标签**　历史价格模型的 `target_ecpm` 为当次有效美元收入 × 1000。主动上探拟训练的 `revenue_per_decision_usd` 为一次决策的美元实收，含基准兜底。[策略和观察窗口](AppLovin-MAX-广告变现策略总结.md#训练与发布)
 
@@ -55,4 +56,4 @@
 
 </details>
 
-[SDK 输入定义](../../SDK/Runtime/Decision/Data/AdTierModelInput.cs) · [训练端读取器](../../Training/Dataset/decision_details.py) · [历史推理表](../Old/PixelAntsColony-推理特征值.docx) · [历史训练表](../Old/PixelAntsColony-训练特征值.docx)
+[SDK 输入定义](../../SDK/Runtime/Decision/Data/AdTierModelInput.cs) · [BigQuery 入口](../../Training/Dataset/decisions.py) · [快照解码](../../Training/Dataset/decision_snapshot.py) · [历史推理表](../Old/PixelAntsColony-推理特征值.docx) · [历史训练表](../Old/PixelAntsColony-训练特征值.docx)

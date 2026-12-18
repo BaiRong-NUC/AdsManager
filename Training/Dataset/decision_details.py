@@ -1,133 +1,161 @@
-"""读取 SDK 的 JSONL 明细, 按事件去重并为广告点位关联决策快照."""
+"""按一次 SDK 运行还原 BigQuery 的七个点位, 以正式决策为主表关联实际加载和展示."""
 
-import hashlib
-import json
-from pathlib import Path
+import math
+import re
+from collections import defaultdict
+
+if __package__:
+    from .decision_snapshot import decode_snapshot
+else:
+    from decision_snapshot import decode_snapshot
 
 
-# 与 SDK 的 AdEvent.SchemaVersion 对齐, 本地分卷和授权训练接收器共用同一份协议.
-SCHEMA_VERSION = 1
-
-# 仅声明实际模型输入与训练表的字段对应关系. 采用时的库存和后续收益始终在特征之外.
-MODEL_FIELDS = {
-    'Country': 'country',
-    'DeviceBrand': 'device_brand',
-    'OsVersion': 'os_version',
-    'Language': 'language',
-    'Format': 'ad_format',
-    'InstallDays': 'install_days',
-    'ActiveDays7D': 'active_days_7d',
-    'SessionSeconds': 'session_duration',
-    'TodayPlayTime': 'play_time_today',
-    'LastEcpm': 'ecpm_lag_1',
-    'SecondEcpm': 'ecpm_lag_2',
-    'ThirdEcpm': 'ecpm_lag_3',
-    'MeanLast3Ecpm': 'ecpm_mean_3',
-    'MeanLast10Ecpm': 'ecpm_mean_10',
-    'StdLast10Ecpm': 'ecpm_std_10',
-    'SecondsSinceLast': 'seconds_since_last_ad',
-    'SessionAdCount': 'session_ad_count',
-    'TodayAdCount': 'today_ad_count',
-    'HistoryAdCount': 'history_ad_count',
+# 一个事件只选用自己的业务键. 加载请求与终态、决策与快照即使同键也各自保留.
+KEYS = {
+    'ls_ad_decision': 'decision_id', 'ls_ad_snapshot': 'decision_id',
+    'ls_ad_request': 'ad_unique_id', 'ls_ad_load': 'ad_unique_id',
+    'ls_ad_opportunity': 'event_id', 'ls_fail_display': 'show_id', 'ad_impression': 'revenue_id',
 }
-FORMATS = {0: 'INTER', 1: 'REWARDED', 2: 'APPOPEN'}
 
 
-def _validate_record(row, location):
-    """校验单条首版明细的版本和事件结构, 异常时用文件行号或事件 ID 定位."""
-    # JSON 的布尔值和小数也可能与整数 1 相等, 版本只接受整数.
-    version = row.get('SchemaVersion') if isinstance(row, dict) else None
-    if type(version) is not int or version != SCHEMA_VERSION:
-        raise ValueError(f'{location} 需要整数 SchemaVersion={SCHEMA_VERSION}, 实际为 {version!r}.')
-    event_id = row.get('EventId')
-    data = row.get('Data')
-    if not isinstance(event_id, str) or not event_id.strip() or not isinstance(data, dict):
-        raise ValueError(f'{location} 缺少有效 EventId 或 Data.')
-
-    # 两个时点必须有各自的键. 未采样时 SDK 显式写入 null, 与结构缺失分开处理.
-    if row.get('EventType') == 'DecisionSelected' and not {'PredictionInput', 'Adopted'} <= data.keys():
-        raise ValueError(f'{location} 的正式决策缺少 PredictionInput 或 Adopted 字段.')
-
-
-def read_events(paths):
-    """按传入文件和行顺序返回唯一事件. 相同 ID 内容冲突或残行时报告文件和行号."""
-    seen = {}
-    for path in paths:
-        with Path(path).open(encoding='utf-8-sig') as stream:
-            for number, line in enumerate(stream, 1):
-                if not line.strip():
-                    continue
-
-                # 先校验本行协议, 再按完整事件 ID 核对重复交付.
-                location = f'{path} 第 {number} 行'
-                try:
-                    row = json.loads(line)
-                except json.JSONDecodeError as error:
-                    raise ValueError(f'{location} 的明细 JSON 不完整.') from error
-                _validate_record(row, location)
-                event_id = row['EventId']
-
-                # 本地和训练接收器可能交付同一事件, 字段顺序变化仍视作一次. 冲突记录禁止静默覆盖.
-                canonical = json.dumps(row, sort_keys=True, separators=(',', ':'), allow_nan=False)
-                digest = hashlib.sha256(canonical.encode()).digest()
-                if event_id in seen:
-                    if seen[event_id] != digest:
-                        raise ValueError(f'{location} 与已有 EventId={event_id} 的内容冲突.')
-                    continue
-                seen[event_id] = digest
-                yield row
+def parameters(event):
+    """把一条 GA4 事件的参数数组还原为标量字典, 真实零和未设置的值分开处理."""
+    result = {}
+    for param in event['event_params']:
+        key = param['key']
+        value = param['value']
+        # Firebase 分别写入字符串、整数和浮点字段. 一条事件的同名参数不能相互覆盖.
+        values = [value.get(kind) for kind in ('string_value', 'int_value', 'double_value', 'float_value')
+                  if value.get(kind) is not None]
+        if len(values) > 1 or key in result:
+            raise ValueError(f'{event["event_name"]} 的 {key} 参数存在歧义.')
+        if values:
+            result[key] = values[0]
+    return result
 
 
-def decision_index(events):
-    """将去重后的正式采用事件按 DecisionId 建索引, 保留两个时点和可选的原始模型特征."""
-    decisions = {}
-    for row in events:
-        # 仅正式采用产生一份决策. 加载反馈和库存复用事件不可覆盖原快照.
-        if row['EventType'] != 'DecisionSelected':
+def index_events(events):
+    """按各自的协议键消除重传, 保留首次导出的时间、地区和版本供核对."""
+    indexed = {name: {} for name in KEYS}
+    for event in events:
+        name = event['event_name']
+        data = parameters(event)
+        key = data.get(KEYS[name])
+        # 原游戏的 ad_impression 可能与新 SDK 同时出现在查询范围, 只有 SDK 收益有唯一计收键.
+        if not isinstance(key, str) or not key.strip():
+            if name == 'ad_impression':
+                continue
+            raise ValueError(f'{name} 缺少 {KEYS[name]}.')
+
+        # 同键的业务内容必须一致. 重传的导出时间、参数顺序或平台观测地区可以不同.
+        previous = indexed[name].get(key)
+        if previous is not None:
+            if previous['data'] != data:
+                raise ValueError(f'{name} 同键内容冲突, {KEYS[name]}={key}.')
             continue
-        # 训练接收器也可直接提供内存记录, 与读文件使用相同的首版契约.
-        _validate_record(row, f"EventId={row.get('EventId')}")
-        data = row['Data']
-        key = data.get('DecisionId')
-        if not isinstance(key, str) or not key.strip() or key in decisions:
-            raise ValueError(f"正式决策的 DecisionId 缺失或重复, EventId={row['EventId']}.")
-
-        # 预测前和采用时分别校验截止序号, 保留异步等待期间发生的库存变化.
-        before = data['PredictionInput']
-        adopted = data['Adopted']
-        for snapshot in (before, adopted):
-            if snapshot is not None and not 0 <= snapshot['ThroughSequence'] < row['Sequence']:
-                raise ValueError(f'{key} 快照截止序号超出决策前已知范围.')
-        if before and adopted and before['ThroughSequence'] > adopted['ThroughSequence']:
-            raise ValueError(f'{key} 预测截止序号晚于采用时点.')
-
-        # 只有预测前实际传给模型的 19 项可作为这一版输入. 保留 0、空值和未知类别.
-        model = before.get('ModelInput') if before else None
-        features = None
-        if model is not None:
-            if model.keys() != MODEL_FIELDS.keys() or FORMATS.get(model['Format']) != row['Format']:
-                raise ValueError(f'{key} 模型输入字段或格式与 SDK 协议不匹配.')
-            features = {name: model[field] for field, name in MODEL_FIELDS.items()}
-            features['ad_format'] = row['Format']
-        decisions[key] = {
-            'event_id': row['EventId'],
-            'schema_version': row['SchemaVersion'],
-            'ad_format': row['Format'],
-            'prediction_input': before,
-            'adopted': adopted,
-            'summary': data.get('DecisionSummary'),
-            'features': features,
-        }
-    return decisions
+        indexed[name][key] = {'data': data, 'event_date': event['event_date'],
+                              'event_timestamp': event['event_timestamp'], 'geo_country': event.get('geo_country'),
+                              'app_version': event.get('app_version')}
+    return indexed
 
 
-def link_points(points, decisions):
-    """为已展开的远程点位分别关联展示与库存决策. 缺少来源时保留原点位和空关联."""
-    for point in points:
-        # 两个关联键可能指向不同国家、版本和时间. geo_country 只随原始点位保留.
-        current = decisions.get(point.get('decision_id'))
-        source = decisions.get(point.get('load_decision_id'))
-        for detail in (current, source):
-            if detail and point.get('ad_format') and point['ad_format'] != detail['ad_format']:
-                raise ValueError(f"点位格式与决策明细不一致, EventId={detail['event_id']}.")
-        yield {**point, 'decision_detail': current, 'load_detail': source}
+def consistent(points, field):
+    """返回同一链条内已知且一致的字段值, 缺失时保留空值, 冲突时终止错误归属."""
+    values = {point[field] for point in points if point.get(field) is not None}
+    if len(values) > 1:
+        raise ValueError(f'同一链条的 {field} 不一致.')
+    return next(iter(values), None)
+
+
+def id_order(key):
+    """按 SDK 标识末尾的递增数字排序, 完整键仍用于去重和关联."""
+    suffix = re.search(r'[0-9]+$', key)
+    return (int(suffix.group()) if suffix else 0, key)
+
+
+def collect_loads(indexed):
+    """按完整加载 ID 合并请求与可选终态, 允许请求和终态分别缺失."""
+    requests = indexed['ls_ad_request']
+    results = indexed['ls_ad_load']
+    loads = {}
+    for key in requests.keys() | results.keys():
+        # 每个真实请求独立保留, 重试的父键不作为合并键.
+        request = requests.get(key, {}).get('data')
+        result = results.get(key, {}).get('data')
+        points = [point for point in (request, result) if point]
+        consistent(points, 'ad_unit_name')
+        loads[key] = {'ad_unique_id': key, 'ad_format': consistent(points, 'ad_format'),
+                      'request': request, 'result': result}
+    return loads
+
+
+def collect_shows(indexed, loads):
+    """按 show_id 合并各阶段、失败与已去重的收益, 实际库存按原加载 ID 单独追溯."""
+    stages = defaultdict(list)
+    revenues = defaultdict(list)
+    failures = indexed['ls_fail_display']
+    for item in indexed['ls_ad_opportunity'].values():
+        stage = item['data']
+        stages[stage['show_id']].append(stage)
+    for item in indexed['ad_impression'].values():
+        # 只接受 SDK 已归属的单次美元实收, 不能拿平台估值或缺失回调补零.
+        paid = item['data']
+        amount = paid.get('value')
+        if (paid.get('currency') != 'USD' or type(amount) not in (int, float)
+                or not math.isfinite(amount) or amount < 0):
+            raise ValueError(f'无效美元收益, revenue_id={paid["revenue_id"]}.')
+        revenues[paid['show_id']].append(paid)
+
+    # 即使部分阶段漏报, 仍保留可通过其他点位归属的机会. 迟到收益按原展示归属.
+    for show_id in stages.keys() | failures.keys() | revenues.keys():
+        states = sorted(stages[show_id], key=lambda item: id_order(item['event_id']))
+        failure = failures.get(show_id, {}).get('data')
+        points = states + revenues[show_id]
+        if failure:
+            points.append(failure)
+        load_id = consistent(points, 'ad_unique_id')
+        origin = consistent(points, 'load_decision_id')
+        actual = loads.get(load_id)
+        if actual:
+            # 展示决策和发单决策可以不同. 缺少来源键时只保留已知事实.
+            consistent(points + [actual], 'ad_format')
+            source = (actual['request'] or {}).get('decision_id')
+            if source and origin and source != origin:
+                raise ValueError(f'实际库存来源冲突, show_id={show_id}.')
+        yield {'show_id': show_id, 'decision_id': consistent(points, 'decision_id'),
+               'ad_format': consistent(points, 'ad_format'), 'load_decision_id': origin,
+               'ad_unique_id': load_id, 'inventory_load': actual, 'stages': states,
+               'failure': failure, 'revenues': revenues[show_id]}
+
+
+def decision_rows(group, target_date):
+    """将单次运行的导出事件按决策左关联, 随访日期只提供结果, 返回一轮一行的迭代器."""
+    indexed = index_events(group['events'])
+    loads = collect_loads(indexed)
+    issued = defaultdict(list)
+    opportunities = defaultdict(list)
+    for load in loads.values():
+        if load['request']:
+            issued[load['request'].get('decision_id')].append(load)
+    for show in collect_shows(indexed, loads):
+        opportunities[show['decision_id']].append(show)
+
+    # 始终从正式决策出发, 不要求存在快照、发单、展示或收入. 避免多张明细表直接连接造成重复.
+    for key, item in indexed['ls_ad_decision'].items():
+        if item['event_date'] > target_date:
+            continue
+        decision = item['data']
+        consistent([decision, *issued[key], *opportunities[key]], 'ad_format')
+        snapshot = indexed['ls_ad_snapshot'].get(key, {}).get('data')
+        try:
+            decoded = decode_snapshot(decision, snapshot)
+        except ValueError as error:
+            raise ValueError(f'decision_id={key}, {error}') from error
+
+        # 保留事后明细用于下一阶段构建标签. 同毫秒按 SDK 完整标识的递增编号排序.
+        issued[key].sort(key=lambda load: id_order(load['ad_unique_id']))
+        opportunities[key].sort(key=lambda show: id_order(show['show_id']))
+        yield {'user_key': group['user_key'], 'decision_id': key, 'event_date': item['event_date'],
+               'event_timestamp': item['event_timestamp'], 'app_version': item['app_version'],
+               'geo_country': item['geo_country'], 'summary': decision, 'snapshot': decoded,
+               'loads': issued[key], 'opportunities': opportunities[key]}

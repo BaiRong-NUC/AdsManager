@@ -39,7 +39,7 @@ AdsManager.TryShowInterstitial("GameWin");
 
 激励展示时可直接传 `AdsManager.TryShowRewarded("Booster", onReward, onClose, rewardType: "magic")`。沿用当前对局，`rewardType` 仅覆盖本次展示的 `AdShowContext.RewardType`。插屏和未提供奖励类型的激励不发送 `reward_type`。`ad_platform` 固定为 `AppLovin`，格式读取 `ad_format`。
 
-`AdsManager.Init(config)` 默认自动绑定六个广告点位。每轮正式选档发送 `ls_ad_decision`，真实加载发送 `ls_ad_request` 和 `ls_ad_load`，每次业务展示请求及其状态变化发送 `ls_ad_opportunity`。`ls_fail_display` 记录无库存或提交后失败。可归属的 MAX 收益只发送一次 `ad_impression`，沿用原展示的 `show_id` 和真实库存的 `ad_unique_id`。
+`AdsManager.Init(config)` 默认自动绑定七个广告点位。每轮正式选档发送 `ls_ad_decision` 和 `ls_ad_snapshot`，真实加载发送 `ls_ad_request` 和 `ls_ad_load`，每次业务展示请求及其状态变化发送 `ls_ad_opportunity`。`ls_fail_display` 记录无库存或提交后失败。可归属的 MAX 收益只发送一次 `ad_impression`，沿用原展示的 `show_id` 和真实库存的 `ad_unique_id`。
 
 游戏决定是否采集 `ls_ad_show` 等业务事件。初始化成功后，游戏可在 Unity 主线程调用 `FirebaseReporter.LogEvent`。下例演示游戏只在 `GameWin` 插屏成功发起时记录一次业务事件。把上文的展示调用替换为以下代码，每次机会只调用一次展示接口。
 
@@ -69,38 +69,10 @@ if (AdsManager.TryShowInterstitial(placement))
 
 动态授权可在初始化前设置 `config.Tracking.CanSend = () => firebaseReady && consentGranted`，拒绝时丢弃当前事件。SDK 不修改 Firebase 全局采集配置。配置 `Tracking.Sink` 会替换整个默认远程出口，授权检查由自定义接收器负责。本地历史与明细分别由 `LocalStatistics` 和 `LocalFiles` 控制。
 
-## 训练明细
+## 决策快照与本地调试
 
-如需同步收集训练数据，在初始化前将宿主实现的 `IAdDecisionSnapshotSink` 赋给 `config.Tracking.TrainingSink`，六个默认广告点位继续自动发送。下例中的 `saveLine` 由游戏提供，用于将每条 JSON 交给自己的存储或传输服务。
+默认上报的 `ls_ad_snapshot` 使用 `snapshot_version=1`，由 SDK 从同一次选档生成。`Tracking.ModelVersion` 标识模型版本。`Tracking.EnableStrategyEvents=false` 同时关闭决策、快照和展示机会，保留加载请求、加载结果、展示失败和收益。
 
-```csharp
-using System;
-using LSFramework.Ads.Storage.Tracking;
-using LSFramework.Ads.Tracking;
-using LSFramework.Ads.Tracking.Events;
+在 Firebase 项目中启用 Analytics 到 BigQuery 的导出。[训练端](../Training/README.md) 通过相同 `decision_id` 关联决策和快照，恢复当时的 19 项模型输入、同格式近期展示和两段库存。[七个点位的逐项参数](../Docs/Analyzes/广告埋点对接.md)
 
-public sealed class GameTrainingSink : IAdDecisionSnapshotSink
-{
-    private readonly Action<string> _saveLine; // 游戏的训练明细写入方法.
-
-    /// <summary>绑定游戏在后台使用的写入方法.</summary>
-    /// <param name="saveLine">接收单条 JSON 的方法, 每次写入时自行添加换行符.</param>
-    public GameTrainingSink(Action<string> saveLine)
-    {
-        this._saveLine = saveLine ?? throw new ArgumentNullException(nameof(saveLine));
-    }
-
-    /// <summary>由 SDK 在后台交付已授权的事件.</summary>
-    /// <param name="adEvent">与本地文件共享 EventId 的只读快照.</param>
-    public void Track(AdEvent adEvent)
-    {
-        this._saveLine(AdJsonLinesSink.Serialize(adEvent));
-    }
-}
-```
-
-在 `AdsManager.Init(config)` 前设置 `config.Tracking.TrainingSink = new GameTrainingSink(saveLine)`。`CanSend` 会在广告线程和训练工作线程上调用，使用可跨线程读取的授权状态。`Track` 在后台按序执行，接收器由游戏管理。队列最多积压 512 条，满时丢弃新条目并告警。发现授权关闭时跳过未交付的旧记录。训练接收器写入失败时继续交付后续事件。
-
-本地 JSONL 和训练接收器共用首版协议 `AdEvent.SchemaVersion = 1`。开启 `LocalFiles` 后，每次启动首次写入新建分卷，同次运行按 UTC 日期和容量轮转。两个出口共用 `EventId`，重传按此键去重。
-
-`DecisionSelected` 通过 `Data.DecisionId` 关联 `ls_ad_decision.decision_id`。`Data.PredictionInput` 保存预测前快照，`Data.Adopted` 保存采用时快照。两个字段均写入，未采样时值为 `null`。实际 19 项模型输入取 `Data.PredictionInput.ModelInput`，跳过推理时留空。
+`Tracking.LocalFiles` 在编辑器和开发包默认开启，正式包默认关闭。开启后，`Application.persistentDataPath/AdsTracking/` 每次启动首次写入新建 JSONL v1 分卷。`DecisionSelected` 的 `PredictionInput` 和 `Adopted` 分别供核对预测前与采用时状态。完整候选中的 `FloorUsd` 由游戏按需提供。调试文件留在设备，关闭后快照仍自动上报。

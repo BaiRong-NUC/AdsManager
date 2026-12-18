@@ -54,12 +54,121 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
             flow.OnAdLoaded(AdFormat.REWARDED, "rv-target");
             flow.TryPreloadInterstitial();
 
-            // 复用实际输入和原预测价, 扩展点位本身不触发候选遍历.
-            TestAssert.That(reads == 2 && floors == 0 && decisions.Count == 2, "扩展点位额外读取了宿主或候选.");
+            // 复用实际输入和原预测价, 仅开启远程快照时无需读取底价.
+            TestAssert.That(reads == 2 && floors == 0 && decisions.Count == 2, "扩展点位额外读取了宿主或底价.");
             TestAssert.That(Equals(decisions[0]["decision_country"], "US") && Equals(decisions[1]["decision_country"], "JP")
                 && decisions.All(row => Equals(row["policy_version"], "policy-1") && Equals(row["config_version"], "units-2")
                     && Equals(row["reference_ecpm"], 1d) && Equals(row["is_probe"], 0L) && row["decision_time_ms"] is long),
                 "常规选档的国家、版本、时刻或参考价错误.");
+        }
+
+        /// <summary>在关闭调试文件的两种格式上验证 19 项模型输入与两段库存的远程映射.</summary>
+        internal static void CompactSnapshot()
+        {
+            foreach (var format in new[] { AdFormat.INTER, AdFormat.REWARDED })
+            {
+                // 同一格式连续确认并结算三次, 最新一次是真实零元, 使用独立的来源码检查窗口排序.
+                using var history = new AdStatisticsSink();
+                var rows = new Dictionary<string, IReadOnlyDictionary<string, object>>();
+                var tracker = new AdTracker(history, FirebaseEventSink.CreateMax((name, row) => rows[name] = row));
+                foreach (var price in new[] { 2, 1, 0 })
+                {
+                    var data = new AdEventData { ShowId = tracker.NewShowId(), ShowSource = (AdShowSource)(price + 1) };
+                    tracker.Track(AdEventType.ShowSubmitted, format, data);
+                    tracker.Track(AdEventType.ShowSucceeded, format, data);
+                    data.RevenueId = tracker.NewRevenueId();
+                    data.RevenueUsd = price / 1000d;
+                    tracker.Track(AdEventType.RevenuePaid, format, data);
+                }
+
+                // 配置 Base 和十个梯度. 在异步模型返回前仅启动 Base, 采用时库存应与预测前不同.
+                var units = Enumerable.Range(1, 11).Select(tier => $"unit-{tier}").ToArray();
+                var bands = Enumerable.Range(1, 9).Select(tier => (double)tier).ToArray();
+                var config = format == AdFormat.INTER
+                    ? new AdFlowConfig(interstitialIds: units, interstitialBoundaries: bands)
+                    : new AdFlowConfig(rewardedIds: units, rewardedBoundaries: bands);
+                config.Statistics = history;
+                config.Diagnostics = new AdTrackingOptions { ModelVersion = "model-1" };
+                config.ModelContext = () => new AdModelContext
+                {
+                    Country = "usa", DeviceBrand = "Brand", OsVersion = "14.1", Language = "en",
+                    InstallDays = 12, ActiveDays7D = 4, SessionSeconds = 0, TodayPlayTime = 900
+                };
+                var pending = new TaskCompletionSource<double?>();
+                using var flow = new AdFlow(config, new RecordingAdLoader(), new RecordingAdPresenter(), (_, _) => true,
+                    _ => pending.Task, tracker: tracker);
+                flow.PreloadOnSdkReady();
+                pending.SetResult(7);
+
+                // 预测前只计入九次历史事件, 两个点位通过决策键恢复国家与格式.
+                var row = rows["ls_ad_snapshot"];
+                var summary = rows["ls_ad_decision"];
+                TestAssert.That(row.Count == 24 && row.All(pair => pair.Key.Length <= 40 && pair.Value is not string { Length: > 100 })
+                    && Equals(row["decision_id"], summary["decision_id"]) && Equals(summary["decision_country"], "US")
+                    && Equals(summary["ad_format"], format.ToString()) && Equals(row["snapshot_version"], 1L)
+                    && Equals(row["model_version"], "model-1") && Equals(row["through_sequence"], 9L)
+                    && Equals(row["input_status"], "ready"), "快照字段数量、版本、关联键或截止时点错误.");
+                TestAssert.That(Equals(row["device_brand"], "Brand") && Equals(row["os_version"], "14") && Equals(row["language"], "en")
+                    && Equals(row["install_days"], 12L) && Equals(row["active_days_7d"], 4L) && Equals(row["session_duration"], 0L)
+                    && Equals(row["play_time_today"], 900L), "宿主特征与模型输入不一致.");
+
+                // 核对三笔价格、总体标准差、展示结算与库存顺序. 每个价格的来源均应保留在原位置.
+                var shows = ((string)row["recent_shows"]).Split('|');
+                TestAssert.That(Equals(row["ecpm_lag_1"], 0d) && Equals(row["ecpm_lag_2"], 1d) && Equals(row["ecpm_lag_3"], 2d)
+                    && Equals(row["ecpm_mean_3"], 1d) && Equals(row["ecpm_mean_10"], 1d) && Equals(row["ecpm_std_10"], Math.Sqrt(2d / 3))
+                    && row["seconds_since_last_ad"] is double and >= 0 && Equals(row["session_ad_count"], 3L)
+                    && Equals(row["today_ad_count"], 3L) && Equals(row["history_ad_count"], 3L)
+                    && shows.Length == 3 && shows.Select(entry => entry[entry.IndexOf(',')..]).SequenceEqual([",1,1", ",2,1", ",3,1"])
+                    && Equals(row["inventory_state"], "0101010101010101010101|1001010101010101010101"), "价格、展示或库存编码错误.");
+            }
+        }
+
+        /// <summary>验证发送失败隔离、无统计、输入异常和过长库存的缺失语义.</summary>
+        internal static void SnapshotFailures()
+        {
+            // 用本地出口模拟决策摘要发送抛错, 快照和后续加载仍应送达.
+            var snapshots = new List<IReadOnlyDictionary<string, object>>();
+            var requests = 0;
+            var tracker = new AdTracker(FirebaseEventSink.CreateMax((name, row) =>
+            {
+                if (name == "ls_ad_decision")
+                    throw new InvalidOperationException("模拟决策发送异常.");
+                if (name == "ls_ad_snapshot")
+                    snapshots.Add(row);
+                if (name == "ls_ad_request")
+                    requests++;
+            }));
+            var config = new AdFlowConfig(interstitialIds: ["base", "target"])
+            {
+                ModelContext = () => new AdModelContext { DeviceBrand = new string('x', 101) }
+            };
+            using var flow = new AdFlow(config, new RecordingAdLoader(), new RecordingAdPresenter(), (_, _) => true,
+                TestPrices.First, tracker: tracker);
+            flow.PreloadOnSdkReady();
+            var row = snapshots.Single();
+            TestAssert.That(requests == 2 && Equals(row["input_status"], "no_statistics") && Equals(row["through_sequence"], 0L)
+                && !row.ContainsKey("history_ad_count") && !row.ContainsKey("recent_shows") && !row.ContainsKey("device_brand"),
+                "发送异常、过长字段或关闭统计影响了其他快照数据.");
+
+            // 读取宿主抛错时没有真实模型输入. 模型本身抛错时, 之前交付的冷启动输入仍然有效.
+            config.ModelContext = () => throw new InvalidOperationException("模拟宿主输入异常.");
+            using var invalid = new AdFlow(config, new RecordingAdLoader(), new RecordingAdPresenter(), (_, _) => true,
+                TestPrices.First, tracker: tracker);
+            using var history = new AdStatisticsSink();
+            config.ModelContext = null;
+            config.Statistics = history;
+            using var failed = new AdFlow(config, new RecordingAdLoader(), new RecordingAdPresenter(), (_, _) => true,
+                _ => throw new InvalidOperationException("模拟预测失败."), tracker: tracker);
+            TestAssert.That(Equals(snapshots[1]["input_status"], "input_error") && !snapshots[1].ContainsKey("language")
+                && Equals(snapshots[2]["input_status"], "ready") && Equals(snapshots[2]["recent_shows"], "none")
+                && Equals(snapshots[2]["history_ad_count"], 0L), "读取异常和模型异常混用或冷启动零值缺失.");
+
+            // 25 档需 101 个字符, 整体省略库存后仍保留跳过推理的快照.
+            var many = new AdFlowConfig(interstitialIds: Enumerable.Range(1, 25).Select(tier => $"id-{tier}").ToArray());
+            using var skipped = new AdFlow(many, new RecordingAdLoader(), new RecordingAdPresenter(), (_, _) => true,
+                TestPrices.First, tracker: tracker);
+            TestAssert.That(Equals(snapshots[3]["input_status"], "skipped") && !snapshots[3].ContainsKey("inventory_state"),
+                "分界无效仍推理或发送了残缺库存.");
         }
 
         /// <summary>通过模型、决策和明细三个入口检查同一宿主值, 覆盖跨地区名称和未知输入.</summary>
@@ -98,7 +207,12 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
             // 预先记录一笔待结算插屏, 明细要保留这一笔, 已结算价格仍为空.
             using var history = new AdStatisticsSink();
             var events = new RecordingAdEventSink();
-            var tracker = new AdTracker(history, events);
+            IReadOnlyDictionary<string, object> snapshot = null;
+            var tracker = new AdTracker(history, events, FirebaseEventSink.CreateMax((name, row) =>
+            {
+                if (name == "ls_ad_snapshot")
+                    snapshot = row;
+            }));
             var show = new AdEventData { ShowId = tracker.NewShowId(), ShowSource = AdShowSource.Normal };
             tracker.Track(AdEventType.ShowSubmitted, AdFormat.INTER, show);
             tracker.Track(AdEventType.ShowSucceeded, AdFormat.INTER, show);
@@ -127,6 +241,9 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
                 && before.ModelInput.OsVersion == "14" && before.ModelInput.Country == "US" && before.ModelVersion == "m1"
                 && before.PolicyVersion == "one" && before.ConfigVersion == "before" && data.DecisionSummary.ConfigVersion == "before",
                 "采用时的收益或版本覆盖了预测输入.");
+            TestAssert.That(Equals(snapshot["through_sequence"], 2L) && Equals(snapshot["model_version"], "m1")
+                && !snapshot.ContainsKey("ecpm_lag_1") && ((string)snapshot["recent_shows"]).EndsWith(",2,0", StringComparison.Ordinal),
+                "远程快照混入迟到收益或采用时的新版本.");
 
             // 返回给单个订阅者的数组可以更改, 已保存快照和读取器内部历史必须相互独立.
             before.RecentShows[0] = default;
@@ -239,10 +356,15 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
                 // 先产生完整的展示机会, 退出时不足 20 行也必须写完.
                 var presenter = new RecordingAdPresenter();
                 var local = new AdJsonLinesSink(directory.FullName);
-                var training = new RecordingAdEventSink();
+                var snapshots = new List<IReadOnlyDictionary<string, object>>();
+                var firebase = FirebaseEventSink.CreateMax((name, row) =>
+                {
+                    if (name == "ls_ad_snapshot")
+                        snapshots.Add(row);
+                });
                 using (local)
                 using (var flow = new AdFlow(config, new RecordingAdLoader(), presenter, (_, _) => true,
-                    TestPrices.First, tracker: new AdTracker(history, local, training)))
+                    TestPrices.First, tracker: new AdTracker(history, local, firebase)))
                 {
                     flow.PreloadOnSdkReady();
                     flow.OnAdLoaded(AdFormat.REWARDED, "target");
@@ -258,15 +380,13 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
                     && File.Exists(other), "分卷清理、运行隔离或落盘失败.");
                 var path = directory.GetFiles("ads-*.jsonl").Single(file => file.FullName != previous).FullName;
                 var lines = File.ReadAllLines(path);
-                TestAssert.That(lines.SequenceEqual(training.Events.Select(AdJsonLinesSink.Serialize)),
-                    "本地 JSONL 和训练事件的序列化字段或去重键不一致.");
                 var rows = lines.Select(line => JsonSerializer.Deserialize<JsonElement>(line)).ToArray();
                 TestAssert.That(rows.Select(row => row.GetProperty("Sequence").GetInt32()).SequenceEqual(Enumerable.Range(1, rows.Length)),
                     "本地事件顺序不连续.");
 
                 // 校验每条事件的首版协议. 正式选档的两份候选快照分别读取, 模型输入只取预测前时点.
                 TestAssert.That(AdEvent.SchemaVersion == 1 && rows.All(row => row.GetProperty("SchemaVersion").GetInt32() == AdEvent.SchemaVersion),
-                    "本地 JSONL 与训练出口必须统一写入整数 SchemaVersion=1.");
+                    "本地 JSONL 必须写入整数 SchemaVersion=1.");
                 var decision = rows[0].GetProperty("Data");
                 var input = decision.GetProperty("PredictionInput");
                 var adopted = decision.GetProperty("Adopted");
@@ -294,6 +414,9 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
                 var later = rows.Last(row => row.GetProperty("EventType").GetString() == "DecisionSelected").GetProperty("Data");
                 var recent = later.GetProperty("PredictionInput").GetProperty("RecentShows");
                 var decisionId = decision.GetProperty("DecisionId").GetString();
+                TestAssert.That(snapshots.Count == 2 && Equals(snapshots[0]["decision_id"], decisionId)
+                    && Equals(snapshots[1]["decision_id"], later.GetProperty("DecisionId").GetString())
+                    && Equals(snapshots[1]["ecpm_lag_1"], 15d), "调试分卷和自动快照的决策标识或结算历史不一致.");
                 TestAssert.That(recent.GetArrayLength() == 1 && recent[0].GetProperty("ShowId").GetString() == paid.GetProperty("ShowId").GetString()
                     && paid.GetProperty("DecisionOrigin").GetProperty("Id").GetString() == decisionId
                     && paid.GetProperty("LoadOrigin").GetProperty("Id").GetString() == decisionId, "跨事件来源关联缺失.");

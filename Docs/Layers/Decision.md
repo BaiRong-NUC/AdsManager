@@ -15,8 +15,8 @@ flowchart TD
     Fixed --> Input[AdTierModelInput]
     Series --> Input
     Input --> Model[AdTierModel 预测下一次同格式展示的 eCPM]
-    Input -->|明细订阅时复用同一对象| Before[PredictionInput · 预测前截止序号和候选]
-    Stats -->|明细订阅时提供最近三次展示| Before
+    Input -->|快照复用同一对象| Before[PredictionInput · 预测前截止序号和候选]
+    Stats -->|同一时点的最近三次展示| Before
     Model -->|美元每千次展示| Select[AdDecision 选档]
     Bands[当前格式的价格分界] --> Select
     Select -->|目标档| Units[AdUnitConfig 映射单元]
@@ -24,8 +24,11 @@ flowchart TD
     Select -->|预测价与档位| Flow
     Select -.-> Event[Tracking 记录预测价和目标档]
     Before --> Event
-    Select -->|明细订阅时重新观察候选| Adopted[Adopted · 采用时截止序号和库存]
+    Select -->|采用时重新观察候选| Adopted[Adopted · 采用时截止序号和库存]
     Adopted --> Event
+    Event -->|选档摘要| Summary[ls_ad_decision]
+    Event -->|同键的实际输入和两段库存| Snapshot[ls_ad_snapshot]
+    Event -->|LocalFiles| Local[本地调试 JSONL]
 ```
 
 ## 固定数据 · 5 项

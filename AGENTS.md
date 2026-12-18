@@ -47,11 +47,11 @@
 ## 广告数据与验证
 
 - 固定数据和序列信息分开标注. `Decision/Features` 维护推理历史, `Tracking` 独立记录事件. 保留决策时可见的候选和配置、真实加载、全部业务展示机会及收益的关联键和时间. 未请求、未知、待结算与真实零值要能区分, 避免把后续结果用作当时的输入.
-- 当前模型输入为 `AdsConfig.ModelContext` 的 8 项、Flow 的广告格式、同格式历史生成的 10 项. 仅推理前读一次宿主, 不从埋点或 JSONL 反取输入. 仅 JSONL 或 `IAdDecisionSnapshotSink` 订阅决策明细时遍历候选, 分开保留预测前与采用时的状态.
+- 当前模型输入为 `AdsConfig.ModelContext` 的 8 项、Flow 的广告格式、同格式历史生成的 10 项. 仅推理前读一次宿主, 不从埋点或 JSONL 反取输入. 远程快照与本地明细共用预测前和采用时的库存观察. 仅 JSONL 或 `IAdDecisionSnapshotSink` 订阅完整明细时读取候选底价.
 - 分层图中箭头从数据提供方指向接收方, 请求与返回分别标注. 清理字段或迁移模块时核对生产者、配置、消费方、持久化版本、测试、Unity `.meta`、包说明及分层文档. 兼容旧存档或公开接口时说明保留依据.
-- 涉及远程埋点时对照 `Docs/Analyzes/广告埋点对接.md` 的流程图和字段表. SDK 默认自动上报 `ls_ad_decision`、`ls_ad_request`、`ls_ad_load`、`ls_ad_opportunity`、`ls_fail_display`、`ad_impression`. 决策事件仅发送协议标量, 不映射完整候选快照. `ls_ad_show` 等游戏业务点位由游戏按需调用 `FirebaseReporter.LogEvent` 发送.
+- 涉及远程埋点时对照 `Docs/Analyzes/广告埋点对接.md` 的流程图和字段表. SDK 默认自动上报 `ls_ad_decision`、`ls_ad_snapshot`、`ls_ad_request`、`ls_ad_load`、`ls_ad_opportunity`、`ls_fail_display`、`ad_impression`. 正式选档按同一 `decision_id` 发送摘要和紧凑快照各一条. `ls_ad_show` 等游戏业务点位由游戏按需调用 `FirebaseReporter.LogEvent` 发送.
 - 每次真实发单使用新的完整 `LoadId` 作为 `ad_unique_id`, 后续沿用实际库存标识. MAX 收益直报仅计已归属的有效收益, 附带原展示的 `flag` 和 `ad_unique_id`, 不推测缺失归属. 游戏负责授权和 Firebase 就绪, 接入前排除重复收益来源. 自定义 `Tracking.Sink` 替换默认出口, 同一笔收益只报一次. 采集和写入失败不能打断广告流程.
-- `Tracking.TrainingSink` 独立订阅训练明细, 与本地 JSONL 共用首版协议 `SchemaVersion=1` 和 `EventId`, 授权后在后台交付. 变更明细结构时同步核对 `Training/Dataset/decision_details.py`、两端测试与字段说明. `DecisionId` 和 `LoadDecisionId` 分别标识当前选择和库存来源.
+- 本地 JSONL `SchemaVersion=1` 用于调试. 训练端直接读取 Firebase 导出的 BigQuery 点位, 远程快照独立使用 `snapshot_version=1`. 变更点位时同步核对 `Training/Dataset/decisions.sql`、`decisions.py`、`decision_details.py`、`decision_snapshot.py`、两端测试和字段说明. `DecisionId` 和 `LoadDecisionId` 分别标识当前选择和库存来源.
 - MAX 使用 Bidding. `WaterfallInfo` 是响应容器, 不根据响应顺序推断竞价排名. 仅采集协议允许的响应字段和脱敏原因, 不上传原始响应或凭据.
 - 回归测试使用模拟平台和本地接收器, 不发送真实广告请求或分析事件. Release 构建后运行 `dotnet run --project Test/Ads.Tests.csproj -c Release --no-build`.
 - 用户要求提交时, 按可独立审查的职责分批提交, 标题沿用 `emoji type(scope): 中文摘要`.

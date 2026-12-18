@@ -12,9 +12,9 @@ Unity 全屏广告管理器。游戏传入版位和回调，SDK 为激励广告�
 | 配很多个 ID 会全部加载吗？ | 每种格式按需准备基准和当前目标 | [Flow](Docs/Layers/Flow.md) |
 | 如何选档？ | 注入模型后按预测 eCPM 选档，默认加载失败退档。无模型只用基准 | [Decision](Docs/Layers/Decision.md) |
 | 广告没准备好怎么办？ | 不阻塞游戏等待加载；本次请求结束后由游戏恢复界面 | [Flow](Docs/Layers/Flow.md) |
-| 现在会上报哪些数据？ | SDK 默认自动上报选档、加载请求、加载结果、展示机会、展示失败和收益六个点位。游戏业务点位按需调用 `FirebaseReporter.LogEvent` | [广告埋点流程图](Docs/Analyzes/广告埋点对接.md) |
+| 现在会上报哪些数据？ | SDK 默认自动上报选档、决策快照、加载请求、加载结果、展示机会、展示失败和收益七个点位。游戏业务点位按需调用 `FirebaseReporter.LogEvent` | [广告埋点流程图](Docs/Analyzes/广告埋点对接.md) |
 | 能恢复上次收益吗？ | 本地统计存档 v1 按格式恢复最近三次确认展示、待结算关联与最近十笔已结算价格 | [Storage](Docs/Layers/Runtime.md) |
-| 如何接收训练明细？ | 本地 JSONL 和 `Tracking.TrainingSink` 共用 v1 明细协议。训练端按 `EventId` 去重，再用两个决策 ID 分别关联展示和库存 | [SDK 接入](SDK/README.md#训练明细) · [训练读取](Training/README.md) |
+| 如何取得训练数据？ | 训练端直接查询 Firebase 导出的 BigQuery 事件，按 `decision_id` 生成一轮一行的 Parquet。本地 JSONL 供调试 | [SDK 接入](SDK/README.md#决策快照与本地调试) · [训练读取](Training/README.md) |
 
 ## 离线验证
 
