@@ -73,7 +73,7 @@ flowchart TD
     Impressions -->|同格式历史和标签| Prepare[Ecpm · Prepare]
     Prepare -->|开发集| Train[Train 与 Evaluate]
     Prepare -->|锁定模型后测试| Train
-    Train -->|已测试模型| Export[Export · 本地模型包]
+    Train -->|已测试模型| Export[Export · 二进制模型 model.bytes]
 ```
 
 **每种格式每轮最多预测一次。** 宿主提供 8 项，Flow 提供广告格式，Decision 从 `IAdStatisticsReader` 读取同格式历史并计算 10 项特征。模型输出下一次同格式展示的预期 eCPM。实验范围内的上探由最近三次普通展示决定。未注入模型时从 Base 起步，实验格式可以刚关闭展示的已结算价格备常规梯度。正常关闭后读取新的内存快照，无需查询 BigQuery 或扫描 JSONL。Utils 为各模块提供日志与调度。

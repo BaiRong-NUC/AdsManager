@@ -17,7 +17,7 @@ flowchart TD
     D -->|训练和验证样本| I
     I -->|最终模型| J[测试与基线对比]
     C -->|仅用于最终评估| J
-    J -->|核对模型摘要| K[导出 JSON 并反读]
+    J -->|核对模型摘要| K[导出 model.bytes 并反读]
 ```
 
 ## 开始前
@@ -136,7 +136,27 @@ $run = 'ecpm-demo'
 & $python -m Training.Ecpm.Export --run-id $run
 ```
 
-检查 `Outputs/Ecpm/<run_id>/Export/` 中的三个文件。`model.json` 保存树、数值阈值和类别等值条件，`manifest.json` 记录版本、输入顺序、缺失值处理、反变换与摘要，`examples.json` 提供 SDK 可复用的价格和档位对照。Python 独立遍历导出树，要求最大绝对价差不超过 `1e-8` 且参考档位一致。[打包](Ecpm/Export/package.py) · [反读](Ecpm/Export/parity.py)
+交付目录是 `Outputs/Ecpm/<run_id>/Export/`。**Unity 运行时只需模型文件 `model.bytes`**。Unity 将 `.bytes` 导入为 `TextAsset`，C# 通过 `TextAsset.bytes` 取得字节，再用 `GZipStream` 解压并用 `BinaryReader` 读取。模型只需在初始化时解析一次。[Unity 二进制资源说明](https://docs.unity3d.com/6000.0/Documentation/Manual/class-TextAsset.html#binary-data)
+
+| 文件 | 内容与用途 |
+| --- | --- |
+| `model.bytes` | GZip 压缩的小端二进制模型。包含版本、特征顺序、目标类型、缩放、偏置、分裂条件和叶值 |
+| `manifest.json` | 供开发者核对文件大小、SHA-256、适用范围、缺失规则、反变换和验证结果 |
+| `examples.json` | 供 SDK 回归测试使用的输入、预期价格、档位边界和回退示例 |
+
+导出器从磁盘重新读取二进制模型并独立遍历树，要求与原 CatBoost 模型的最大绝对价差不超过 `1e-8`，参考档位完全一致。[打包](Ecpm/Export/package.py) · [二进制读写](Ecpm/Export/binary.py) · [预测对照](Ecpm/Export/parity.py)
+
+<details>
+<summary>二进制格式 v1 与 C# 读取顺序</summary>
+
+所有整数和浮点数按小端存储。文本字段先读 `Byte` 得到 UTF-8 字节数，再按长度读取并解码。
+
+1. 文件头按顺序读取 4 字节 `ECPM`、格式版本 `Byte`、特征数 `Byte`、树数 `UInt32`、缩放 `Double`、偏置 `Double`。
+2. 依次读取模型版本、目标类型及各输入名称。目标为 `direct`、`log` 或 `delta`，价格还原见第 4 步。
+3. 每棵树先读深度 `Byte`。每层读取从 0 起算的特征下标 `Byte` 和判断方式 `Byte`。方式 0、1 后接 `Single` 阈值，输入转换为单精度后严格大于阈值走右侧，缺失时分别走左、右。方式 2 后接类别文本，完全相等走右侧。
+4. 每棵树最后读取 `2^深度` 个 `Double` 叶值。走右侧将对应位置 1，第一层对应最低位。按树顺序用双精度累加命中的叶值，乘以缩放后加偏置，再按目标类型还原价格。
+
+</details>
 
 ## 本次结果
 
@@ -149,7 +169,7 @@ $run = 'ecpm-demo'
 
 连跌组的时间测试 MAE 从 6.332 降到 6.303，安装测试从 6.581 变为 6.587。该组的改善有限。历史批次此前已用于特征探索，本轮在同一批次内隔离测试。要判断上探是否改善填充率和实际收益，需要首测的请求、展示机会和结算数据。
 
-导出包已通过 4,534 条 Python 反读对照，最大绝对价差为 0。Unity 端加载、推理耗时及跨端对照见任务 13.6。
+`ecpm-v1` 的 120 棵树导出后为 34,376 字节，比原 JSON 的 283,413 字节减少 87.9%。4,534 条样本中，Python 反读最大绝对价差为 0，Unity 6000.6.11f1 自带 Mono 的独立 C# 文件读取测试最大价差为 `8.88 × 10⁻¹⁶`，两端参考档位均完全一致。`TextAsset.bytes` 已通过 Unity 引用程序集编译。正式 SDK 资源加载和设备推理验收见任务 13.6。
 
 ## 历史特征分析
 

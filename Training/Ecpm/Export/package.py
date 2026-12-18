@@ -1,4 +1,4 @@
-"""把最终 CatBoost 模型转换为只含数值阈值和类别等值判断的本地 JSON 模型."""
+"""把已测试的 CatBoost 模型导出为可通过 Unity TextAsset 读取的二进制模型."""
 
 from pathlib import Path
 from typing import Any
@@ -7,6 +7,7 @@ import pandas as pd
 from catboost import Pool
 
 from Training.Ecpm.artifacts import digest, read_json, stage, write_json
+from Training.Ecpm.Export.binary import read_model, write_model
 from Training.Ecpm.Export.parity import examples, verify
 from Training.Ecpm.Prepare.samples import evaluation_mask, prepared
 from Training.Ecpm.Prepare.splits import development
@@ -49,7 +50,6 @@ def convert(source: dict[str, Any], plan: dict[str, Any]) -> dict[str, Any]:
     # 单输出回归只允许一个偏置, 缩放后再做目标反变换.
     scale, (bias,) = source["scale_and_bias"]
     return {
-        "version": 1,
         "features": plan["features"],
         "target": plan["target"],
         "scale": scale,
@@ -74,11 +74,19 @@ def export(run: Path) -> None:
     with stage(run / "Export") as folder:
         raw = folder / "catboost.json"
         model.save_model(str(raw), format="json", pool=pool)
-        write_json(folder / "model.json", convert(read_json(raw), plan))
+        # 训练端借助 CatBoost 的临时 JSON 取出类别词表和树结构, 正式交付只保留二进制树.
+        model_path = folder / "model.bytes"
+        write_model(model_path, convert(read_json(raw), plan), run.name)
         raw.unlink()
 
         # 反读磁盘文件. 除随机样本外强制覆盖各地区、格式和早期历史中的空值.
-        package = read_json(folder / "model.json")
+        package = read_model(model_path)
+        if (
+            package["model_version"] != run.name
+            or package["features"] != plan["features"]
+            or package["target"] != plan["target"]
+        ):
+            raise ValueError("二进制模型版本、输入顺序或预测目标与训练清单不符.")
         random = inputs.sample(min(4096, len(inputs)), random_state=settings["seed"])
         few = inputs.loc[inputs["ecpm_lag_1"].eq(0) | inputs.isna().any(axis=1)].head(128)
         check = pd.concat([random, codes, few]).drop_duplicates()
@@ -92,7 +100,10 @@ def export(run: Path) -> None:
         # 模型只输出价格, 参考分界用于跨端核对. 上探、频控和退档交给 SDK.
         manifest = {
             "model_version": run.name,
-            "model_sha256": digest(folder / "model.json"),
+            "model_file": model_path.name,
+            "format_version": package["version"],
+            "model_size_bytes": model_path.stat().st_size,
+            "model_sha256": digest(model_path),
             "source_model_sha256": info["model_sha256"],
             "plan": plan,
             "evaluation": settings["evaluation"],
