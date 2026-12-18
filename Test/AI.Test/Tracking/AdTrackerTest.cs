@@ -76,6 +76,18 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
                 && paid.Data.DecisionId == data.DecisionId, "跨轮库存关联丢失.");
             TestAssert.That(first.Data.Ecpm == null && paid.Data.Ecpm == 0 && Math.Abs((copy.Ecpm ?? double.NaN) - 25) < 1e-9,
                 "未知、零收益或非零收益折算错误.");
+
+            // 新一轮采用后分别改动发送方和接收方的摘要, 已记录的决策仍应保留当时的国家和真实零值.
+            var summary = new AdDecisionSummary { DecisionCountry = "JP", ProbeCount24H = 0 };
+            tracker.Track(AdEventType.DecisionSelected, AdFormat.INTER, new AdEventData { DecisionSummary = summary });
+            summary.DecisionCountry = "US";
+            var received = sink.Events[2].Data.DecisionSummary;
+            received.ProbeCount24H = 1;
+
+            // 决策时未检查基准, 未知状态应保留为空.
+            var recorded = sink.Events[2].Data.DecisionSummary;
+            TestAssert.That(recorded.DecisionCountry == "JP" && recorded.ProbeCount24H == 0 && recorded.BaseReady == null,
+                "决策摘要被其他调用方改写, 或未知就绪状态丢失.");
         }
 
         /// <summary>首个接收器重入并抛错时, 其他接收器仍按原顺序收到相同事件.</summary>

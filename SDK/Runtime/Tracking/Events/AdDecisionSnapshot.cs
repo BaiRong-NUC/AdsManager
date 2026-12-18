@@ -3,6 +3,40 @@ using LSFramework.Ads.Decision.Data;
 
 namespace LSFramework.Ads.Tracking.Events
 {
+    /// <summary>正式选档时可上报的标量摘要, 独立于按需采集的完整候选快照.</summary>
+    public sealed class AdDecisionSummary
+    {
+        // 记录决策开始时的配置, 异步预测结束后仍使用原始时刻和国家.
+        public long? DecisionTimeMs { get; set; } // 开始读取输入的 UTC 毫秒时间戳.
+        public string DecisionCountry { get; set; } // 决策使用的国家或地区代码, 未知为 UNKNOWN.
+        public string PolicyVersion { get; set; } // 生效的策略版本.
+        public string ConfigVersion { get; set; } // 生效的单元与价格分界配置版本.
+
+        // 常规推荐和上探候选分别记录, 最终采用的目标仍由 AdEventData.TargetTier 保存.
+        public double? ReferenceEcpm { get; set; } // 本轮查常规档的参考价, 单位为美元 eCPM.
+        public AdTier? NormalTier { get; set; } // 按参考价选出的常规档.
+        public double? ProbeMultiplier { get; set; } // 本轮评估上探时使用的倍率.
+        public double? ProbeEcpm { get; set; } // 提档后的判定价, 单位为美元 eCPM.
+        public AdTier? ProbeTier { get; set; } // 提档判定价对应的候选档.
+        public bool IsProbe { get; set; } // 是否正式选择上探, 实际发单另看加载事件.
+
+        // 仅保留当时可见的同格式历史, 缺失和待结算的数据留空.
+        public double? SecondEcpm { get; set; } // 倒数第二笔已结算价格.
+        public double? ThirdEcpm { get; set; } // 倒数第三笔已结算价格.
+        public long? WindowMs { get; set; } // 最近三次确认展示的首尾时间差, 单位为毫秒.
+        public double? DecayRate { get; set; } // 三次连续展示的累计跌幅, 以比例表示.
+        public int? DeclineCount { get; set; } // 从最新一笔向前连续降价的次数.
+        public bool? BaseReady { get; set; } // 决策时基准是否可用, 未检查时为空.
+        public int? ProbeCount24H { get; set; } // 决策前滚动 24 小时同格式上探发单次数.
+        public long? SecondsSinceProbe { get; set; } // 距上次同格式上探发单的秒数.
+        public long? NormalShowsSinceProbe { get; set; } // 上轮上探结束后已确认的普通展示数.
+        public string LastProbeResult { get; set; } // 上一次上探的结果分类.
+
+        /// <summary>复制标量和只读字符串, 隔离调用方及各接收器对同一轮数据的修改.</summary>
+        /// <returns>可独立修改的决策摘要副本.</returns>
+        internal AdDecisionSummary Copy() => (AdDecisionSummary)MemberwiseClone();
+    }
+
     /// <summary>只描述当时的候选, 不代表真实发单.</summary>
     public struct AdCandidate
     {

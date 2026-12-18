@@ -71,8 +71,9 @@ flowchart TD
 | `Adopted` | 采用结果时的候选。异步期间新到的库存只出现在这个时点 |
 | 两个时点共用的结构 | UTC 毫秒、事件截止序号、配置与模型版本、测试标记。每档记录单元、区间下界、底价、库存状态、退避、缓存年龄及 `LoadId` |
 | `SelectionReason`、`PredictedEcpm`、`TargetTier` | 选档原因、预测价和原始目标，关闭明细仍可记录 |
+| `DecisionSummary` | 按值复制的标量摘要，包含决策时刻、国家、策略与配置版本、参考价、常规档、上探候选、跌幅及频次。与可选的候选列表独立 |
 
-旧文件按行读取 `SchemaVersion`。v2 移除通用 `Sample` 和单独的占用事件。加载、重试和展示只记录各自事实。`Tracking.FloorUsd`、`ConfigVersion`、`ModelVersion`、`IsTest` 仅供诊断。模型独立读取 [19 项输入](Decision.md)，历史统计窗口不复制到事件里。
+旧文件按行读取 `SchemaVersion`。v2 移除通用 `Sample` 和单独的占用事件。此次追加可空字段，旧行缺键按未知处理。`DecisionSummary.BaseReady` 表示决策时的基准状态，展示机会的 `BaseReady`、`TargetReady`、`IsFirstOpportunity`、`FallbackReason` 表示选库存时的事实。模型独立读取 [19 项输入](Decision.md)。
 
 ## 先找对 ID
 

@@ -10,6 +10,7 @@ namespace LSFramework.Ads.Tracking.Events
     public struct AdEventData
     {
         private AdNetworkResponse[] _responses; // 独立副本, 防止任一接收器改写其他接收器的数据.
+        private AdDecisionSummary _decisionSummary; // 只在选档事件持有摘要, 避免所有事件按值复制历史字段.
         public AdShowContext? ShowContext { get; set; } // 展示请求时的业务快照.
         public int? ConsecutiveFailures { get; set; } // 同格式同单元连续失败次数, 首败为 1.
         public double? ValueUsd { get; set; } // 加载或展示失败时的估值, 不计入收益.
@@ -17,6 +18,13 @@ namespace LSFramework.Ads.Tracking.Events
         {
             get => (AdNetworkResponse[])this._responses?.Clone();
             set => this._responses = (AdNetworkResponse[])value?.Clone();
+        }
+
+        // 只读快照与可上报的决策摘要分开, 即使没有订阅候选明细也可以记录摘要.
+        public AdDecisionSummary DecisionSummary
+        {
+            get => this._decisionSummary?.Copy();
+            set => this._decisionSummary = value?.Copy();
         }
 
         public AdDecisionSnapshot Adopted { get; set; } // 正式采用时的候选状态.
@@ -34,7 +42,11 @@ namespace LSFramework.Ads.Tracking.Events
         public AdTier? TargetTier { get; set; } // 当时采用的目标档位.
         public AdTier? ActualTier { get; set; } // 实际加载或展示的档位.
         public bool? TargetAvailable { get; set; } // 决策结果确认的目标可用性.
+        public bool? IsFirstOpportunity { get; set; } // 本轮首次进入选库存的机会, 尚无决策时为空.
+        public bool? TargetReady { get; set; } // 展示选库存时原目标是否就绪, 未检查时为空.
+        public bool? BaseReady { get; set; } // 展示选库存时基准是否就绪, 未检查时为空.
         public bool? IsFallback { get; set; } // 本次展示是否使用基准兜底.
+        public string FallbackReason { get; set; } // 使用基准兜底时的原因分类.
         public AdLoadReason? LoadReason { get; set; } // 发起加载的原因.
         public int? RetryCount { get; set; } // 连续加载链中的重试次数.
         public long? RetryDelayMs { get; set; } // 本次退避等待毫秒数.
