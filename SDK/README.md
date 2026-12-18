@@ -41,6 +41,36 @@ AdsManager.TryShowInterstitial("GameWin");
 
 用 `config.ModelContext` 返回 `LSFramework.Ads.Decision.Data.AdModelContext`，每轮只读一次。固定字段为 `Country`、`DeviceBrand`、`OsVersion`、`Language`，序列字段为 `InstallDays`、`ActiveDays7D`、`SessionSeconds`、`TodayPlayTime`。SDK 补齐格式与同格式广告历史。内置模型从 19 项候选中取地区、格式及 7 项历史。预测变化量加回最近一次实收价后得到美元 eCPM。[19 项特征说明](../Docs/Analyzes/PixelAntsColony-数据维度对齐.md)
 
+### 配置双格式
+
+下面的 `interIds` 和 `rewardedIds` 各自从 Base 开始，后续按实际梯度升序排列。每种格式有 N 个梯度就配 N−1 个正数分界。只提供 Base 时该格式跳过预测。游戏提供各自的单元、价格表和宿主特征。
+
+```csharp
+var config = new AdsConfig(
+    rewardedIds: rewardedIds,
+    interstitialIds: interIds,
+    rewardedBoundaries: rewardedBoundaries,
+    interstitialBoundaries: interBoundaries)
+{
+    ModelContext = ReadAdModelContext
+};
+AdsManager.Init(config);
+```
+
+| 常规轮可见状态 | 选档依据 | `ls_ad_request.predicted_value` |
+| --- | --- | --- |
+| 内置模型有同格式历史，最新展示已结算 | 预测美元 eCPM，等于分界时进高档 | 梯度请求记录预测价，包括零 |
+| 最新展示待结算、资源损坏或推理失败 | 使用本轮冻结的最近一笔同格式已结算价格 | 省略，参考价见 `ls_ad_decision.reference_ecpm` |
+| 内置模型首次启动无价格、统计关闭或没有有效分界 | 仅 Base | 省略 |
+
+重启恢复历史后可以直接预测。初始化、正常关闭和上探结束后的常规恢复都会重新选档，迟到收益只供后续读取。主动上探目前仍按末次实收计算常规档和高档，详见[上探规则](../Docs/Analyzes/AppLovin-MAX-广告变现策略总结.md#美国插屏主动上探)。
+
+### 更新内置模型
+
+1. 按[训练指南](../Training/README.md#8-导出和反读验证)完成最终测试和反读。核对交付清单中的版本、特征、格式、目标、大小和 SHA-256。
+2. 替换 [model.bytes](Runtime/Decision/Model/Resources/AdsManager/model.bytes) 的文件内容，保留 `.meta` 和 GUID。资源路径为 `AdsManager/model`，同一个游戏中的该路径需唯一。下一次 SDK 初始化时加载新版本。
+3. 用本次导出的 `examples.json` 更新[测试对照样本](../Test/AI.Test/Decision/EcpmExamples.json)，同步核对[资源摘要和结构](../Test/AI.Test/Decision/EcpmModelReaderTest.cs)及依赖首版价格的用例。对照样本只在测试工程使用。重新运行[离线回归](../README.md)和 Unity 接入验证。
+
 ## 美国插屏实验
 
 在参与首测的游戏版本中，给 `config.ModelContext` 绑定游戏现有的输入读取方法，初始化前调用 `config.UseUsInterstitialExperiment()`。该方法在 Android 装入 [Base 和十档插屏 ID、九个分界](../Docs/Analyzes/AppLovin-MAX-广告变现策略总结.md#美国插屏单元表)，并按已提供的档位顺序为 `US` 开启插屏上探。价格 `7` 落在 `[6.856, 10.1298)`，对应 P15 单元 `7d4c0e226ab22057`。

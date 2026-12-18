@@ -72,6 +72,71 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
                 snapshots.All(row => Equals(row.Data["model_version"], "ecpm-v1")), "重复读取宿主或模型版本未随资源冻结.");
         }
 
+        /// <summary>公开入口下的待结算展示只能借用末价, 迟到收益不能改写已冻结的选档和预测字段.</summary>
+        internal static void PendingRevenue()
+        {
+            foreach (var format in new[] { AdFormat.INTER, AdFormat.REWARDED })
+            {
+                using var game = new ProbeGame();
+                if (format == AdFormat.INTER)
+                {
+                    game.Config.InterstitialIds = ["base", "low", "high"];
+                    game.Config.InterstitialBoundaries = [6.856];
+                }
+                else
+                {
+                    game.Config.RewardedIds = ["base", "low", "high"];
+                    game.Config.RewardedBoundaries = [6.856];
+                }
+                game.Start();
+
+                // 首笔实收为 8, 模型预测约 6.660 选 low. 第二次确认展示后先关闭, 故意延后收益.
+                game.Play(format, "base", 8);
+                game.Flow.OnAdLoaded(format, "low");
+                var accepted = format == AdFormat.INTER
+                    ? AdsManager.TryShowInterstitial("GameWin")
+                    : AdsManager.TryShowRewarded("Revive", null);
+                TestAssert.That(accepted, "第二次展示未被接受.");
+                var session = game.Presenter.Requests.Last();
+                session.OnDisplayed();
+                session.OnAdClosed();
+
+                // 待结算时按 8 回退到 high, 参考价、模型版本和真实预测字段分别核对.
+                var decision = game.Decision(format);
+                var request = game.Rows.Last(row => row.Name == "ls_ad_request").Data;
+                var snapshot = game.Rows.Last(row => row.Name == "ls_ad_snapshot").Data;
+                TestAssert.That(Equals(decision["selection_reason"], "PendingRevenue") &&
+                    Equals(decision["reference_ecpm"], 8d) && Equals(request["ad_unit_name"], "high") &&
+                    !request.ContainsKey("predicted_value") && Equals(snapshot["model_version"], "ecpm-v1") &&
+                    Equals(snapshot["decision_id"], decision["decision_id"]), $"待结算回退或采集错误, format={format}.");
+
+                // 迟到实收会更新统计, 当前决策和在途请求仍使用原来的信息.
+                var requests = game.Loader.Requests.Count;
+                session.OnRevenuePaid(0.012, "Test", "exact");
+                TestAssert.That(game.Reads == 3 && game.Loader.Requests.Count == requests &&
+                    Equals(game.Decision(format)["decision_id"], decision["decision_id"]) &&
+                    AdsManager.Statistics.Read(format).RecentEcpm.First().Equals(12d), "迟到收益改写了当轮选档或未计入历史.");
+            }
+        }
+
+        /// <summary>显式关闭本地统计后两个格式均使用基准, 快照单独注明没有统计.</summary>
+        internal static void StatisticsDisabled()
+        {
+            using var game = new ProbeGame();
+            game.Config.RewardedIds = ["rv-base", "rv-low"];
+            game.Config.InterstitialIds = ["i-base", "i-low"];
+            game.Config.Tracking.LocalStatistics = false;
+            game.Start();
+
+            // 仍保留模型版本与宿主信息, 不能合成零价或在没有历史的情况下请求梯度.
+            var snapshots = game.Rows.Where(row => row.Name == "ls_ad_snapshot").ToArray();
+            TestAssert.That(AdsManager.Statistics == null && snapshots.Length == 2 &&
+                snapshots.All(row => Equals(row.Data["input_status"], "no_statistics") &&
+                    Equals(row.Data["model_version"], "ecpm-v1") && !row.Data.ContainsKey("ecpm_lag_1")) &&
+                game.Loader.Requests.Count == 2 && game.Loader.Requests.All(item => item.AdUnitId.EndsWith("-base", StringComparison.Ordinal)),
+                "关闭统计后误请求梯度或合成价格.");
+        }
+
         /// <summary>从真实映射的点位和加载记录核对同一决策的价格及梯度.</summary>
         /// <param name="game">本地模拟游戏.</param>
         /// <param name="format">待核对的格式.</param>

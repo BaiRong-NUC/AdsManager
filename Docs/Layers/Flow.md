@@ -8,6 +8,7 @@
 
 | 时机 | 动作 |
 | --- | --- |
+| 初始选档 | `Init` 绑定价格委托，两个格式分别从同格式历史计算目标。首笔未结算且无历史时只备 Base。[模型与回退](Decision.md#本地价格模型) |
 | 平台就绪或主动预加载 | 先检查 Base，已有梯度在途时等待终态。手动预加载和前台复核共用同一库存及额度 |
 | 常规首档明确加载失败 | 默认只尝试相邻低一档，最低档直接使用 Base。`LowerOnLoadFailure=false` 时仅允许一次同档重试 |
 | 上探首档明确加载失败 | 首次机会绑定前且在有效期内，H 失败才发冻结的 N。H 和 N 各最多一次，共用一个 `DecisionId` |
@@ -28,7 +29,7 @@ flowchart TD
     Old -->|无| Probe{自然关闭且连跌、频控、Base 与候选检查通过？}
     Probe -->|否| Normal{常规目标为梯度？}
     Normal -->|否| Base
-    Normal -->|是| First[请求预测档]
+    Normal -->|是| First[请求预测价或回退末价对应档]
     First -->|明确失败| Lower{还可请求第二笔？}
     Lower -->|默认且有相邻低档| Second[请求低一档 · LowerTier]
     Lower -->|关闭退档且允许重试| Retry[同档退避一次 · Retry]

@@ -64,7 +64,7 @@ flowchart TD
 
 `AdLifecycleEvents` 和 `AdShowOpportunity` 将回调转换为事件，`AdTracker` 通过 `IAdEventSink` 分发。图中 `Decision/Features` 是本地订阅方，与 JSONL 各自按配置启用。两者都不直接上传文件。MAX 的 Bidding 字段含义见[平台适配层](Platform.md)。
 
-`AdFlow` 在首轮选档前自动绑定标量摘要。`AdDecision` 从已有的宿主输入复制国家特征，`AdLifecycleEvents` 在正式采用时与目标一起发布。`ShowRequested` 到 `ShowClosed` 的各次状态变化沿用同一 `ShowId`。详见[点位协议](../Analyzes/广告埋点对接.md)。
+`AdFlow` 在首轮选档前自动绑定标量摘要。内置模型版本由 `Init` 读取，在决策摘要、预测前和采用时快照、决策来源中统一使用。自定义模型版本取 `Tracking.ModelVersion`。`AdDecision` 从已有的宿主输入复制国家特征，`AdLifecycleEvents` 在正式采用时与目标一起发布。常规末价回退只在 `reference_ecpm` 记录参考价。`ShowRequested` 到 `ShowClosed` 的各次状态变化沿用同一 `ShowId`。详见[点位协议](../Analyzes/广告埋点对接.md)。
 
 ## Firebase 出口
 

@@ -58,12 +58,17 @@ flowchart LR
     Check -->|是| Local[EcpmModel · 只读参数]
     Check -->|否| Failed[模型不可用]
     Local -->|输入名称和列序| Bind[EcpmPredictor · 初始化绑定]
-    Frozen[同格式 19 项冻结输入] -->|逐轮读取入选的 9 项| Bind
-    Bind -->|类别原文和单精度数值| Score[逐树取叶、双精度累加、缩放和偏置]
+    Frozen[同格式 19 项冻结输入] -->|每轮检查| Ready{有末价且最新展示已结算？}
+    Ready -->|否| Fallback[已结算末价或 Base]
+    Ready -->|是| Project[投影 9 项入选特征]
+    Bind -->|按模型列序读取| Project
+    Project -->|类别原文和单精度数值| Score[逐树取叶、双精度累加、缩放和偏置]
     Score -->|原始分数| Restore[按训练目标还原美元 eCPM]
     Frozen -->|双精度最近实收价| Restore
-    Restore -->|AdTierModel| Choose[常规选档]
-    Failed -->|同格式最近已结算价或 Base| Choose
+    Restore -->|有效预测| Choose[常规选档]
+    Restore -->|输出异常| Fallback
+    Failed --> Fallback
+    Fallback --> Choose
     Custom -->|可异步返回| Choose
 ```
 
@@ -81,7 +86,7 @@ flowchart LR
 
 本机 i5-13600KF 使用 .NET 10 Release，预热后交替执行插屏和激励共 10,000 次。内置资源读取、解压和绑定一次约 0.34 ms，累计托管分配 225,384 字节，含临时缓冲。纯推理每次分配 0 字节，`AdTierModel` 委托每次约 6.7 μs、分配 80 字节，包含 `Task` 返回值。输入已冻结，计时范围从调用模型开始。不同运行的 JIT 和调度会影响耗时。
 
-Unity 6000.6.11f1 自带 Mono 加载同一文件，正式 SDK 委托复算 4,534 条 Python 样本，最大绝对价差小于 `1e-15`，参考档位一致。本机 Mono 预热后 10,000 次平均约 3.2 μs。以上是桌面测量，Unity 资源导入及真机 IL2CPP 开销需在游戏构建中核对。
+Unity 6000.6.11f1 的独立工程通过 `Resources.Load<TextAsset>` 读取包内文件，正式 SDK 委托复算 4,534 条 Python 样本，最大绝对价差小于 `1e-15`，参考档位一致。编辑器内预热后 10,000 次平均约 5.9 μs。通过 `AdsManager.Init` 配合本地模拟平台确认双格式冷启动、关闭后选档和版本上报。以上为桌面测量，真机 IL2CPP 开销留待游戏构建验收。
 
 ## 固定数据 · 5 项
 

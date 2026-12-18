@@ -153,6 +153,8 @@ namespace LSFramework.Ads.Tests
             Run("Unity 接入", UnityAdsManagerTest.ReviveOnMainThread);
             Run("内置模型绑定与自定义覆盖", EcpmEntryTest.Binding);
             Run("公开入口双格式模型推理与重启", EcpmEntryTest.BothFormats);
+            Run("公开入口内置模型待结算与迟到实收", EcpmEntryTest.PendingRevenue);
+            Run("公开入口内置模型关闭统计", EcpmEntryTest.StatisticsDisabled);
             Run("公开入口美国插屏冷启动上探", AdProbeEntryTest.UsColdStart);
             Run("公开入口双格式互斥与独立开关", AdProbeEntryTest.DualFormat);
             Run("公开入口切换地区与重启冷却", AdProbeEntryTest.RegionAndRestart);
