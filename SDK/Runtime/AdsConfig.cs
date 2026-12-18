@@ -12,7 +12,7 @@ namespace LSFramework.Ads
     {
         public AdTierModel Model { get; set; } // 常规价格预测入口, 实验范围内缺省时可用刚关闭展示的实收选档.
         public Func<AdModelContext> ModelContext { get; set; } // 每次预测前读取游戏与设备数据.
-        public bool LowerOnLoadFailure { get; set; } = true; // 目标加载失败后逐档回落, 基准继续退避.
+        public bool LowerOnLoadFailure { get; set; } = true; // 常规首档失败只退一档, 关闭时最多同档重试一次. 上探独立回到原常规档.
         public string[] RewardedIds { get; set; } // 激励单元, 首项是基准.
         public string[] InterstitialIds { get; set; } // 插屏单元, 首项是基准.
         public double[] RewardedBoundaries { get; set; } // 激励梯度之间的美元 eCPM 分界.

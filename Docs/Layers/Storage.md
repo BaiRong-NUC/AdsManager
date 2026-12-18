@@ -10,8 +10,9 @@
 ```mermaid
 flowchart LR
     Tracking[Tracking] -->|确认展示和结算| Stats[Decision/Features]
-    Load[取得上探加载权] -->|登记 UTC 时间与决策键| Stats
-    Stats -->|发单前保存成功| Request[请求广告平台]
+    Load[取得上探高档 H 加载权] -->|登记一次 UTC 时间与决策键| Stats
+    Stats -->|发单前保存成功| Request[请求高档 H]
+    Request -->|明确失败且本轮仍可退档| Recover[同轮请求 N，沿用原上探记录]
     Stats -->|发单前保存失败| Cancel[撤销登记并释放加载权]
     Stats -->|分格式保存| Storage[IAdStatisticsStore]
     Storage -->|启动恢复| Stats
@@ -26,4 +27,4 @@ JSONL 每次启动首次写入新建分卷，按 UTC 日期和容量轮转。单
 
 ## 上探频控
 
-首版统计 JSON 中 `Probe` 跟随同格式历史保存。发单登记需要在平台调用前保存成功，其余变更继续合并写入。重启遇到 `Pending` 时，保留已用次数，将结果记为 `Interrupted`，从恢复时的展示序号重新积累。损坏的频控记录单独隔离 24 小时，覆盖完整的滚动限次窗口。首次安装没有文件时可正常积累历史。
+首版统计 JSON 中 `Probe` 跟随同格式历史保存。H 发单前登记一次 `Starts`，回到 N 沿用原时间和决策键，N 确认展示并正常关闭时记 `NormalFallback`。其余变更合并写入。重启遇到 `Pending` 时，保留已用次数，将结果记为 `Interrupted`，从恢复时的展示序号重新积累。损坏的频控记录单独隔离 24 小时，覆盖完整的滚动限次窗口。首次安装没有文件时可正常积累历史。

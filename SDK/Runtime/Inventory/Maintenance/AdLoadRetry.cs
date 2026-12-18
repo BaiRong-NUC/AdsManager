@@ -9,7 +9,6 @@ namespace LSFramework.Ads.Inventory.Maintenance
     /// <summary>一个广告单元的退避状态. 宿主线程串行处理加载结果与延迟回调.</summary>
     internal sealed class AdLoadRetry
     {
-        private const int MaxTargetRetries = 2; // 非基准目标每轮允许的自动重试次数, 不含首次请求.
         private const int MaxExponent = 6; // 退避指数上限, 对应最长等待 64 秒.
         private IDisposable _pending; // 尚未执行的重试任务句柄, 空值表示没有等待中的任务.
         private Action _onCancelled; // 仅已登记且未到期的任务持有一次取消通知.
@@ -52,26 +51,26 @@ namespace LSFramework.Ads.Inventory.Maintenance
         /// <summary>仅在确认加载失败后登记一次退避, 到期交回库存维护流程核实需求.</summary>
         /// <param name="scheduler">宿主提供的可取消调度器.</param>
         /// <param name="unit">失败的实际单元, 用于日志定位.</param>
-        /// <param name="isBase">基准档持续补货, 其他档位每轮限制两次自动重试.</param>
+        /// <param name="hasBudget">基准可持续补货, 梯度由本轮实际发单数决定剩余额度.</param>
         /// <param name="source">安排退避的原失败请求.</param>
         /// <param name="events">记录实际登记与取消的可选采集入口.</param>
         /// <param name="retry">到期后复核当前档位与库存的操作.</param>
-        internal void Schedule(IScheduler scheduler, AdUnitInventory unit, bool isBase,
+        internal void Schedule(IScheduler scheduler, AdUnitInventory unit, bool hasBudget,
             AdLoadContext source, AdLifecycleEvents events, Action retry)
         {
             if (Blocked)
                 return;
 
-            // 首次失败等待 2 秒, 指数最多为 6, 长时间无填充时保持 64 秒间隔.
-            this._failures = Math.Min(this._failures + 1, MaxExponent);
-            if (!isBase && this._failures > MaxTargetRetries)
+            // 补货和首次请求可能各用一笔, 连续失败次数无法判断本轮还有没有发单额度.
+            if (!hasBudget)
             {
                 this._exhausted = true;
                 AdsLog.Info($"目标档本轮重试已用尽, format={unit.Format}, id={unit.AdUnitId}.");
                 return;
             }
 
-            // 到期先解除等待, 同步加载失败时才能登记下一次退避.
+            // 首次失败等待 2 秒, 指数最多为 6, 长时间无填充时保持 64 秒间隔.
+            this._failures = Math.Min(this._failures + 1, MaxExponent);
             var seconds = 1 << this._failures;
             var delay = TimeSpan.FromSeconds(seconds);
             try

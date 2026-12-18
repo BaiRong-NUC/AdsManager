@@ -75,7 +75,8 @@ namespace LSFramework.Ads.Tests.AI.Test.Decision
             TestAssert.That(AdProbePolicy.Evaluate(units, stats.Read(AdFormat.INTER), id, summary) == "OutsideWindow", "过期展示用于连跌.");
 
             // 复用上探库存、缺失结算和价格不满足条件时均走常规路径.
-            foreach (var source in new[] { AdShowSource.Probe, AdShowSource.ProbeFallback, AdShowSource.ReusedProbe, AdShowSource.Unknown })
+            foreach (var source in new[] { AdShowSource.Probe, AdShowSource.ProbeNormal, AdShowSource.ProbeFallback,
+                         AdShowSource.ReusedProbe, AdShowSource.Unknown })
             {
                 var record = history.Confirmed[1];
                 record.Source = source;

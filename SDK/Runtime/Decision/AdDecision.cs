@@ -23,6 +23,7 @@ namespace LSFramework.Ads.Decision
         private readonly Action _changed; // 采用新目标后通知流程层备货.
         private readonly Func<AdDecisionSummary, string> _checkStock; // 由流程层复核基准及两个候选, 返回跳过原因.
         private int _version; // 防止旧任务覆盖新一轮或退出后的状态.
+        private AdTier? _secondTier; // 正式采用时冻结的唯一后备梯度, 常规为相邻低档, 上探为提价前的常规档.
         internal AdTier? OriginalTarget { get; private set; } // 本轮首次选档, 退档后仍用于归因.
         internal AdTier? Target { get; private set; } // 当前备货档位, 等待预测时为空.
         internal string TargetId => Target.HasValue ? this._config.UnitId(Target.Value) : null; // 当前备货单元.
@@ -56,19 +57,24 @@ namespace LSFramework.Ads.Decision
         {
             ClosedShowId = closedShowId;
             OriginalTarget = Target = null;
+            this._secondTier = null;
             PredictedEcpm = null;
             Origin = null;
             _ = SelectAsync(++this._version);
         }
 
-        /// <summary>只对当前价格梯度退一档, 基准失败不再降档.</summary>
+        /// <summary>首档失败时消耗唯一的后备梯度, 后备失败或剩余额度不足时只保留基准.</summary>
         /// <param name="failed">真实失败的档位.</param>
-        /// <returns>是否已采用更低的备货档位.</returns>
-        internal bool TryLower(AdTier failed)
+        /// <param name="canRequest">本轮是否仍有梯度请求额度.</param>
+        /// <returns>是否已切换到后备梯度或基准.</returns>
+        internal bool TryLower(AdTier failed, bool canRequest)
         {
-            if (Origin?.IsProbe == true || Target != failed || failed == AdTier.Base)
+            if (Target != failed || failed == AdTier.Base)
                 return false;
-            Target = failed - 1;
+
+            // 先消费后备档再通知库存. 即使后备单元同步失败, 也不会继续向下查找第三档.
+            Target = canRequest ? this._secondTier ?? AdTier.Base : AdTier.Base;
+            this._secondTier = null;
             return true;
         }
 
@@ -212,6 +218,12 @@ namespace LSFramework.Ads.Decision
                 return;
             OriginalTarget = Target = target;
             PredictedEcpm = predictedEcpm;
+
+            // 上探从本轮已评估的 N 恢复, 不重新读取宿主或调用模型. P5 以下只有 Base.
+            if (summary?.IsProbe == true)
+                this._secondTier = summary.NormalTier;
+            else if (target > AdTier.Base + 1)
+                this._secondTier = target - 1;
 
             // 上探保留常规档 N 和参考价 C. 常规决策按实际预测值记录, 未取得价格时保留空值.
             if (summary != null && !summary.IsProbe)

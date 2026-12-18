@@ -9,7 +9,7 @@ namespace LSFramework.Ads.Flow
     /// <summary>宿主启动时提供的广告单元配置, 供预加载和展示共用.</summary>
     public sealed class AdFlowConfig
     {
-        public bool LowerOnLoadFailure { get; set; } // 启动前开启后, 目标加载失败逐档退至基准.
+        public bool LowerOnLoadFailure { get; set; } = true; // 常规首档失败只退一档, 关闭时最多同档重试一次.
         public Func<AdModelContext> ModelContext { get; set; } // 推理前读取的宿主输入.
         public AdTrackingOptions Diagnostics { get; set; } // 决策快照使用的版本与底价.
         public IAdStatisticsReader Statistics { get; set; } // 选档前读取的本地统计, 可独立于远程上报启用.

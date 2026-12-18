@@ -18,7 +18,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Inventory
     {
         private const AdFormat Format = AdFormat.REWARDED; // 默认测试的广告格式.
         private static readonly AdFlowConfig Single = new(new[] { "base" }); // 基准兼任目标的配置.
-        private static readonly AdFlowConfig Dual = new(new[] { "base", "target" }); // 可回退至基准的双档配置.
+        private static readonly AdFlowConfig Dual = new(["base", "target"]) { LowerOnLoadFailure = false }; // 验证过期补货后同档退避.
         private static readonly TimeSpan Interval = TimeSpan.FromMinutes(1); // 用户指定的复核周期.
 
         /// <summary>从加载成功开始计时, 超过半小时仍以平台结果为准.</summary>

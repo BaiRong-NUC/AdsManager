@@ -1,6 +1,6 @@
 # AdsManager
 
-Unity 全屏广告管理器。游戏传入版位和回调，SDK 为激励广告与插屏广告分别备货，展示时优先使用目标档，没有可用目标时尝试基准档。两个格式共用一个全屏展示权。
+Unity 全屏广告管理器。激励和插屏分别备货，共用全屏展示权。每种格式可同时准备 Base 和一笔梯度。梯度在途时用 Base，梯度就绪后优先展示估值较高的库存，估值缺失或相同时优先梯度。
 
 [上报点位与本地数据](Docs/Analyzes/广告埋点对接.md) · [文档导航与代码分层](Docs/Analyzes/广告SDK代码分层.md) · [Unity 接入](SDK/README.md#初始化与展示) · [训练与推理特征](Docs/Analyzes/PixelAntsColony-数据维度对齐.md) · [上探任务表](Docs/Analyzes/插屏主动上探V1任务表.md)
 
@@ -9,8 +9,8 @@ Unity 全屏广告管理器。游戏传入版位和回调，SDK 为激励广告�
 | 问题 | 当前行为 | 说明 |
 | --- | --- | --- |
 | 如何安装？ | 使用 `SDK/package.json` 或 Git 地址加 `?path=/SDK` | [Unity 包](SDK/README.md) |
-| 配很多个 ID 会全部加载吗？ | 每种格式按需准备基准和当前目标 | [Flow](Docs/Layers/Flow.md) |
-| 如何选档？ | 常规梯度默认逐档回退。插屏、激励可分别开启连跌上探，上探只试一次，失败尝试已有 Base | [Decision](Docs/Layers/Decision.md) |
+| 配很多个 ID 会全部加载吗？ | 每轮最多请求两个梯度，首档明确加载失败后才发第二档。跨轮等待上一笔终态，成功就复用 | [Flow](Docs/Layers/Flow.md) |
+| 如何选档？ | 常规走预测档 → 相邻低一档 → Base。主动上探走高一档 → 原常规档 → Base | [Decision](Docs/Layers/Decision.md) |
 | 广告没准备好怎么办？ | 不阻塞游戏等待加载；本次请求结束后由游戏恢复界面 | [Flow](Docs/Layers/Flow.md) |
 | 现在会上报哪些数据？ | SDK 默认自动上报选档、决策快照、加载请求、加载结果、展示机会、展示失败和收益七个点位。游戏业务点位按需调用 `FirebaseReporter.LogEvent` | [广告埋点流程图](Docs/Analyzes/广告埋点对接.md) |
 | 能恢复上次收益吗？ | 本地统计存档 v1 按格式恢复最近三次确认展示、待结算关联与最近十笔已结算价格 | [Storage](Docs/Layers/Storage.md) |

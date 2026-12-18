@@ -161,12 +161,19 @@ namespace LSFramework.Ads.Tests.AI.Test.Flow
             platform.Requests[0].OnAdClosed();
             platform.Requests[1].OnAdDisplayFailed();
             TestAssert.That(unit.State == AdUnitInventoryState.Reserved && flow.IsFullScreenBusy, "旧会话清理不能释放新占用.");
-            // 第三次展示关闭后模拟平台发不出加载请求, 已释放的展示和库存应允许后续重新预加载.
+            // 第三次展示关闭后最低梯度加载抛错. 已在途的基准接手, 手动预加载不能重发最低档.
             loader.LoadFailure = new InvalidOperationException("模拟关闭后 Load 抛错.");
             platform.Requests[2].OnAdClosed();
             TestAssert.That(unit.State == AdUnitInventoryState.Idle && !flow.IsFullScreenBusy, "当前会话关闭后应释放占用.");
             loader.LoadFailure = null;
-            TestAssert.That(reservation.TryPreload(), "关闭后预加载抛错应允许后续重试.");
+            TestAssert.That(!reservation.TryPreload(), "最低档失败后手动预加载重发了梯度.");
+
+            // 基准就绪后可以继续展示, 只有该次关闭推进下一轮时才能再次加载原梯度.
+            preloader.OnAdLoaded(Route.Format, Route.AdUnitIds[0]);
+            TestAssert.That(flow.TryShow(reservation, Placement) && platform.Requests[3].AdUnitId == Route.AdUnitIds[0],
+                "最低档失败后基准未接手.");
+            platform.Requests[3].OnAdClosed();
+            TestAssert.That(unit.State == AdUnitInventoryState.Loading, "进入新轮后未恢复梯度请求.");
         }
 
         /// <summary>模拟指定单元完成一轮预加载, 返回原库存供场景跟踪状态.</summary>

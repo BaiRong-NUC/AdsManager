@@ -57,13 +57,8 @@ namespace LSFramework.Ads.Tests.AI.Test.Flow
                     unit.Expiration.Schedule(clock, unit, () => { });
                 if (mode is "retry" or "exhausted")
                 {
-                    // 前两次等待到期后继续登记失败, 第三次失败使目标的本轮重试额度耗尽.
-                    for (var attempt = 0; attempt < (mode == "retry" ? 1 : 3); attempt++)
-                    {
-                        unit.Retry.Schedule(clock, unit, false, null, null, () => { });
-                        if (mode == "exhausted")
-                            clock.AdvanceBy(TimeSpan.FromSeconds(4));
-                    }
+                    // 分别模拟首笔失败还有重试额度和第二笔失败已耗尽额度, 两种状态均暂时不可发单.
+                    unit.Retry.Schedule(clock, unit, mode == "retry", null, null, () => { });
                 }
 
                 // 确认第三笔后具备连跌条件. 复用已有单元和常规补货均不能记为真实上探.
@@ -117,8 +112,8 @@ namespace LSFramework.Ads.Tests.AI.Test.Flow
                 "到期回调结束了已经绑定的原会话.");
         }
 
-        /// <summary>确认正式上探只发一个梯度, 同步异常、异步失败和重复通知都直接使用旧基准.</summary>
-        internal static void SingleRequest()
+        /// <summary>高档明确失败后只尝试原常规档, 两次失败共用一笔上探额度并复用旧基准.</summary>
+        internal static void FailedBothTiers()
         {
             foreach (var format in new[] { AdFormat.INTER, AdFormat.REWARDED })
             foreach (var lower in new[] { true, false })
@@ -138,9 +133,25 @@ namespace LSFramework.Ads.Tests.AI.Test.Flow
                 var selected = scene.Decision.Data;
                 if (lower)
                 {
+                    // 仍在加载时调用各备货入口, 以及收到不匹配的旧失败, 均不得提前发出原常规档.
+                    scene.Clock.AdvanceBy(TimeSpan.FromSeconds(35));
+                    scene.Flow.OnForeground();
+                    scene.Flow.OnAdLoadFailed(format, "high", loadId: "stale");
+                    TestAssert.That(!scene.Flow.TryPreloadInterstitial() && !scene.Flow.TryPreloadRewarded() &&
+                        scene.Loader.Requests.Count == 3, "上探高档仍在途时并发请求了原常规档.");
                     scene.Flow.OnAdLoadFailed(format, "high", "no fill");
                     scene.Flow.OnAdLoadFailed(format, "high", "no fill");
                 }
+
+                // 只有高档失败后才会出现第二笔请求. 退档不另建决策、重算参考价或重复计入上探频控.
+                var recovery = scene.Rows.Last(row => row.Name == "ls_ad_request").Data;
+                var chain = scene.Events.Events.Where(item => item.Data.DecisionId == selected.DecisionId).ToArray();
+                TestAssert.That(Equals(recovery["load_reason"], "ProbeNormal") && Equals(recovery["actual_tier"], 2L) &&
+                    Equals(recovery["decision_id"], selected.DecisionId) && Equals(recovery["predicted_value"], 5.6d) &&
+                    !recovery.ContainsKey("parent_load_id") && chain.Single(item => item.EventType == AdEventType.LoadFailed).Sequence <
+                    chain.Last(item => item.EventType == AdEventType.LoadRequested).Sequence, "上探恢复请求的顺序或关联错误.");
+                scene.Flow.OnAdLoadFailed(format, "low", "no fill");
+                scene.Flow.OnAdLoadFailed(format, "low", "duplicate");
 
                 // 主动预加载、重试时点、前台恢复均不得补发梯度. 两层出口沿用相同决策和发单时刻.
                 scene.Flow.TryPreloadInterstitial();
@@ -149,12 +160,13 @@ namespace LSFramework.Ads.Tests.AI.Test.Flow
                 scene.Flow.OnForeground();
                 var request = scene.Rows.Single(row => row.Name == "ls_ad_request" && Equals(row.Data["ad_unit_name"], "high")).Data;
                 var summary = scene.Rows.Single(row => row.Name == "ls_ad_decision" && Equals(row.Data["decision_id"], selected.DecisionId)).Data;
-                TestAssert.That(scene.Loader.Requests.Select(item => item.AdUnitId).SequenceEqual(["base", "low", "high"]) &&
+                TestAssert.That(scene.Loader.Requests.Select(item => item.AdUnitId).SequenceEqual(["base", "low", "high", "low"]) &&
+                    !Equals(request["ad_unique_id"], recovery["ad_unique_id"]) &&
                     Equals(summary["is_probe"], 1L) && Equals(summary["normal_tier"], 2L) && Equals(summary["target_tier"], 3L) &&
                     Equals(summary["probe_ecpm"], 7d) && Equals(summary["selection_reason"], "PriceDecay") &&
                     Equals(summary["probe_count_24h"], 0L) && Equals(summary["decision_country"], "JP") &&
                     Equals(request["decision_id"], selected.DecisionId) && Equals(request["predicted_value"], 5.6d) &&
-                    Equals(request["request_time_ms"], scene.Stats.Read(format).Probe.LastStart), "上探重复发单、退档或记录了错误价格.");
+                    Equals(request["request_time_ms"], scene.Stats.Read(format).Probe.LastStart), "上探重复发单或记录了错误价格.");
 
                 // 关闭后才收到基准实收. 当前展示归新决策, 实际库存保持原地区和 ID.
                 TestAssert.That(scene.Show(), "上探失败后没有尝试已有基准.");
@@ -169,6 +181,44 @@ namespace LSFramework.Ads.Tests.AI.Test.Flow
                     paid.IsFallback == true && paid.FallbackReason == "LoadFailed" && paid.RevenueUsd.Equals(0.0052d) &&
                     history.RecentShows[0].Source == AdShowSource.ProbeFallback && history.Probe.Result == "Fallback" &&
                     history.Probe.NormalShows == 0 && history.Probe.Starts.Count == 1, "跨轮兜底、结算或恢复计数错误.");
+            }
+        }
+
+        /// <summary>原常规档填充成功时按实际加载归属收益, 不能记成高档命中或积累普通展示.</summary>
+        internal static void NormalAfterProbe()
+        {
+            foreach (var format in new[] { AdFormat.INTER, AdFormat.REWARDED })
+            {
+                // 在上探前切换常规模型输出, 保证失败时沿用已冻结的低档, 重新调用模型会选错档位.
+                using var scene = new ProbeScenario(format);
+                scene.Price = 8;
+                scene.CloseThird();
+                var decision = scene.Decision.Data.DecisionId;
+                scene.Flow.OnAdLoadFailed(format, "high", canRetry: false);
+                var recovery = scene.Events.Events.Last(item => item.EventType == AdEventType.LoadRequested).Data;
+                TestAssert.That(recovery.LoadReason == AdLoadReason.ProbeNormal && recovery.AdUnitId == "low" &&
+                    recovery.DecisionId == decision && recovery.TargetTier == (AdTier)3, "高档失败后没有回到冻结的原常规档.");
+
+                // 先收到旧高档的迟到成功, 再收到真实后备成功. 提交和迟到收入只能关联第二笔.
+                scene.Flow.OnAdLoaded(format, "high");
+                scene.Flow.OnAdLoaded(format, "low", recovery.LoadId);
+                TestAssert.That(scene.Show() && scene.Presenter.Requests.Last().AdUnitId == "low", "原常规档就绪后仍提交了基准.");
+                var session = scene.Presenter.Requests.Last();
+                session.OnDisplayed();
+                session.OnRevenuePaid(0.0058, "network", "exact");
+                session.OnAdClosed();
+                session.OnRevenuePaid(0.0058, "network", "exact");
+
+                // 新轮决策可读到本次上探结果, 原始目标仍只有一条不可用反馈.
+                var history = scene.Stats.Read(format);
+                var paid = scene.Events.Events.Single(item => item.EventType == AdEventType.RevenuePaid && item.Data.DecisionId == decision).Data;
+                var resolved = scene.Events.Events.Single(item => item.EventType == AdEventType.DecisionResolved && item.Data.DecisionId == decision);
+                var snapshot = scene.Rows.Last(row => row.Name == "ls_ad_snapshot").Data;
+                TestAssert.That(resolved.Data.TargetAvailable == false && paid.LoadId == recovery.LoadId && paid.IsFallback == false &&
+                    paid.ActualTier == (AdTier)2 && paid.ShowSource == AdShowSource.ProbeNormal && history.Probe.NormalShows == 0 &&
+                    history.Probe.Starts.Count == 1 && history.Probe.Result == "NormalFallback" &&
+                    scene.Decision.Data.DecisionSummary.LastProbeResult == "NormalFallback" &&
+                    ((string)snapshot["recent_shows"]).Split('|')[0].EndsWith(",6,1", StringComparison.Ordinal), "后备成功被误计为高档或普通展示.");
             }
         }
 
@@ -201,28 +251,93 @@ namespace LSFramework.Ads.Tests.AI.Test.Flow
         /// <summary>首次机会占用基准后, 迟到的梯度可以按原始发单归属复用, 但不算普通展示.</summary>
         internal static void ReuseLateStock()
         {
-            using var scene = new ProbeScenario(AdFormat.INTER);
+            foreach (var format in new[] { AdFormat.INTER, AdFormat.REWARDED })
+            foreach (var price in new[] { 5.6, 7, double.NaN })
+                VerifyLateStock(format, price);
+        }
+
+        /// <summary>下一轮选低档、同档或仅基准时, 均须等待并优先使用原高档.</summary>
+        /// <param name="format">当前格式.</param>
+        /// <param name="price">基准关闭后新一轮的预测值.</param>
+        private static void VerifyLateStock(AdFormat format, double price)
+        {
+            using var scene = new ProbeScenario(format);
             scene.CloseThird();
             var probe = scene.Decision.Data.DecisionId;
             var load = scene.Events.Events.Single(item => item.EventType == AdEventType.LoadRequested && item.Data.AdUnitId == "high").Data;
 
-            // 展示时梯度仍在途, 先绑定上一轮 Base. 下一轮模型也选中高档, 只能等待原请求.
+            // 展示时梯度仍在途, 先绑定上一轮 Base. 即使新一轮改选其他档, 也只能补基准.
             TestAssert.That(scene.Show(), "在途目标未走基准兜底.");
-            scene.Price = 7;
+            scene.Price = price;
             var fallback = scene.Presenter.Requests.Last();
             fallback.OnDisplayed();
             fallback.OnAdClosed();
-            scene.Flow.OnAdLoaded(AdFormat.INTER, "high", load.LoadId);
-            TestAssert.That(scene.HighRequests == 1 && scene.Show(), "迟到梯度未复用或被重复加载.");
+            scene.Flow.OnAdLoaded(format, "base");
+            scene.Flow.OnForeground();
+            scene.Clock.AdvanceBy(TimeSpan.FromMinutes(1));
+            TestAssert.That(fallback.AdUnitId == "base" && !scene.Flow.TryPreloadInterstitial() && !scene.Flow.TryPreloadRewarded() &&
+                scene.Loader.Requests.Select(item => item.AdUnitId).SequenceEqual(["base", "low", "high", "base"]), "跨轮并发请求了低档.");
+            scene.Flow.OnAdLoaded(format, "high", load.LoadId);
+            TestAssert.That(scene.Loader.Requests.Count == 4 && scene.Show(), "迟到梯度未复用或被重复加载.");
 
             // 第二个会话使用上轮的异步结果. 这次展示不能提前恢复上探额度.
             var reused = scene.Presenter.Requests.Last();
             reused.OnDisplayed();
             var data = scene.Events.Events.Last(item => item.EventType == AdEventType.ShowSubmitted).Data;
-            var history = scene.Stats.Read(AdFormat.INTER);
-            TestAssert.That(data.LoadId == load.LoadId && data.LoadDecisionId == probe && data.DecisionId != probe &&
+            var history = scene.Stats.Read(format);
+            TestAssert.That(reused.AdUnitId == "high" && data.ActualTier == (AdTier)3 && data.LoadId == load.LoadId &&
+                data.LoadDecisionId == probe && data.DecisionId != probe &&
                 history.RecentShows[0].Source == AdShowSource.ReusedProbe && history.Probe.NormalShows == 0,
                 "复用上探库存被改成新决策发单或计入普通展示.");
+        }
+
+        /// <summary>首个机会已经绑定基准时, 高档失败不能再补旧轮, 在途原常规档仍可留给下一轮.</summary>
+        internal static void BoundFallback()
+        {
+            foreach (var format in new[] { AdFormat.INTER, AdFormat.REWARDED })
+            foreach (var highFailedBeforeShow in new[] { false, true })
+            {
+                // 分别在高档在途和高档失败后原常规档在途时申请展示, 此次只能用基准.
+                using var scene = new ProbeScenario(format);
+                scene.CloseThird();
+                if (highFailedBeforeShow)
+                    scene.Flow.OnAdLoadFailed(format, "high");
+                var load = scene.Events.Events.Last(item => item.EventType == AdEventType.LoadRequested).Data;
+                var before = scene.Loader.Requests.Count;
+                TestAssert.That(scene.Show() && scene.Presenter.Requests.Last().AdUnitId == "base", "梯度在途时未使用基准.");
+                var record = scene.Events.Events.Last(item => item.EventType == AdEventType.ShowSubmitted).Data;
+                TestAssert.That(record.FallbackReason == "InFlightAtShow" && record.TargetReady == (highFailedBeforeShow ? null : false),
+                    "后备档在途与原始目标就绪状态混淆.");
+
+                // 基准已绑定并确认展示, 此时才交付原请求终态. 两种结果都只能保留当前展示会话.
+                var baseline = scene.Presenter.Requests.Last();
+                baseline.OnDisplayed();
+                if (highFailedBeforeShow)
+                    scene.Flow.OnAdLoaded(format, "low", load.LoadId);
+                else
+                    scene.Flow.OnAdLoadFailed(format, "high", loadId: load.LoadId);
+                TestAssert.That(scene.Loader.Requests.Count == before && scene.Presenter.Requests.Count == 2,
+                    "基准展示过程中旧上探继续发单或改播.");
+                baseline.OnAdClosed();
+
+                // 迟到成功由新轮复用, 迟到失败只允许新轮首次发单, 两者都沿用原上探的唯一一次频控.
+                var history = scene.Stats.Read(format).Probe;
+                TestAssert.That(history.Starts.Count == 1 && history.Result == "Fallback" &&
+                    scene.Loader.Requests.Count == before + (highFailedBeforeShow ? 1 : 2), "跨轮备货或频控计数错误.");
+                if (highFailedBeforeShow)
+                {
+                    TestAssert.That(scene.Show(), "迟到的原常规档不能展示.");
+                    var reused = scene.Events.Events.Last(item => item.EventType == AdEventType.ShowSubmitted).Data;
+                    TestAssert.That(reused.LoadId == load.LoadId && reused.ShowSource == AdShowSource.ReusedProbe,
+                        "跨轮复用原常规档丢失上探来源.");
+                }
+                else
+                {
+                    var latest = scene.Events.Events.Last(item => item.EventType == AdEventType.LoadRequested).Data;
+                    TestAssert.That(latest.LoadReason == AdLoadReason.Closed && latest.DecisionId != load.DecisionId,
+                        "高档迟到失败被算作旧轮恢复请求.");
+                }
+            }
         }
 
         /// <summary>平台复核异常、明确过期以及两档均不可用时各自只消耗一次机会.</summary>

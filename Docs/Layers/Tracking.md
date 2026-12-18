@@ -21,8 +21,8 @@ flowchart TD
         Contracts["Tracking/IAdEventSink<br/>订阅广告事件"]
         Decision -->|预测价格与单元| Flow
         Decision -->|目标与选档结果| Tracking
-        Flow -->|加载需求| Inventory
-        Inventory -->|LoadId 与发单来源| Tracking
+        Flow -->|Base 独立、梯度串行| Inventory
+        Inventory -->|每笔请求独立 LoadId、原决策和加载结果| Tracking
         Flow -->|ShowId、两份来源、展示、奖励与收益| Tracking
         Tracking --> Contracts
     end
@@ -88,7 +88,7 @@ flowchart TD
 | `SchemaVersion`、`SessionId`、`EventId`、`Sequence`、`TimestampUtc` | 逐行校验 `SchemaVersion=1`，按完整 `EventId` 去重。`Sequence` 只在同一运行周期内排序，时间为 UTC 毫秒 |
 | `EventType`、`Format` | 事件名和格式为字符串。`Data` 内部枚举按数值序列化，例如 `ModelInput.Format` 的 `0` 为 `INTER`，`1` 为 `REWARDED` |
 | `Data` | [生命周期数据](../../SDK/Runtime/Tracking/Events/AdEvent.cs)。`DecisionSelected` 提供选档摘要和两个采样时点，后续事件通过 ID 关联。未知或未发生的事实保留空值 |
-| `RecentShows[].Source`、`ShowSource` | `0` 未知、`1` 普通基准、`2` 常规梯度、`3` 上探、`4` 上探基准兜底、`5` 复用上探库存。已结算用 `RevenueUsd` 非空判断，`RevenueUtcMs` 是收入到达时间 |
+| `RecentShows[].Source`、`ShowSource` | `0` 未知、`1` 普通基准、`2` 常规梯度、`3` 上探高档、`4` 上探基准兜底、`5` 复用上探梯度、`6` 上探失败后原常规档。已结算用 `RevenueUsd` 非空判断，`RevenueUtcMs` 是收入到达时间 |
 
 | `DecisionSelected` 字段 | 记录内容 |
 | --- | --- |
@@ -134,11 +134,13 @@ flowchart TD
 | `RevenueId` | 一次收益记录 | 不能假定与游戏既有收益事件共享 |
 | `SessionId`、`Sequence`、`EventId` | 运行周期、周期内顺序、单条事件 | 同毫秒按序号区分，同一条事件分发到多个接收器时 ID 不变 |
 
-同轮退档沿用 `DecisionId` 和原始 `TargetTier`，`ActualTier` 记录实际档位。`LowerTier` 发单获得新 `LoadId`，不算同档 `Retry`。梯度加载沿用原 `PredictedEcpm`，独立基准加载留空。低档可用不会把原目标的 `DecisionResolved` 改成成功。
+同轮最多两笔梯度请求。常规退一档用 `LowerTier`，上探 H 失败后回到 N 用 `ProbeNormal`。两者沿用 `DecisionId`、原始 `TargetTier` 和 `PredictedEcpm`，按实际档位写 `ActualTier`，分配新 `LoadId`。只有同档 `Retry` 使用 `ParentLoadId`。独立基准加载的预测价留空。原目标的 `DecisionResolved` 仍记录失败。
 
-`ShowSource` 记录实际动作。常规基准和梯度分别取 `Base`、`Normal`。当策略选择上探时，目标展示和基准兜底分别为 `Probe`、`ProbeFallback`，后续轮次复用该梯度为 `ReusedProbe`。`ShowRequested` 仅冻结当时已知的展示决策与游戏快照。实际选库存后才添加首次机会和复核状态，成功占用后才绑定库存加载来源。[跨轮时序与远程字段](../Analyzes/广告埋点对接.md)
+`ShowSource` 记录实际动作。常规基准和梯度分别取 `Base`、`Normal`。上探轮展示 H、N、Base 分别为 `Probe`、`ProbeNormal`、`ProbeFallback`，下一轮的 `last_probe_result` 分别为 `Displayed`、`NormalFallback`、`Fallback`。跨轮复用 H 或 N 记 `ReusedProbe`。`ShowRequested` 冻结展示决策与游戏快照，选库存后添加首次机会和复核状态，占用后绑定原加载来源。[跨轮时序与远程字段](../Analyzes/广告埋点对接.md)
 
-`is_probe=1` 表示已选中目标。统计实际发单时再匹配 `decision_id` 和 `actual_tier=probe_tier`。上探梯度的 `request_time_ms` 与本地 `Probe.Starts` 共用取得加载权时的 UTC 毫秒。基准的补货与重试独立于梯度额度。
+`IsFallback` 表示梯度目标实际展示了 Base。因基准估值更高选择 Base 时记录 `HigherBaseValue`，梯度在途时记录 `InFlightAtShow`，两次明确失败后记录 `LoadFailed`。未实际复核原目标时 `TargetReady` 为空。
+
+`is_probe=1` 表示已选中目标。统计实际发单时再匹配 `decision_id` 和 `actual_tier=probe_tier`。只有高档 H 的 `request_time_ms` 与本地 `Probe.Starts` 共用取得加载权时的 UTC 毫秒。基准的补货与重试独立于梯度额度。
 
 上探没有正常关闭时，下一轮恢复备货的发单原因为 `ProbeRecovery`。正常关闭后的备货记 `Closed`。最近一次真实上探的结束原因取 `last_probe_result`，只选中、未发单的动作不会覆盖它。
 

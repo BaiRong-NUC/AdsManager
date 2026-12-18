@@ -23,10 +23,13 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
             foreach (var price in new[] { 8d, 6.5, 5.6 })
                 game.Play(AdFormat.INTER, Low, price);
 
-            // 第一次手动预加载发现授权撤销, 恢复到常规 P5. 第二次只能复用刚建立的在途请求.
+            // 停用后恢复到常规 P5, 旧 P15 仍在途. 重复手动预加载只能等待原请求的终态.
             game.Config.InterstitialProbe.Enabled = false;
-            TestAssert.That(AdsManager.TryPreloadInterstitial() && !AdsManager.TryPreloadInterstitial(),
-                "手动恢复未返回真实发单结果.");
+            TestAssert.That(!AdsManager.TryPreloadInterstitial() && !AdsManager.TryPreloadInterstitial() &&
+                game.Loader.Requests.Last().AdUnitId == High, "手动恢复绕过了高档在途限制.");
+
+            // 明确失败后仅执行最新常规需求. 发单归属恢复轮, 不再从原上探轮补发 P5.
+            game.Flow.OnAdLoadFailed(AdFormat.INTER, High);
             var request = game.Rows.Last(row => row.Name == "ls_ad_request").Data;
             var summary = game.Decision(AdFormat.INTER);
             TestAssert.That(Equals(summary["last_probe_result"], "Disabled") && Equals(summary["is_probe"], 0L) &&
@@ -55,8 +58,13 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
                 Equals(decision["is_probe"], 1L) && Equals(decision["decision_country"], "US") && Equals(decision["probe_ecpm"], 7d) &&
                 Equals(request["ad_unit_name"], High) && Equals(request["predicted_value"], 5.6d), "无模型首测未准确命中 P15.");
 
-            // 同步无填充后重复预加载, 所有链路仍需指向实际占用的旧基准和当前上探决策.
+            // P15 无填充后只发 P5, 两档各用独立请求键. P5 在途或也失败时重复预加载均不增加请求.
             game.Flow.OnAdLoadFailed(AdFormat.INTER, High, "no fill");
+            var normal = game.Rows.Last(item => item.Name == "ls_ad_request").Data;
+            TestAssert.That(Equals(normal["ad_unit_name"], Low) && Equals(normal["load_reason"], "ProbeNormal") &&
+                Equals(normal["decision_id"], decision["decision_id"]) && !Equals(normal["ad_unique_id"], request["ad_unique_id"]) &&
+                !AdsManager.TryPreloadInterstitial() && game.Reads == 3, "P15 失败后的原常规档发单错误.");
+            game.Flow.OnAdLoadFailed(AdFormat.INTER, Low, "no fill");
             TestAssert.That(!AdsManager.TryPreloadInterstitial() && AdsManager.TryShowInterstitial("GameWin"), "上探失败未复用旧基准.");
             var session = game.Presenter.Requests.Last();
             session.OnDisplayed();
@@ -106,11 +114,15 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
                 interstitial.OnDisplayed();
                 interstitial.OnAdClosed();
 
-                // 释放全屏权后激励可独立尝试. 高档失败走基准, 普通组直接提交普通梯度.
+                // 释放全屏权后激励可独立尝试. 高档失败先回到原常规档, 普通组直接提交普通梯度.
                 if (enableRewarded)
+                {
+                    TestAssert.That(!AdsManager.TryPreloadRewarded() && game.Loader.Requests.Last(pair => pair.Format == AdFormat.REWARDED).AdUnitId == "rv-high",
+                        "高档仍在途时并发加载了激励常规档.");
                     game.Flow.OnAdLoadFailed(AdFormat.REWARDED, "rv-high");
-                else
-                    game.Flow.OnAdLoaded(AdFormat.REWARDED, "rv-low");
+                    TestAssert.That(game.Loader.Requests.Last() == (AdFormat.REWARDED, "rv-low"), "激励未回到原常规档.");
+                }
+                game.Flow.OnAdLoaded(AdFormat.REWARDED, "rv-low");
                 AdsManager.UpdateGameContext(new AdShowContext { UnitId = "round", Flag = "daily" });
                 TestAssert.That(AdsManager.TryShowRewarded("Revive", () => rewards++, () => closes++, rewardType: "revive"),
                     "插屏释放后激励未启动.");
@@ -124,7 +136,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
                 session.OnRevenuePaid(0, "Test", "exact");
                 var paid = game.Rows.Last(row => row.Name == "ad_impression").Data;
                 TestAssert.That(rewards == 1 && closes == 2 && Equals(submitted["is_first_opportunity"], 1L) &&
-                    Equals(paid["ad_unit_name"], enableRewarded ? "rv-base" : "rv-low") && Equals(paid["reward_type"], "revive") &&
+                    Equals(paid["ad_unit_name"], "rv-low") && Equals(paid["reward_type"], "revive") &&
                     Equals(paid["decision_id"], rewarded["decision_id"]) && Equals(paid["value"], 0d) &&
                     AdsManager.Statistics.Read(AdFormat.REWARDED).Probe.Starts.Count == (enableRewarded ? 1 : 0),
                     "激励错误消耗首次机会、重复发奖或实收归属错误.");
@@ -179,10 +191,10 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
             foreach (var price in new[] { 8d, 6.5, 5.6 })
                 game.Play(AdFormat.REWARDED, "low", price);
 
-            // 首个机会还未到达即满 30 分钟, 原梯度此时才加载成功. 常规决策应继续选自己的低档.
+            // 首个机会还未到达即满 30 分钟, 常规轮只登记需求. 原高档随后成功时优先交付这份库存.
             game.Clock.AdvanceBy(TimeSpan.FromMinutes(30));
+            TestAssert.That(!AdsManager.TryPreloadRewarded() && game.Loader.Requests.Last().AdUnitId == "high", "到期后并发请求低档.");
             game.Flow.OnAdLoaded(AdFormat.REWARDED, "high");
-            game.Flow.OnAdLoaded(AdFormat.REWARDED, "low");
             var rewards = 0;
             var closes = 0;
             TestAssert.That(!AdsManager.TryPreloadInterstitial() && AdsManager.TryShowRewarded("Revive", () => rewards++, () => closes++),
@@ -192,9 +204,9 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
             session.OnRewardReceived();
             session.OnAdClosed();
             game.Clock.AdvanceBy(TimeSpan.Zero);
-            TestAssert.That(session.AdUnitId == "low" && rewards == 0 && closes == 1 &&
+            TestAssert.That(session.AdUnitId == "high" && rewards == 0 && closes == 1 &&
                 AdsManager.Statistics.Read(AdFormat.REWARDED).Probe.Result == "Expired" &&
-                game.Loader.Requests.Last() == (AdFormat.REWARDED, "low"), "过期梯度覆盖常规目标或失败后误发奖励.");
+                game.Loader.Requests.Last() == (AdFormat.REWARDED, "low"), "迟到高档未复用、失败后未恢复常规备货或误发奖励.");
         }
     }
 }

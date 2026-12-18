@@ -24,7 +24,7 @@
 | `ls_ad_load` 参数 | 取值 |
 | --- | --- |
 | `ad_source` | 加载成功的广告来自哪个渠道。将 `AdInfo.NetworkName` 从 MAX 回调传给库存和采集层 |
-| `value` | 加载时可见的单次广告价值。需核实当前插件在 `OnAdLoaded` 时返回的 `AdInfo.Revenue` 及其精度。缺失或无效时省略，不能当作竞价原始出价或已结算收入 |
+| `value` | `OnAdLoaded` 回调的 `AdInfo.Revenue`，单次美元估值。非负有限值写入库存，两份有效估值供 Flow 比较。缺失或无效时省略，实际结算取收益回调 |
 | `network_responses` | 成功从 `AdInfo`、失败从 `ErrorInfo` 读取 `WaterfallInfo.NetworkResponses`，仅编码可用的渠道、加载状态、耗时和错误码。缺失不代表无人出价 |
 | `retry_times` | 由[库存](Inventory.md)按格式和单元维护，首败为 1，成功清零 |
 | `message` | 加载失败时的 `ErrorInfo.Message`。仅传可安全分享的原因，去除标识符、凭据和 URL 参数，无法安全提取时用错误分类 |

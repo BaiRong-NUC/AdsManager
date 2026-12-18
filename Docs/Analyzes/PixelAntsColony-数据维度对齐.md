@@ -37,7 +37,7 @@
 
 ## 样本核对
 
-`snapshot.features` 同时覆盖规则和常规模型使用的选档输入。`selection_reason=PriceDecay` 时 `reference_ecpm`、`predicted_value` 是刚关闭的已结算末价 C，`probe_ecpm` 是 C × 1.25，`probe_tier` 限制在常规档的上一档以内。样本按同一决策下的实际梯度发单时间观察首次有效机会，保留跨轮 Base 兜底的实收。
+`snapshot.features` 覆盖规则和常规模型使用的选档输入。`selection_reason=PriceDecay` 时 `reference_ecpm`、`predicted_value` 是刚关闭的已结算末价 C，`probe_ecpm` 是 C × 1.25，`probe_tier` 最多升一档。以高档 H 的实际发单时间观察首次有效机会。同轮 H 失败后请求的 `ProbeNormal` 沿用 `normal_tier` 和参考价，保留两笔加载与实际展示库存的归属。展示选择使用的加载估值和事后实收均独立于本轮预测输入。
 
 - **时点**　预测前读取一次宿主。`through_sequence` 对应本地 `PredictionInput.ThroughSequence`。训练读取 `snapshot.features`，`inventory_before` 记录当时库存，`inventory_adopted` 只用于核对采用时的变化。历史 SQL 用展示时间近似，排除同微秒及以后记录。
 - **匹配**　快照缺失时 `snapshot` 为空。只有 `input_status` 为 `ready` 或 `no_statistics` 时才恢复输入。快照和摘要同名的历史价格取快照值。`recent_shows` 中保留的待结算位置与价格序列分别解析。

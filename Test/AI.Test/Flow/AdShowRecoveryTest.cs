@@ -59,7 +59,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Flow
             using var clock = new ManualScheduler();
             var loader = new RecordingAdLoader();
             var presenter = new RecordingAdPresenter();
-            var config = new AdFlowConfig(new[] { "reward" }, new[] { "base", "target" });
+            var config = new AdFlowConfig(["reward"], ["base", "target"]) { LowerOnLoadFailure = false };
             using var flow = new AdFlow(config, loader, presenter, (_, _) => true, TestPrices.First, scheduler: clock);
             flow.PreloadOnSdkReady();
             flow.OnAdLoaded(Format, "reward");

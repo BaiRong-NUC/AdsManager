@@ -28,11 +28,13 @@ python Training/Dataset/decisions.py --start 20261213 --end 20261214 --through 2
 | `snapshot` | 同键 `ls_ad_snapshot`。[解码器](Dataset/decision_snapshot.py) 校验整数 `snapshot_version=1`、`through_sequence`、输入状态和紧凑字段。快照未到时整个字段为空 |
 | `snapshot.features` | 按 [features.yaml](Config/features.yaml) 顺序恢复 19 项实际输入，国家和格式来自摘要，其余来自快照。状态 `ready` 或 `no_statistics` 才有输入，关闭统计时历史为空。真实零值保留 |
 | `snapshot.inventory_before`、`snapshot.inventory_adopted`、`snapshot.recent_shows` | 预测前和采用时库存分开，近期三次确认展示保留待结算位置。仅预测前可见的值能用于当时的输入 |
-| `loads[]` | 原发单决策下按 `ad_unique_id` 归并的 `request` 和可空的 `result`。每次真实重试独立保留 |
+| `loads[]` | 原发单决策下按 `ad_unique_id` 归并的 `request` 和可空的 `result`。每轮最多两笔梯度，Base 独立加载。常规退一档为 `LowerTier`，上探失败回原常规档为 `ProbeNormal` |
 | `opportunities[]` | 展示决策下每个 `show_id` 一项。`stages` 按 `event_id` 去重排序，`failure` 是可选的展示失败，`inventory_load` 通过实际加载 ID 追溯，`load_decision_id` 保留原发单决策 |
 | `opportunities[].revenues[]` | `ad_impression` 按 `revenue_id` 去重，仅保留有效美元实收。空数组代表窗口内未观察到可归属收入，实收为零则有一条 `value=0` 记录 |
 
-本阶段输出关联明细。上探实发需同时满足 `summary.is_probe=1` 和同决策的 `loads[].request.actual_tier=summary.probe_tier`，用该请求的 `request_time_ms` 定位有效窗口。`ProbeRecovery` 表示恢复常规需求，保留其独立的决策键。收益观察窗口、标签与模型训练见[任务 14–17](../Docs/Analyzes/插屏主动上探V1任务表.md)。以下命令用于历史单次展示的 `target_ecpm` 分析。
+上探实发需同时满足 `summary.is_probe=1` 和同决策的 `loads[].request.actual_tier=summary.probe_tier`。仅高档 H 的 `request_time_ms` 用于定位有效窗口。`ProbeNormal` 与 H 共用同一决策，N 确认展示并正常关闭后，后续快照来源码 `6` 解为 `ProbeNormal`，决策摘要的 `last_probe_result` 为 `NormalFallback`。`ProbeRecovery` 属于新一轮常规备货。
+
+梯度在途时可先展示 Base，跨轮复用的 H 或 N 按 `inventory_load` 追溯。两份库存就绪且 Base 估值更高时记录 `fallback_reason=HigherBaseValue`，计算缺货率时单列。实收按实际展示机会和 `revenue_id` 归并一次。收益观察窗口、标签与模型训练见[任务 14–17](../Docs/Analyzes/插屏主动上探V1任务表.md)。以下命令用于历史单次展示的 `target_ecpm` 分析。
 
 ## 30 天对照
 

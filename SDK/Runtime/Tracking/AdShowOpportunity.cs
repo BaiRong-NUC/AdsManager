@@ -49,7 +49,7 @@ namespace LSFramework.Ads.Tracking
         /// <param name="first">本轮首次进入库存选择, 未采用决策时为空.</param>
         /// <param name="targetReady">原目标复核结果.</param>
         /// <param name="baseReady">基准复核结果.</param>
-        /// <param name="fallbackReason">取得基准兜底时原目标不可用的原因.</param>
+        /// <param name="fallbackReason">梯度不可用或基准估值更高时采用基准的原因.</param>
         internal void RecordSelection(bool? first, bool? targetReady, bool? baseReady, string fallbackReason)
         {
             this._data.IsFirstOpportunity = first;
@@ -97,7 +97,10 @@ namespace LSFramework.Ads.Tracking
                 return probe ? AdShowSource.ProbeFallback : AdShowSource.Base;
             if (this._data.LoadOrigin?.IsProbe == true && this._data.LoadDecisionId != this._data.DecisionId)
                 return AdShowSource.ReusedProbe;
-            return probe ? AdShowSource.Probe : AdShowSource.Normal;
+            // 本轮恢复到原常规档的展示单独记录, 避免误算成高档命中或下一轮普通样本.
+            if (!probe)
+                return AdShowSource.Normal;
+            return actual == this._data.TargetTier ? AdShowSource.Probe : AdShowSource.ProbeNormal;
         }
 
         /// <summary>平台确认后才记录展示成功.</summary>

@@ -20,7 +20,7 @@ namespace LSFramework.Ads.Flow.Preload
         internal AdTier Actual; // 成功占用时的档位.
         internal bool? TargetReady; // 原目标状态, 未查或查询异常时为空.
         internal bool? BaseReady; // 基准状态, 未查或查询异常时为空.
-        internal string FallbackReason; // 原目标是梯度且占用基准时的兜底原因.
+        internal string FallbackReason; // 原目标是梯度且占用基准时的选择原因.
     }
 
     /// <summary>协调单格式的选档时机、备货顺序和展示兜底.</summary>
@@ -66,8 +66,7 @@ namespace LSFramework.Ads.Flow.Preload
             BaseId = units.UnitId(AdTier.Base);
 
             // 先完成组装, 同步预测也能立即登记目标.
-            this._maintenance = new AdInventoryMaintenance(loader, isReady, scheduler,
-                config?.LowerOnLoadFailure == true ? Lower : (Func<AdTier, bool>)null);
+            this._maintenance = new AdInventoryMaintenance(loader, isReady, scheduler, Lower, config?.LowerOnLoadFailure ?? true);
             Func<AdDecisionSummary, string> checkStock = this._ledger == null ? null : (Func<AdDecisionSummary, string>)CheckProbeStock;
             this._decision = new AdDecision(units, model, config?.Statistics, config?.ModelContext, loader.Events, ApplyTarget, checkStock);
             this._decision.Advance();
@@ -110,7 +109,10 @@ namespace LSFramework.Ads.Flow.Preload
         /// <returns>目标是否发单.</returns>
         private bool PrepareTarget(AdLoadReason reason)
         {
-            if (this._stopped || !Target.HasValue || Target == AdTier.Base || Origin?.IsProbe == true)
+            if (this._stopped || !Target.HasValue || Target == AdTier.Base)
+                return false;
+            // 上探的第二次发单只允许由高档的加载失败触发, 手动预加载不能补发.
+            if (Origin?.IsProbe == true && reason != AdLoadReason.ProbeNormal)
                 return false;
             var unit = this._inventory.GetOrCreate(Format, this._decision.TargetId);
             return this._maintenance.Ensure(unit, Target.Value, reason);
@@ -119,6 +121,8 @@ namespace LSFramework.Ads.Flow.Preload
         /// <summary>采用预测结果, 平台未就绪时仅更新需求.</summary>
         private void ApplyTarget()
         {
+            // 只有正式选档重置本格式的请求额度. 退档和同档补货均沿用当前预算.
+            this._maintenance.BeginRound();
             UpdateDemand();
             if (Origin?.IsProbe == true)
             {
@@ -138,7 +142,7 @@ namespace LSFramework.Ads.Flow.Preload
             summary.BaseReady = ReadyValue(this._maintenance.CheckBase());
             if (summary.BaseReady != true)
                 return "BaseNotReady";
-            if (!(summary.NormalTier is { } normal) || !(summary.ProbeTier is { } higher) ||
+            if (this._maintenance.HasGradient || !(summary.NormalTier is { } normal) || !(summary.ProbeTier is { } higher) ||
                 !CanRequest(normal) || !CanRequest(higher))
                 return "CandidateUnavailable";
             return null;
@@ -150,7 +154,7 @@ namespace LSFramework.Ads.Flow.Preload
         private bool CanRequest(AdTier tier) =>
             !this._inventory.TryGet(Format, this._units.UnitId(tier), out var unit) || unit.CanRequest;
 
-        /// <summary>只有正式选档通知能够进入上探首发入口, 后续预加载和退避只维护基准.</summary>
+        /// <summary>只有正式选档通知能够发出上探高档, 原常规档由明确的高档失败回调触发.</summary>
         private void StartProbe()
         {
             var round = new AdProbeRound(this._units, Origin, this._decision.ClosedShowId, this._ledger, this._scheduler, ExpireProbe);
@@ -159,13 +163,13 @@ namespace LSFramework.Ads.Flow.Preload
             // 决策事件与底价提供方可能同步改变库存. 发单时重新核对, 不把旧库存计作本轮上探.
             var tier = Target.GetValueOrDefault();
             if (round.InvalidReason(this._events.UtcNow) == null && this._maintenance.CheckBase() == AdReadiness.Ready &&
-                this._probe == round && CanRequest(tier - 1) && CanRequest(tier))
+                this._probe == round && !this._maintenance.HasGradient && CanRequest(tier - 1) && CanRequest(tier))
             {
                 var unit = this._inventory.GetOrCreate(Format, this._decision.TargetId);
                 this._maintenance.Ensure(unit, tier, AdLoadReason.Closed, round.Commit);
             }
 
-            // 未取得发单权或存档失败时终止未发动作. 平台调用抛错已登记, 仍等待首次机会使用基准.
+            // 未取得发单权或存档失败时终止未发动作. 平台调用抛错已登记, 由加载终态处理后备档.
             if (this._probe == round && !round.Started)
                 ResumeNormal("NotIssued");
         }
@@ -211,22 +215,29 @@ namespace LSFramework.Ads.Flow.Preload
             round?.Finish(reason);
         }
 
-        /// <summary>同轮只降低价格单元, 基准的退避和在途请求保持不变.</summary>
+        /// <summary>常规轮尝试相邻低档, 上探轮尝试原常规档. 两者的第二档失败后都直接使用基准.</summary>
         /// <param name="failed">实际失败的档位.</param>
-        /// <returns>下一档是否发起真实加载.</returns>
-        private bool Lower(AdTier failed)
+        private void Lower(AdTier failed)
         {
-            if (this._stopped || !this._decision.TryLower(failed))
-                return false;
+            if (this._stopped)
+                return;
+            // 首次机会已进入选库存或窗口已失效时, 禁止迟到的高档失败再触发后备请求.
+            var probe = Origin?.IsProbe == true;
+            if (probe && (this._probe?.CanBind != true || ReviewProbe()))
+                return;
+            if (!this._decision.TryLower(failed, this._maintenance.CanLoadGradient))
+                return;
+
+            // 更新需求时保留原始目标、决策 ID 与参考价, 基准继续使用自己已有的加载或退避.
             UpdateDemand();
-            return PrepareTarget(AdLoadReason.LowerTier);
+            PrepareTarget(probe ? AdLoadReason.ProbeNormal : AdLoadReason.LowerTier);
         }
 
         /// <summary>同步当前备货需求, 保留首次预测供加载事件归因.</summary>
         private void UpdateDemand() => this._maintenance.SetTarget(Target, this._decision.TargetId,
             Origin, OriginalTarget, this._decision.PredictedEcpm);
 
-        /// <summary>按目标优先、基准兜底申请展示, 查询时不创建库存.</summary>
+        /// <summary>按可用估值与梯度优先级申请展示, 查询时不创建库存.</summary>
         /// <param name="unit">成功占用的库存, 缺货时为空.</param>
         /// <returns>本次是否取得占用权.</returns>
         public bool TryReserveForShow(out AdUnitInventory unit)
@@ -256,7 +267,7 @@ namespace LSFramework.Ads.Flow.Preload
                 ResumeNormal("NoInventory");
         }
 
-        /// <summary>先尝试当前梯度, 失败后只复核一次基准.</summary>
+        /// <summary>先复核估值更高的库存, 缺少可比价格时优先梯度, 每份库存至多复核一次.</summary>
         /// <returns>占用结果和实际观察到的就绪状态.</returns>
         internal AdReservation ReserveForShow()
         {
@@ -264,27 +275,54 @@ namespace LSFramework.Ads.Flow.Preload
             if (this._stopped)
                 return result;
 
-            // 因加载失败退档后只保留原原因, 不把当前梯度的复核结果当成原目标的就绪状态.
+            // Base 垫播、上探到期或异步选档都不会丢弃原梯度. 复核结果仅能写入实际检查过的档位.
             var original = OriginalTarget;
-            var current = Target;
+            var current = this._maintenance.ActiveTier ?? Target;
             var unavailable = AdReadiness.LoadFailed;
             if (current.HasValue && current != AdTier.Base)
             {
-                var status = Reserve(this._decision.TargetId, current.Value, out var candidate);
-                if (current == original)
+                // 仅在两份就绪库存都有有效估值且基准严格更高时先查基准. 未消费的梯度继续保留.
+                var id = this._units.UnitId(current.Value);
+                var preferBase = ReadyValueUsd(BaseId) > ReadyValueUsd(id);
+                if (preferBase)
                 {
-                    result.TargetReady = ReadyValue(status);
-                    unavailable = status;
+                    ReserveBase(ref result, original, "HigherBaseValue");
+                    if (result.Unit != null)
+                        return result;
                 }
+
+                // 梯度仍在加载时只读状态, 无需等待回调. 退档后不把后备档状态当作原目标就绪度.
+                var status = Reserve(id, current.Value, out var candidate);
+                unavailable = status;
+                if (current == original)
+                    result.TargetReady = ReadyValue(status);
                 if (status == AdReadiness.Ready)
                 {
                     result.Unit = candidate;
                     result.Actual = current.Value;
-                    return result;
                 }
+                if (result.Unit != null || preferBase)
+                    return result;
             }
 
-            // 原目标为基准时共用复核结果, 未取得库存时不产生兜底原因.
+            // 当前没有梯度或梯度未通过复核时, 本次机会由已有基准接手.
+            ReserveBase(ref result, original, unavailable.ToString());
+            return result;
+        }
+
+        /// <summary>只读取本地已就绪库存的加载估值, 避免为比较价格额外调用平台.</summary>
+        /// <param name="id">待比较的广告单元.</param>
+        /// <returns>可比较的单次美元估值, 缺货或价格未知时为空.</returns>
+        private double? ReadyValueUsd(string id) =>
+            this._inventory.TryGet(Format, id, out var unit) && unit.State == AdUnitInventoryState.Ready
+                ? unit.LoadContext?.ValueUsd : null;
+
+        /// <summary>复核基准并记录实际选择原因, 原目标为基准时共用复核结果.</summary>
+        /// <param name="result">本次机会已观察到的库存状态与占用结果.</param>
+        /// <param name="original">本轮首次选择的目标.</param>
+        /// <param name="reason">改用基准的原因, 仅原目标为梯度且取得基准时记录.</param>
+        private void ReserveBase(ref AdReservation result, AdTier? original, string reason)
+        {
             var baselineStatus = Reserve(BaseId, AdTier.Base, out var baseline);
             result.BaseReady = ReadyValue(baselineStatus);
             if (original == AdTier.Base)
@@ -294,9 +332,8 @@ namespace LSFramework.Ads.Flow.Preload
                 result.Unit = baseline;
                 result.Actual = AdTier.Base;
                 if (original > AdTier.Base)
-                    result.FallbackReason = unavailable.ToString();
+                    result.FallbackReason = reason;
             }
-            return result;
         }
 
         /// <summary>只查询已有单元, 无库存时不创建实例.</summary>
@@ -317,7 +354,7 @@ namespace LSFramework.Ads.Flow.Preload
             return status == AdReadiness.ReadinessError ? (bool?)null : status == AdReadiness.Ready;
         }
 
-        /// <summary>正常关闭启动下一轮, 上探失败恢复常规需求, 常规失败只恢复实际消耗的单元.</summary>
+        /// <summary>正常关闭启动下一轮, 上探展示失败恢复常规需求, 常规展示失败按当前需求补货.</summary>
         /// <param name="unit">会话刚释放的库存.</param>
         /// <param name="actual">实际占用档位.</param>
         /// <param name="closed">是否正常关闭.</param>
@@ -340,7 +377,9 @@ namespace LSFramework.Ads.Flow.Preload
             // 只有确认展示才记录目标或兜底成功. 先结束本轮, 再给下一轮读取最新的恢复起点.
             if (this._probe != null)
             {
-                var outcome = actual == AdTier.Base ? "Fallback" : "Displayed";
+                var outcome = actual == OriginalTarget ? "Displayed" : "NormalFallback";
+                if (actual == AdTier.Base)
+                    outcome = "Fallback";
                 FinishProbe(showId == null ? "Unconfirmed" : outcome);
             }
             Advance(showId, AdLoadReason.Closed);

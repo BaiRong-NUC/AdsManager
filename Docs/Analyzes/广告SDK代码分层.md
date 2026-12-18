@@ -24,14 +24,14 @@ flowchart TD
     Host -->|模型、宿主输入与动态地区| Decision
     Features[Decision/Features] -->|同格式历史| Decision
     Flow -->|格式、选档或退档请求| Decision
-    Decision -.预测价、目标档与当前单元.-> Flow
-    Flow -->|备货计划与决策来源、占用请求| Inventory[Inventory · 库存]
-    Inventory -.占用结果、实际复核状态或加载失败.-> Flow
+    Decision -.原始目标、唯一后备档与参考价.-> Flow
+    Flow -->|按格式声明需求、请求占用| Inventory[Inventory · 单独维护 Base，串行加载梯度]
+    Inventory -.库存估值、占用结果、复核状态或明确加载失败.-> Flow
     Decision -->|上探候选 N 和 H| Flow
     Flow -->|复核 Base、检查 N 和 H| Inventory
     Inventory -.复核结果.-> Flow
     Flow -.允许或跳过.-> Decision
-    Inventory -->|加载与查询| Platform[Platform · MAX Bidding]
+    Inventory -->|每轮最多两笔梯度、独立 Base 与就绪查询| Platform[Platform · MAX Bidding]
     Platform -.加载结果与就绪状态.-> Inventory
     Flow -->|提交展示会话| Platform
     Platform -.展示、奖励、关闭与收益.-> Flow
@@ -42,7 +42,7 @@ flowchart TD
     Decision[Decision] -->|决策事件| Tracking[Tracking · 关联与分发]
     Inventory[Inventory] -->|加载、重试与过期| Tracking
     Flow[Flow] -->|展示机会、奖励与收益| Tracking
-    Inventory -->|取得上探加载权| Gate[Flow · AdProbeRound]
+    Inventory -->|取得上探高档 H 加载权| Gate[Flow · AdProbeRound]
     Gate -->|登记真实发单与机会结果| Features
     Features -.登记成功或拒绝.-> Gate
     Gate -.是否允许发单.-> Inventory
@@ -75,9 +75,9 @@ flowchart TD
 | 模块 | 输入 | 输出 |
 | --- | --- | --- |
 | [AdsManager](../../SDK/README.md#初始化与展示) | 游戏配置、对局、版位、生命周期 | 初始化、预加载与展示请求，向游戏转交奖励和结束通知 |
-| [Flow](../Layers/Flow.md) | 版位、选档结果、平台回调 | 备货请求、展示会话、奖励与结束通知 |
-| [Decision](../Layers/Decision.md) | 19 项特征、价格分界、单元表 | 预测价、原始目标、当前档位和单元 ID |
-| [Inventory](../Layers/Inventory.md) | 备货需求、就绪查询、加载结果 | 可占用库存、失败通知、维护任务 |
+| [Flow](../Layers/Flow.md) | 版位、选档结果、库存估值与平台回调 | 备货请求、按价值选库存、展示会话、奖励与结束通知 |
+| [Decision](../Layers/Decision.md) | 19 项特征、价格分界、单元表 | 参考价、原始目标、唯一后备档和当前单元 ID |
+| [Inventory](../Layers/Inventory.md) | 备货需求、就绪查询、加载结果 | 按格式串行发单与计次、跨轮复用库存、失败通知、维护任务 |
 | [Tracking](../Layers/Tracking.md) | 决策、加载、展示和收益 | 带关联 ID 的事件，分发给已配置的接收器 |
 | [Platform](../Layers/Platform.md) | 加载与展示请求 | MAX 结果、奖励与收益回调 |
 | [Storage](../Layers/Storage.md) | 统计摘要、可选事件明细 | 本地 JSON 与 JSONL |
@@ -88,7 +88,7 @@ flowchart TD
 
 ## 常规轮的兜底展示
 
-`AdsConfig.LowerOnLoadFailure` 默认开启，常规梯度加载失败降低一档，基准仍按指数退避重试。关闭时梯度使用同档重试。
+`AdsConfig` 和 `AdFlowConfig` 默认开启 `LowerOnLoadFailure`。常规首档明确失败后只退相邻一档，P5 失败直接用 Base。关闭时最多同档重试一次。每轮梯度请求总数最多两笔，Base 独立退避。
 
 ```mermaid
 sequenceDiagram
@@ -97,13 +97,21 @@ sequenceDiagram
     participant I as Inventory
     participant P as 广告平台
     F->>D: 首轮选档
-    D-->>F: 预测价、第 2 档和单元 ID
+    D-->>F: 预测价与 P95，冻结后备 P85
     F->>I: 先保基准，再备目标
-    I->>P: 基准 L1、目标 L2 分别加载
-    P-->>I: L1 成功、L2 失败
-    I-->>F: 目标加载失败
-    F->>D: 请求下一档
-    D-->>F: 退至基准，不重复预测或发单
+    I->>P: 加载 Base L1 和 P95 L2
+    P-->>I: L1 成功
+    Note over I,P: L2 在途时只可用 L1 垫播
+    P-->>I: L2 明确加载失败
+    I-->>F: 首档失败，剩余一笔
+    F->>D: 取唯一后备档
+    D-->>F: P85，沿用原决策与预测价
+    F->>I: 请求 P85
+    I->>P: 加载 P85 L3
+    P-->>I: L3 明确加载失败
+    I-->>F: 本轮梯度次数用尽
+    F->>D: 切换至 Base
+    D-->>F: 复用已有基准需求
     F->>I: 展示机会 S1，申请基准
     I-->>F: 复核后占用 L1，返回基准状态和加载来源
     F->>P: 提交绑定 L1 的展示会话
@@ -112,11 +120,13 @@ sequenceDiagram
     P-->>F: 可归属的迟到收益仍记入 S1 / L1
 ```
 
-目标加载失败和业务展示成功同时成立。`TargetTier` 保留第 2 档，`ActualTier` 为基准，`IsFallback` 为真，`FallbackReason=LoadFailed`。数据组的 `ad_unique_id` 取实际展示的 `L1`。跨轮复用时，[AdDecisionOrigin](../../SDK/Runtime/Decision/Data/AdDecisionOrigin.cs) 分别固定展示决策和发单来源的地区及版本。查询异常、未查和明确未就绪按[展示机会字段表](广告埋点对接.md)区分。
+本例 `TargetTier` 保留 P95 的档号 11，`ActualTier` 为 Base 的档号 1，`IsFallback` 为真，`FallbackReason=LoadFailed`。展示与收益的 `ad_unique_id` 取 `L1`。跨轮复用时，[AdDecisionOrigin](../../SDK/Runtime/Decision/Data/AdDecisionOrigin.cs) 分别固定展示决策和发单来源的地区及版本。[展示机会字段表](广告埋点对接.md)
 
 ## 上探轮的兜底展示
 
-[AdProbePolicy](../../SDK/Runtime/Decision/Probing/AdProbePolicy.cs) 只评估历史和额度。[AdPreloadFlow](../../SDK/Runtime/Flow/Preload/AdPreloadFlow.cs) 核对库存并绑定 [AdProbeRound](../../SDK/Runtime/Flow/Preload/AdProbeRound.cs)。库存取得加载权后由回调登记，失败直接使用原 Base，常规退档开关只作用于普通请求。[完整时序](广告埋点对接.md#跨轮兜底示例)
+[AdProbePolicy](../../SDK/Runtime/Decision/Probing/AdProbePolicy.cs) 评估历史和额度。[AdPreloadFlow](../../SDK/Runtime/Flow/Preload/AdPreloadFlow.cs) 核对库存并绑定 [AdProbeRound](../../SDK/Runtime/Flow/Preload/AdProbeRound.cs)。H 取得加载权后登记一次上探。首次机会前 H 明确加载失败且上探仍有效时，同轮请求原常规档 N。N 再失败用 Base。常规退档开关只作用于普通请求。[完整时序](广告埋点对接.md#跨轮兜底示例)
+
+梯度在途时用 Base。换轮后库存模块保留原请求，成功复用原库存，失败后再执行最新需求。两份库存均就绪时，Flow 按有效的单次美元估值从高到低复核，估值缺失或相等时优先梯度。每次机会只提交一份库存。[展示流程图](../Layers/Flow.md#展示顺序)
 
 ## 旧代码迁移
 

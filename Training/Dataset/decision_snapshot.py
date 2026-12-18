@@ -13,7 +13,7 @@ AD_VALUES = (
 AD_COUNTS = ('session_ad_count', 'today_ad_count', 'history_ad_count')
 MODEL_FIELDS = CATEGORIES + GAME_COUNTS + AD_VALUES + AD_COUNTS
 STATES = ('Idle', 'Loading', 'Ready', 'Reserved')
-SOURCES = ('Unknown', 'Base', 'Normal', 'Probe', 'ProbeFallback', 'ReusedProbe')
+SOURCES = ('Unknown', 'Base', 'Normal', 'Probe', 'ProbeFallback', 'ReusedProbe', 'ProbeNormal')
 
 
 def inventory_states(text):
@@ -52,7 +52,7 @@ def recent_shows(text):
     # 每条保留真实间隔和结算标志, 同毫秒展示仍按 SDK 的确认顺序排列.
     shows = []
     for entry in text.split('|'):
-        if not re.fullmatch(r'[0-9]{1,19},[0-5],[01]', entry):
+        if not re.fullmatch(r'[0-9]{1,19},[0-6],[01]', entry):
             raise ValueError('recent_shows 编码异常.')
         age, source, settled = map(int, entry.split(','))
         if age > 2**63 - 1 or (shows and age < shows[-1]['age_ms']):

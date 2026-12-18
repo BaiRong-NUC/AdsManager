@@ -14,7 +14,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Inventory
     {
         private const AdFormat Format = AdFormat.REWARDED; // 重试场景默认使用的广告格式.
         private static readonly AdFlowConfig Single = new(new[] { "base" }); // 基准兼任目标的单档配置.
-        private static readonly AdFlowConfig Dual = new(new[] { "base", "target" }); // 基准和目标独立退避的双档配置.
+        private static readonly AdFlowConfig Dual = new(["base", "target"]) { LowerOnLoadFailure = false }; // 显式选用同档退避.
 
         /// <summary>基准兼任目标时持续退避, 真实成功后重新从两秒起步.</summary>
         internal static void BaseDelayAndReset()
@@ -56,7 +56,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Inventory
             // 插屏和激励使用相同的基准 ID, 只有激励配置高价目标.
             using var clock = new ManualScheduler();
             var loader = new RecordingAdLoader();
-            var config = new AdFlowConfig(new[] { "base", "target" }, new[] { "base" });
+            var config = new AdFlowConfig(["base", "target"], ["base"]) { LowerOnLoadFailure = false };
             using var flow = new AdFlow(config, loader, new RecordingAdPresenter(), (_, _) => true, TestPrices.First, scheduler: clock);
             flow.PreloadOnSdkReady();
             flow.OnAdLoadFailed(Format, "base");
@@ -64,20 +64,19 @@ namespace LSFramework.Ads.Tests.AI.Test.Inventory
             clock.AdvanceBy(TimeSpan.FromSeconds(2));
             TestAssert.That(loader.Requests.Count == 5, "基准和目标应各自发出第一次重试.");
 
-            // 两个激励单元等待四秒时, 插屏首次失败只等两秒.
+            // 激励基准等待四秒时, 插屏首次失败只等两秒. 激励目标已用完唯一的重试.
             flow.OnAdLoadFailed(Format, "base");
             flow.OnAdLoadFailed(Format, "target");
             flow.OnAdLoadFailed(AdFormat.INTER, "base");
             clock.AdvanceBy(TimeSpan.FromSeconds(2));
             TestAssert.That(loader.Requests.Count == 6 && loader.Requests.Last().Format == AdFormat.INTER, "格式间退避串用.");
             clock.AdvanceBy(TimeSpan.FromSeconds(2));
-            TestAssert.That(loader.Requests.Count == 8, "两个激励单元应各自完成第二次重试.");
+            TestAssert.That(loader.Requests.Count == 7 && loader.Requests.Last() == (Format, "base"), "第二次重试只允许激励基准发单.");
 
-            // 目标已用尽本轮两次重试, 基准仍能继续补货. 主动预加载不能绕过上限.
+            // 基准仍能继续补货. 主动预加载不能绕过目标的两次真实请求上限.
             flow.OnAdLoadFailed(Format, "base");
-            flow.OnAdLoadFailed(Format, "target");
             clock.AdvanceBy(TimeSpan.FromMinutes(1));
-            TestAssert.That(!flow.TryPreloadRewarded() && loader.Requests.Count == 9 && loader.Requests.Last() == (Format, "base"),
+            TestAssert.That(!flow.TryPreloadRewarded() && loader.Requests.Count == 8 && loader.Requests.Last() == (Format, "base"),
                 "目标用尽额度后只能继续重试基准.");
         }
 
@@ -140,13 +139,13 @@ namespace LSFramework.Ads.Tests.AI.Test.Inventory
             flow.OnAdLoaded(Format, "base");
             TestAssert.That(loader.Requests.Count == 2, "同步失败触发了递归加载.");
             clock.AdvanceBy(TimeSpan.FromMinutes(1));
-            TestAssert.That(loader.Requests.Count == 4, "同步失败应只重试两次.");
+            TestAssert.That(loader.Requests.Count == 3, "同步失败应只重试一次.");
 
-            // 用掉基准后进入下一轮, 相同目标重新获得首次请求和两次重试.
+            // 用掉基准后进入下一轮, 相同目标重新获得首次请求和一次重试.
             TestAssert.That(flow.TryShowRewarded("fallback", null), "额度用尽后应允许基准展示.");
             presenter.Requests.Single().OnAdClosed();
             clock.AdvanceBy(TimeSpan.FromMinutes(1));
-            TestAssert.That(loader.Requests.Count(request => request.AdUnitId == "target") == 6, "新一轮目标重试额度错误.");
+            TestAssert.That(loader.Requests.Count(request => request.AdUnitId == "target") == 4, "新一轮目标重试额度错误.");
         }
 
         /// <summary>配置同步失败平台, 基准结果仍由测试主动交付.</summary>

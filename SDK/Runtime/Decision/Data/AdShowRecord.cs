@@ -8,9 +8,10 @@ namespace LSFramework.Ads.Decision.Data
         Unknown = 0, // 缺少来源的历史记录.
         Base = 1, // 普通基准展示, 包括常规轮的基准兜底.
         Normal = 2, // 常规梯度展示.
-        Probe = 3, // 本轮上探的梯度展示.
+        Probe = 3, // 本轮上探的高档展示.
         ProbeFallback = 4, // 上探轮使用基准兜底.
-        ReusedProbe = 5 // 其他轮次复用先前上探加载的梯度库存.
+        ReusedProbe = 5, // 其他轮次复用先前上探加载的梯度库存.
+        ProbeNormal = 6 // 本轮上探高档失败后展示原常规档, 不计入普通展示.
     }
 
     /// <summary>一次确认展示在读取历史时的结算快照, 迟到收益只能更新后续快照.</summary>

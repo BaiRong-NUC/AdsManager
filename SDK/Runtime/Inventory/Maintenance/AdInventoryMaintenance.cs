@@ -10,30 +10,49 @@ namespace LSFramework.Ads.Inventory.Maintenance
     /// <summary>按流程层声明的单元需求复核库存, 重试和补货均在库存内完成.</summary>
     internal sealed class AdInventoryMaintenance
     {
+        private const int MaxGradientRequests = 2; // 每个格式每轮最多发两笔非基准请求, 包含重试和补货.
         private readonly AdPreloader _loader; // 共享的实际发单入口.
         private readonly IScheduler _scheduler; // 缺省时仅手动备货.
         private readonly Func<AdFormat, string, bool> _isReady; // 平台就绪查询.
-        private readonly Func<AdTier, bool> _onFailure; // 开启退档时向流程报告目标失败.
+        private readonly Action<AdTier> _onFailure; // 梯度明确失败后由流程决定下一档.
+        private readonly bool _lowerOnFailure; // 常规轮是否改用相邻低档, 上探轮独立执行恢复策略.
         private AdTier? _originalTarget; // 首次选档, 不随梯度降低而变化.
         private double? _predictedEcpm; // 梯度请求使用的原始预测价.
         private AdUnitInventory _baseline; // 已启动维护的基准单元.
-        private AdUnitInventory _target; // 最近维护的非基准单元.
+        private AdUnitInventory _target; // 本轮希望加载的非基准单元, 可以被上一轮库存暂时阻挡.
+        private AdLoadReason _targetReason; // 首次提出当前需求的原因, 跨轮等待结束后沿用.
+        private AdUnitInventory _gradient; // 当前实际在途、就绪或占用的梯度, 换轮不丢弃.
+        private bool _loadingGradient; // 从真实取得发单权到终态事件分发结束, 防止同步重入发出另一档.
+        private int _round; // 独立于采集开关的决策轮次, 隔离旧请求和新需求.
+        private int _gradientRequests; // 当前轮已取得加载权的梯度请求数.
         private AdTier? _tier; // 本轮需要的目标, 等待预测时为空.
         private AdDecisionOrigin _origin; // 当前备货需求的来源, 已有库存仍保留原始发单来源.
         private bool? _reported; // 过滤同一目标重复的可用性通知.
+        internal bool CanLoadGradient => this._gradientRequests < MaxGradientRequests; // 本轮剩余发单资格.
+        internal AdTier? ActiveTier => this._gradient?.LoadContext?.ActualTier; // 释放库存时加载来源同步清空.
+        internal bool HasGradient => this._loadingGradient || ActiveTier.HasValue; // 未消费的旧库存也会阻止新梯度.
 
         /// <summary>绑定同一格式共用的加载与维护能力.</summary>
         /// <param name="loader">实际发单入口.</param>
         /// <param name="isReady">平台实时查询.</param>
         /// <param name="scheduler">可选调度器.</param>
-        /// <param name="onFailure">需要切换梯度时的失败通知, 为空时按同档退避.</param>
+        /// <param name="onFailure">需要切换梯度时的失败通知.</param>
+        /// <param name="lowerOnFailure">常规首档失败后是否尝试相邻低档.</param>
         internal AdInventoryMaintenance(AdPreloader loader, Func<AdFormat, string, bool> isReady,
-            IScheduler scheduler, Func<AdTier, bool> onFailure)
+            IScheduler scheduler, Action<AdTier> onFailure, bool lowerOnFailure)
         {
             this._loader = loader;
             this._isReady = isReady ?? throw new ArgumentNullException(nameof(isReady));
             this._scheduler = scheduler;
             this._onFailure = onFailure;
+            this._lowerOnFailure = lowerOnFailure;
+        }
+
+        /// <summary>正式采用新决策时重置次数, 保留平台仍在处理的请求与已缓存梯度.</summary>
+        internal void BeginRound()
+        {
+            this._round++;
+            this._gradientRequests = 0;
         }
 
         /// <summary>换轮时暂停旧目标, 确认换档才撤销原单元的等待.</summary>
@@ -52,9 +71,11 @@ namespace LSFramework.Ads.Inventory.Maintenance
             if (!tier.HasValue || this._target == null)
                 return;
 
-            // 相同单元保留已开始的退避, 已退出的单元仅保留缓存.
+            // 同档保留原退避截止时间. 换档时旧梯度仍可在后续展示使用, 继续复核其有效性.
             if (this._target.AdUnitId == id)
                 this._target.Retry.BeginRound();
+            else if (this._target == this._gradient && HasGradient)
+                this._target = null;
             else
                 Cancel(ref this._target);
         }
@@ -74,7 +95,10 @@ namespace LSFramework.Ads.Inventory.Maintenance
         {
             this._tier = null;
             Cancel(ref this._baseline);
+            if (this._gradient != this._target)
+                Cancel(ref this._gradient);
             Cancel(ref this._target);
+            this._gradient = null;
         }
 
         /// <summary>绑定单元并检查是否需要真实发单.</summary>
@@ -88,7 +112,12 @@ namespace LSFramework.Ads.Inventory.Maintenance
             if (tier == AdTier.Base)
                 this._baseline = unit;
             else if (tier == this._tier)
+            {
+                // 手动预加载重入时保留先前已登记的换轮原因.
+                if (this._target != unit || reason != AdLoadReason.Preload)
+                    this._targetReason = reason;
                 this._target = unit;
+            }
             else
                 return false;
             return Request(unit, tier, reason, commit: commit);
@@ -114,9 +143,14 @@ namespace LSFramework.Ads.Inventory.Maintenance
             if (!Needs(unit, tier))
                 return false;
 
-            // 上探的梯度只接受首发入口. 常规补货、手动预加载和延迟重试都不能再次请求 H.
-            if (tier != AdTier.Base && this._origin?.IsProbe == true && (commit == null || !unit.CanRequest))
-                return false;
+            // 同格式只保留一份梯度. 已有库存等待展示, 在途请求等待明确终态, 基准独立补货.
+            if (tier != AdTier.Base)
+            {
+                if (this._loadingGradient || (HasGradient && this._gradient != unit))
+                    return false;
+                if (this._origin?.IsProbe == true && (!unit.CanRequest || (commit == null && reason != AdLoadReason.ProbeNormal)))
+                    return false;
+            }
             if (unit.State == AdUnitInventoryState.Ready)
             {
                 if (!unit.Expiration.Pending && this._scheduler != null)
@@ -126,15 +160,13 @@ namespace LSFramework.Ads.Inventory.Maintenance
                 return false;
             }
 
-            // 已禁用的单元不向平台重复发单, 启用退档时允许继续选择较低档位.
+            // 已禁用的单元只报告不可用. 未发单或仍在退避时没有本轮失败终态, 不能借此跳档.
             if (unit.Retry.Disabled)
             {
                 Report(unit, tier, false, null);
-                if (tier != AdTier.Base && Needs(unit, tier))
-                    return this._onFailure?.Invoke(tier) == true;
                 return false;
             }
-            if (unit.State != AdUnitInventoryState.Idle || unit.Retry.Blocked)
+            if (unit.State != AdUnitInventoryState.Idle || unit.Retry.Blocked || (tier != AdTier.Base && !CanLoadGradient))
                 return false;
 
             // 固定真实请求的来源, 后续换轮不会修改该请求的归属.
@@ -142,9 +174,13 @@ namespace LSFramework.Ads.Inventory.Maintenance
                 this._reported = null;
             var plan = new AdLoadPlan(reason, this._origin, this._originalTarget, tier, parent,
                 tier == AdTier.Base ? null : this._predictedEcpm);
+            var round = this._round;
+            Func<long, bool> register = null;
+            if (tier != AdTier.Base)
+                register = now => CommitGradient(unit, tier, round, now, commit);
             try
             {
-                return this._loader.TryPreload(unit, plan, result => Complete(unit, tier, result), commit);
+                return this._loader.TryPreload(unit, plan, result => Complete(unit, tier, round, result), register);
             }
             catch (Exception exception)
             {
@@ -153,31 +189,70 @@ namespace LSFramework.Ads.Inventory.Maintenance
             }
         }
 
+        /// <summary>取得单元加载权后、对外通知前锁定本格式, 只有真实发单才消耗本轮次数.</summary>
+        /// <param name="unit">准备发出的梯度单元.</param>
+        /// <param name="tier">实际梯度.</param>
+        /// <param name="round">提出需求时的轮次.</param>
+        /// <param name="now">与请求点位一致的发单时间.</param>
+        /// <param name="commit">仅高档首次上探时登记频控.</param>
+        /// <returns>允许平台执行本次加载时为真.</returns>
+        private bool CommitGradient(AdUnitInventory unit, AdTier tier, int round, long now, Func<long, bool> commit)
+        {
+            if (round != this._round || !Needs(unit, tier) || !CanLoadGradient || HasGradient)
+                return false;
+
+            // 登记可能调用本地存档或调度器. 被拒绝或抛错时归还发单权, 由加载入口撤销单元占用.
+            this._loadingGradient = true;
+            var accepted = false;
+            try
+            {
+                accepted = commit == null || commit(now);
+                if (accepted)
+                {
+                    this._gradient = unit;
+                    this._gradientRequests++;
+                }
+                return accepted;
+            }
+            finally
+            {
+                this._loadingGradient = accepted;
+            }
+        }
+
         /// <summary>成功维护过期检查, 失败选择同档重试或通知流程切换目标.</summary>
         /// <param name="unit">已更新状态的单元.</param>
         /// <param name="tier">实际加载档位.</param>
+        /// <param name="round">真实发单时的决策轮次.</param>
         /// <param name="result">本次唯一终态.</param>
-        private void Complete(AdUnitInventory unit, AdTier tier, AdLoadResult result)
+        private void Complete(AdUnitInventory unit, AdTier tier, int round, AdLoadResult result)
         {
-            if (!Needs(unit, tier))
-                return;
-
-            // 按原发单来源限制梯度失败的处理. 旧上探的迟到失败也不能降低新一轮的常规档位.
-            if (!result.Success && tier != AdTier.Base && result.Source.Origin?.IsProbe == true)
-            {
-                Report(unit, tier, false, result.Source);
-                return;
-            }
-            var lower = !result.Success && tier != AdTier.Base && this._onFailure != null;
+            // 旧梯度成功时继续复核原库存. 仅当前轮真实失败才可退档, 旧失败不能跳过新一轮首档.
+            var gradient = tier != AdTier.Base;
+            var lower = gradient && (this._lowerOnFailure || result.Source.Origin?.IsProbe == true);
             if (result.Success)
                 ScheduleReview(unit, tier);
-            else if (!lower && result.CanRetry && this._scheduler != null)
-                unit.Retry.Schedule(this._scheduler, unit, tier == AdTier.Base, result.Source, this._loader.Events,
-                    () => Request(unit, tier, AdLoadReason.Retry, result.Source));
+            // 回调可能同步展示并消耗库存. 新轮只有在仍持有原批次时才能复用它的成功反馈.
+            var reusable = result.Success && unit.LoadContext == result.Source;
+            if (Needs(unit, tier) && (!gradient || round == this._round || reusable))
+            {
+                if (!result.Success && !lower && result.CanRetry && this._scheduler != null)
+                    unit.Retry.Schedule(this._scheduler, unit, !gradient || CanLoadGradient, result.Source, this._loader.Events,
+                        () => Request(unit, tier, AdLoadReason.Retry, result.Source));
+                Report(unit, tier, result.Success, result.Source);
+            }
+            if (!gradient)
+                return;
 
-            // 先记录失败单元, 再允许同步加载下一档.
-            Report(unit, tier, result.Success, result.Source);
-            if (lower && Needs(unit, tier))
+            // 终态事件可能同步触发手动备货或 Base 关闭. 释放在途标记后只执行最新需求.
+            this._loadingGradient = false;
+            if (round != this._round)
+            {
+                if (!HasGradient && this._target != null && this._tier > AdTier.Base)
+                    Request(this._target, this._tier.Value, this._targetReason);
+                return;
+            }
+            if (!result.Success && lower && Needs(unit, tier))
                 this._onFailure(tier);
         }
 
@@ -186,16 +261,24 @@ namespace LSFramework.Ads.Inventory.Maintenance
         {
             if (this._baseline != null)
                 Review(this._baseline, AdTier.Base);
-            if (this._target != null && this._tier.HasValue)
+            if (ActiveTier is { } active)
+                Review(this._gradient, active);
+            else if (this._target != null && this._tier.HasValue)
                 Review(this._target, this._tier.Value);
         }
+
+        /// <summary>实际保留的上轮梯度与当前目标都需要在展示前确认有效.</summary>
+        /// <param name="unit">持有库存的单元.</param>
+        /// <param name="tier">该库存的实际档位.</param>
+        /// <returns>当前流程需要维护该库存时为真.</returns>
+        private bool Maintains(AdUnitInventory unit, AdTier tier) => unit == this._gradient || Needs(unit, tier);
 
         /// <summary>为仍有需求的库存安排下一次复核.</summary>
         /// <param name="unit">已就绪单元.</param>
         /// <param name="tier">对应档位.</param>
         private void ScheduleReview(AdUnitInventory unit, AdTier tier)
         {
-            if (this._scheduler != null && unit.State == AdUnitInventoryState.Ready && Needs(unit, tier))
+            if (this._scheduler != null && unit.State == AdUnitInventoryState.Ready && Maintains(unit, tier))
                 unit.Expiration.Schedule(this._scheduler, unit, () => Review(unit, tier));
         }
 
@@ -204,7 +287,7 @@ namespace LSFramework.Ads.Inventory.Maintenance
         /// <param name="tier">对应档位.</param>
         private void Review(AdUnitInventory unit, AdTier tier)
         {
-            if (this._scheduler == null || !Needs(unit, tier) || unit.State != AdUnitInventoryState.Ready)
+            if (this._scheduler == null || !Maintains(unit, tier) || unit.State != AdUnitInventoryState.Ready)
                 return;
             var ready = Check(unit, tier);
             ScheduleReview(unit, tier);
@@ -237,7 +320,7 @@ namespace LSFramework.Ads.Inventory.Maintenance
         {
             return unit.Expiration.Check(unit, this._isReady, source =>
             {
-                if (source != null && Needs(unit, tier))
+                if (source != null && Maintains(unit, tier))
                     this._loader.Events?.InventoryExpired(source, this._origin, this._originalTarget);
                 ScheduleRefill(unit, tier, AdLoadReason.Expired);
             });
@@ -249,8 +332,18 @@ namespace LSFramework.Ads.Inventory.Maintenance
         /// <param name="reason">补货原因.</param>
         internal void ScheduleRefill(AdUnitInventory unit, AdTier tier, AdLoadReason reason)
         {
-            if (tier != AdTier.Base && this._origin?.IsProbe == true)
-                return;
+            if (tier != AdTier.Base)
+            {
+                if (this._origin?.IsProbe == true || !CanLoadGradient)
+                    return;
+
+                // 上一轮库存过期或展示失败时, 改为补当前尚未发出的需求, 不能复活旧高档.
+                if (unit == this._gradient && this._target != null && this._tier > AdTier.Base)
+                {
+                    unit = this._target;
+                    tier = this._tier.Value;
+                }
+            }
             if (this._scheduler == null || !Needs(unit, tier) || unit.State != AdUnitInventoryState.Idle || unit.Retry.Blocked)
                 return;
             if (tier == this._tier)

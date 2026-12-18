@@ -44,7 +44,7 @@ namespace LSFramework.Ads.Flow.Preload
 
         /// <summary>仅由已取到加载权的首次梯度请求调用, 平台同步返回前先保存发单时间.</summary>
         /// <param name="now">本次真实请求的 UTC 毫秒.</param>
-        /// <returns>允许向平台发出唯一一次梯度请求时为真.</returns>
+        /// <returns>允许向平台发出唯一一次高档请求时为真, 后续原常规档沿用本次额度.</returns>
         internal bool Commit(long now)
         {
             if (this._ended || this._bound || Started || !this._ledger.TryStart(this._units.Format, this._origin.Id, this._previousShow, now))

@@ -115,7 +115,7 @@ namespace LSFramework.Ads.Tracking
 
         /// <summary>在平台可能同步返回结果之前记录请求.</summary>
         /// <param name="source">已绑定的真实加载.</param>
-        /// <param name="timestampUtc">已登记的发单时刻, 普通请求使用入队时间.</param>
+        /// <param name="timestampUtc">已登记的梯度发单时刻, 基准和单独按 ID 请求时使用入队时间.</param>
         internal void LoadRequested(AdLoadContext source, long? timestampUtc)
         {
             var data = FromLoad(source);
@@ -219,8 +219,7 @@ namespace LSFramework.Ads.Tracking
         {
             data.Network = info.Network;
             data.Precision = info.Precision;
-            if (info.ValueUsd >= 0 && info.ValueUsd <= double.MaxValue)
-                data.ValueUsd = info.ValueUsd;
+            data.ValueUsd = info.ValidValueUsd;
         }
     }
 }

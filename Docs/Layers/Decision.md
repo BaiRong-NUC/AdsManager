@@ -27,7 +27,12 @@ flowchart TD
     Probe -->|是| Check{Flow 核对 Base 与 N、H}
     Check -->|通过，保留 C 和 N| Select
     Check -->|跳过上探| Model
-    Select -->|目标档| Units[AdUnitConfig 映射单元]
+    Select -->|冻结常规相邻低档或上探前的 N| Backup[本轮唯一后备档]
+    Select -->|初始目标| Units[AdUnitConfig 映射单元]
+    Flow -->|当前档明确失败与剩余额度| Lower{TryLower 仍有后备和额度？}
+    Backup --> Lower
+    Lower -->|是，取出后清空| Units
+    Lower -->|否，使用 Base| Units
     Units -->|当前单元 ID| Flow[Flow 备货]
     Select -->|预测价与档位| Flow
     Select -.-> Event[Tracking 记录预测价和目标档]
@@ -98,7 +103,7 @@ flowchart TD
 
 `LocalStatistics` 默认开启。首版统计存档写入 `AdsStatistics/<格式>.json`，约一秒合并写入，失焦或退出时刷新。启动时校验 `Version=1`、`Format` 以及 `Prices`、`Shows`、`RecentShows` 三个必需集合。最近展示条数应等于累计确认展示数与 3 的较小值，待结算的展示也占一个位置。文件缺失或校验失败时，该格式从空历史开始，下一次统计变化后保存新文件。
 
-国家切换沿用同格式历史。`Source` 区分普通基准 `Base`、常规梯度 `Normal`、上探 `Probe`、上探基准兜底 `ProbeFallback`、复用旧上探库存 `ReusedProbe` 和来源未知 `Unknown`。[记录定义](../../SDK/Runtime/Decision/Data/AdShowRecord.cs)
+国家切换沿用同格式历史。`Source` 区分普通基准 `Base`、常规梯度 `Normal`、上探高档 `Probe`、上探失败后原常规档 `ProbeNormal`、上探轮基准 `ProbeFallback`、跨轮复用上探梯度 `ReusedProbe` 和来源未知 `Unknown`。只有 `Base`、`Normal` 计入连跌判定和恢复次数。[记录定义](../../SDK/Runtime/Decision/Data/AdShowRecord.cs)
 
 ## 输出与回退
 
@@ -106,9 +111,9 @@ flowchart TD
 
 `AdsConfig.InterstitialProbe` 与 `RewardedProbe` 分别经 `AdFlowConfig` 进入对应的 `AdUnitConfig`。同时满足开关开启、至少两个有效梯度、地区已知、游戏确认梯度实际底价严格递增时，`CanProbe` 才放行。底价确认使用当前地区的本地配置，`Tracking.FloorUsd` 仍仅用于调试。[首测接入](../../SDK/README.md#美国插屏实验)
 
-每种格式在启动和正常关闭后选档。上探未发出、机会无库存、提交后失败、未消费到期或配置失效时恢复一轮常规选档。预测期间基准可先加载和展示。加载结果、重试和迟到收益沿用原决策。换轮或退出后旧结果失效。
+每种格式在启动和正常关闭后选档。上探未发出、机会无库存、提交后失败、未消费到期或配置失效时恢复一轮常规选档。预测期间基准可先加载和展示。换轮使旧预测失效，原在途梯度继续等待平台终态，成功后仍可按原加载来源复用。
 
-[AdUnitConfig](../../SDK/Runtime/Decision/Configuration/AdUnitConfig.cs) 复制并校验各格式单元表，拒绝空白或重复 ID。`AdUnitIds[档位编号 - 1]` 从基准开始，后续梯度按价格升序排列。开启退档后 `TryLower` 只降低当前备货档，原目标和预测价保持不变。由 [Flow](Flow.md) 决定何时发单。
+[AdUnitConfig](../../SDK/Runtime/Decision/Configuration/AdUnitConfig.cs) 复制并校验各格式单元表，拒绝空白或重复 ID。`AdUnitIds[档位编号 - 1]` 从基准开始，后续梯度按价格升序排列。采用目标时冻结唯一后备档，常规为相邻低档，上探为 `NormalTier`。`TryLower` 仅在当前档明确加载失败时取一次后备档，后备失败、没有相邻低档或额度耗尽时直接切到 Base，沿用原目标与参考价。[发单时机](Flow.md)
 
 `AdTierModel` 返回可空美元 eCPM。基准单独保留，N 个梯度需要 N−1 个正数、有限、严格递增的分界。价格等于分界时进入较高档。例如梯度从 P5、P15、P25 开始，前两个分界为 6.856 和 10.1298，预测 7 落在 `[6.856, 10.1298)`，选择 P15。分界是配置，不能作为预测结果上报。
 

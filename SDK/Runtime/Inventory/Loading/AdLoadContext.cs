@@ -49,6 +49,7 @@ namespace LSFramework.Ads.Inventory.Loading
         internal int RetryCount { get; } // 真实重试序号, 不受退避指数上限影响.
         internal TimeSpan StartedAt { get; } // 发单前的单调时钟读数.
         internal TimeSpan? LoadedAt { get; private set; } // 成功回调时刻, 未成功时为空.
+        internal double? ValueUsd { get; private set; } // 加载成功时的平台单次美元估值, 仅用于比较可展示库存.
 
         /// <summary>取得加载资格后固定当时的决策与重试来源.</summary>
         /// <param name="format">请求格式.</param>
@@ -75,11 +76,13 @@ namespace LSFramework.Ads.Inventory.Loading
 
         /// <summary>生成已就绪库存的独立快照, 原请求及其关联标识保持不变.</summary>
         /// <param name="elapsed">实际收到成功回调的时刻.</param>
+        /// <param name="valueUsd">加载回调中经过校验的单次美元估值, 未知时为空.</param>
         /// <returns>包含就绪时间的库存来源.</returns>
-        internal AdLoadContext WithLoadedAt(TimeSpan elapsed)
+        internal AdLoadContext WithLoadedAt(TimeSpan elapsed, double? valueUsd)
         {
             var ready = (AdLoadContext)MemberwiseClone();
             ready.LoadedAt = elapsed;
+            ready.ValueUsd = valueUsd;
             return ready;
         }
     }

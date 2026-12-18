@@ -17,7 +17,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
     {
         private const AdFormat Format = AdFormat.REWARDED; // 默认测试的广告格式.
         private static readonly AdFlowConfig Single = new(new[] { "base" }); // 同一档兼任基准和目标.
-        private static readonly AdFlowConfig Dual = new(new[] { "base", "target" }); // 两档共享同一轮决策.
+        private static readonly AdFlowConfig Dual = new(["base", "target"]) { LowerOnLoadFailure = false }; // 同档退避与父请求关联.
 
         /// <summary>双档并行加载, 目标先失败再成功时只更新同一轮决策.</summary>
         internal static void DualLoadAndRetry()

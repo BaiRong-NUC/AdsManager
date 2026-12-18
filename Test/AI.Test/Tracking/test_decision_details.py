@@ -102,6 +102,25 @@ class DecisionDetailsTests(unittest.TestCase):
         self.assertEqual([stage['show_status'] for stage in shown['stages']], ['requested', 'displayed'])
         self.assertEqual([paid['value'] for paid in shown['revenues']], [0.0052])
 
+    def test_probe_normal(self):
+        """同轮高档失败后原常规档成功, 两笔请求独立归并, 第二笔关联唯一实收."""
+        # 两次请求的导出时间相同且结果先于请求到达, 不能依赖查询行顺序或按决策键去重加载.
+        show = dict(self.current, show_id='run-S1', load_decision_id='run-D2', ad_unique_id='run-L3')
+        events = self.events[:7] + [
+            event('ls_ad_load', ad_format='INTER', ad_unique_id='run-L3', success=1),
+            event('ls_ad_request', **self.current, ad_unique_id='run-L3', actual_tier=2, predicted_value=5.6,
+                  load_reason='ProbeNormal', request_time_ms=1700000000200),
+            event('ls_ad_opportunity', **show, event_id='run-E9', show_status='displayed', actual_tier=2, is_fallback=0),
+            event('ad_impression', **show, revenue_id='run-R1', currency='USD', value=0.0058),
+        ]
+        current = list(decision_rows(self.group(events * 2), '20261214'))[1]
+        first, second = current['loads']
+        self.assertEqual((first['result']['success'], second['result']['success']), (0, 1))
+        self.assertEqual(second['request']['load_reason'], 'ProbeNormal')
+        self.assertEqual(second['request']['actual_tier'], current['summary']['normal_tier'])
+        self.assertEqual(current['opportunities'][0]['inventory_load'], second)
+        self.assertEqual([paid['value'] for paid in current['opportunities'][0]['revenues']], [0.0058])
+
     def test_missing_and_zero(self):
         """跳过推理、关闭统计、尚未加载、缺收益和真实零收益分别保持原语义."""
         skipped = dict(snapshot_version=1, input_status='skipped', through_sequence=0)
@@ -129,10 +148,11 @@ class DecisionDetailsTests(unittest.TestCase):
         self.assertTrue(before[0]['can_request'] and before[1]['retrying'] and after[2]['disabled'])
         self.assertEqual(before[-1]['state'], 'Reserved')
         self.assertEqual(recent_shows('0,5,1')[0]['source'], 'ReusedProbe')
+        self.assertEqual(recent_shows('0,6,1')[0]['source'], 'ProbeNormal')
         for text in ('', '01', '01|0101', '01|09', '01|41', '01|01|01', '01' * 25 + '|' + '01' * 25):
             with self.subTest(text=text), self.assertRaises(ValueError):
                 inventory_states(text)
-        for text in ('1,6,1', '-1,1,1', '1,1,2', '3,1,0|2,2,1', '0,0,0|' * 3 + '0,0,0'):
+        for text in ('1,7,1', '-1,1,1', '1,1,2', '3,1,0|2,2,1', '0,0,0|' * 3 + '0,0,0'):
             with self.subTest(text=text), self.assertRaises(ValueError):
                 recent_shows(text)
 

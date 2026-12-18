@@ -39,14 +39,15 @@ namespace LSFramework.Ads.Tests.AI.Test.Flow
             flow.OnAdLoaded(Format, "base");
             TestAssert.That(calls == 1 && flow.TryShowRewarded("first", null), "目标在途时应能展示基准.");
 
-            // 基准关闭后改选高档, 迟到的旧中档和收益不能改变当前结果.
+            // 基准关闭后改选高档. 旧中档仍在途时即使先收到迟到收益、主动预加载也只能补基准.
             var show = presenter.Requests.Single();
             show.OnDisplayed();
             show.OnAdClosed();
             show.OnRevenuePaid(0.0245, "network", "exact");
-            flow.OnAdLoaded(Format, "middle");
-            TestAssert.That(!flow.TryShowRewarded("stale", null), "不得展示已退出的中档.");
-            flow.OnAdLoadFailed(Format, "high");
+            TestAssert.That(!flow.TryPreloadRewarded() && loader.Requests.Select(item => item.AdUnitId).SequenceEqual(["base", "middle", "base"]),
+                "旧梯度仍在途时并发加载了新梯度.");
+            flow.OnAdLoadFailed(Format, "middle");
+            flow.OnAdLoadFailed(Format, "middle");
             TestAssert.That(calls == 2 && loader.Requests.Select(item => item.AdUnitId).SequenceEqual(new[] { "base", "middle", "base", "high" }),
                 "加载失败或迟到回调触发额外推理或发单.");
 
@@ -56,17 +57,17 @@ namespace LSFramework.Ads.Tests.AI.Test.Flow
             flow.OnAdLoaded(Format, "high");
             TestAssert.That(flow.TryShowRewarded("high", null) && presenter.Requests.Last().AdUnitId == "high", "未优先使用高档.");
             presenter.Requests.Last().OnAdClosed();
-            TestAssert.That(calls == 3 && loader.Requests.Count == 6 && loader.Requests.Last().AdUnitId == "high", "重复补充已有基准.");
+            TestAssert.That(calls == 3 && loader.Requests.Count == 5 && loader.Requests.Last().AdUnitId == "high", "重复补充已有基准.");
         }
 
-        /// <summary>逐档加载时保留预测来源, 退到基准时只复用基准自己的退避任务.</summary>
+        /// <summary>仅退相邻一档并保留预测来源, 退到基准时只复用基准自己的退避任务.</summary>
         internal static void LowerAfterFailure()
         {
             foreach (var fallback in new[] { false, true })
             {
                 // 高档失败后应立即改发中档, 重复的高档回调不能再次退档.
                 using var clock = new ManualScheduler();
-                var config = new AdFlowConfig(["base", "middle", "high"], rewardedBoundaries: [2]) { LowerOnLoadFailure = true };
+                var config = new AdFlowConfig(["base", "low", "middle", "high"], rewardedBoundaries: [1, 2]);
                 var loader = new RecordingAdLoader();
                 var sink = new RecordingAdEventSink();
                 var presenter = new RecordingAdPresenter();
@@ -78,7 +79,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Flow
                 var loads = sink.Events.Where(item => item.EventType == AdEventType.LoadRequested).Select(item => item.Data).ToArray();
                 TestAssert.That(loads.Select(item => item.AdUnitId).SequenceEqual(new[] { "base", "high", "middle" }) &&
                     loads[0].PredictedEcpm == null && loads[2].PredictedEcpm.Equals(7d) && loads[2].LoadReason == AdLoadReason.LowerTier &&
-                    loads[2].TargetTier == (AdTier)3 && loads[2].ActualTier == (AdTier)2 && loads[2].LoadId != loads[1].LoadId,
+                    loads[2].TargetTier == (AdTier)4 && loads[2].ActualTier == (AdTier)3 && loads[2].LoadId != loads[1].LoadId,
                     "退档顺序或预测来源错误.");
 
                 // 中档失败时基准仍在途, 只有基准也失败并到达退避时间才可再次发单.
@@ -98,7 +99,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Flow
                 TestAssert.That(flow.TryShowRewarded("slot", null), "未能使用降档后的库存.");
                 var show = sink.Events.Single(item => item.EventType == AdEventType.ShowSubmitted).Data;
                 var load = sink.Events.Single(item => item.EventType == AdEventType.LoadSucceeded && item.Data.LoadId == show.LoadId).Data;
-                TestAssert.That(show.TargetTier == (AdTier)3 && show.ActualTier == (fallback ? AdTier.Base : (AdTier)2) &&
+                TestAssert.That(show.TargetTier == (AdTier)4 && show.ActualTier == (fallback ? AdTier.Base : (AdTier)3) &&
                     show.IsFallback == fallback && show.DecisionId == loads[1].DecisionId && load.DecisionId == show.DecisionId &&
                     sink.Events.Single(item => item.EventType == AdEventType.DecisionResolved).Data.TargetAvailable == false,
                     "实际展示覆盖了原始目标或错误归属兜底.");

@@ -91,6 +91,9 @@ namespace LSFramework.Ads.Tests
 
             // 真实目标结果决定下一轮, 候选本身不会向平台发请求.
             Run("每轮只预测一次", AdPreloadFlowTest.OncePerRound);
+            Run("双格式串行加载与回调重入", AdGradientFlowTest.SerialRequests);
+            Run("梯度补货共用发单上限", AdGradientFlowTest.RefillLimit);
+            Run("双格式就绪库存估值选择", AdGradientFlowTest.PreferValue);
             Run("退档和基准兜底归因", AdPreloadFlowTest.LowerAfterFailure);
             Run("迟到预测与退出", AdPreloadFlowTest.StaleResults);
             Run("十梯度价格分界", AdPreloadFlowTest.Bands);
@@ -100,10 +103,12 @@ namespace LSFramework.Ads.Tests
             Run("按格式滚动上探额度", AdProbePolicyTest.RollingLimit);
             Run("上探存档与重启恢复", AdProbePolicyTest.Restart);
             Run("上探真实发单登记", AdProbePolicyTest.RequestGate);
-            Run("上探单次请求及跨轮兜底", AdProbeFlowTest.SingleRequest);
+            Run("上探两档失败及跨轮兜底", AdProbeFlowTest.FailedBothTiers);
+            Run("上探恢复原常规档及实收归属", AdProbeFlowTest.NormalAfterProbe);
             Run("基准与结算前置条件", AdProbeFlowTest.SkipConditions);
             Run("双候选库存限制", AdProbeFlowTest.CandidateStock);
             Run("上探迟到库存复用", AdProbeFlowTest.ReuseLateStock);
+            Run("上探在途及基准展示期间迟到终态", AdProbeFlowTest.BoundFallback);
             Run("上探过期与展示失败恢复", AdProbeFlowTest.Readiness);
             Run("上探到期与绑定会话隔离", AdProbeFlowTest.Lifetime);
             Run("异常回退基准", AdPreloadFlowTest.InvalidPrediction);
