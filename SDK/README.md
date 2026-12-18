@@ -48,17 +48,8 @@ FirebaseReporter.LogEvent("ls_booster_click", new Dictionary<string, object>
 
 公共入口复用 `Tracking.CanSend`，不自动附加对局参数。未初始化、退出后或未授权时丢弃事件。自定义 `Tracking.Sink` 只替换广告出口，不接收游戏主动调用的 `FirebaseReporter.LogEvent`。不要再次手动发送 SDK 已经上报的广告事件。
 
-默认自动映射 `ls_ad_request`、`ls_ad_load`、`ls_ad_show`、`ls_fail_display` 和 `ad_impression`。仅在 MAX 回调收益可归属时计收，携带实际库存的 `ad_unique_id` 和可用的 `flag`。同名事件不会自动合并。
+`AdsManager.Init(config)` 自动绑定七个广告点位。每轮正式选档发送 `ls_ad_decision`，真实加载发送 `ls_ad_request` 和 `ls_ad_load`，每次业务展示请求及其状态变化发送 `ls_ad_opportunity`。`ls_ad_show` 沿用提交时的就绪口径，`ls_fail_display` 记录无库存或提交后失败。可归属的 MAX 收益只发送一次 `ad_impression`，沿用原展示的 `show_id` 和真实库存的 `ad_unique_id`。
 
-需要决策和展示机会时，在 `AdsManager.Init(config)` 之前开启扩展点位。`ls_ad_decision` 每轮正式选档时发送一次，`ls_ad_opportunity` 按 `show_id` 关联该次展示的各阶段。`decision_country` 取本轮推理已经读取的 `ModelContext.Country`，建议传 `US`、`JP` 等国家代码，未读取或未知时填 `UNKNOWN`。按格式共用单元表时无需逐国配置。
-
-```csharp
-// 使用本次实际发布的策略和单元配置版本.
-config.Tracking.EnableStrategyEvents = true;
-config.Tracking.PolicyVersion = "v1";
-config.Tracking.ConfigVersion = "units-1";
-```
-
-使用自定义 `Tracking.Sink` 时，游戏负责将需要的事件交给 `FirebaseEventSink` 和 `FirebaseStrategyEventSink`。后者仅投递两个扩展事件，构造时传入授权后的发送方法，例如 `FirebaseReporter.LogEvent`。扩展开关只控制点位和标量摘要，选档策略单独接入。
+`decision_country` 复用本轮推理的 `ModelContext.Country`，未读取或未知时填 `UNKNOWN`。策略与配置版本可通过 `Tracking.PolicyVersion`、`Tracking.ConfigVersion` 传入。默认接入只需正常初始化和调用展示接口。已有独立策略上报的项目可以在初始化前设置 `Tracking.EnableStrategyEvents = false` 避免重复投递。
 
 动态授权可在初始化前设置 `config.Tracking.CanSend = () => firebaseReady && consentGranted`，拒绝时丢弃当前事件。SDK 不修改 Firebase 全局采集配置。配置 `Tracking.Sink` 会替换整个默认远程出口，授权检查由自定义接收器负责。本地历史与明细分别由 `LocalStatistics` 和 `LocalFiles` 控制。

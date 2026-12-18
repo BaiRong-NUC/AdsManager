@@ -48,10 +48,12 @@ namespace LSFramework.Ads.Flow
             this._preloader = new AdPreloader(new AdInventory(), loader, tracker, scheduler);
             // 先绑定样本入口, 创建备货流程时可能立即完成第一次选档.
             var events = this._preloader.Events;
-            if (events != null && config.Diagnostics?.EnableStrategyEvents == true)
+            if (events != null)
+            {
                 events.StrategyOptions = config.Diagnostics;
-            if (events != null && tracker?.NeedsSnapshots == true)
-                events.Capture = new AdSampleCapture(config, this._preloader.Inventory, tracker).Capture;
+                if (tracker?.NeedsSnapshots == true)
+                    events.Capture = new AdSampleCapture(config, this._preloader.Inventory, tracker).Capture;
+            }
             this._showFlow = new AdShowFlow(presenter, this._preloader.Events);
 
             // 各格式独立选档, 只为已启用的格式建立流程.
@@ -93,6 +95,21 @@ namespace LSFramework.Ads.Flow
         {
             return this._interstitial?.TryPreload() == true;
         }
+
+#if UNITY_5_3_OR_NEWER
+        /// <summary>平台初始化期间记录有效点击, 不进入库存选择或占用全屏展示权.</summary>
+        /// <param name="format">本次请求的广告格式.</param>
+        /// <param name="placement">游戏传入的有效业务版位.</param>
+        /// <param name="context">本次请求时的对局快照.</param>
+        internal void RejectDuringStartup(AdFormat format, string placement, AdShowContext? context)
+        {
+            // 已停用的格式沿用原有拒绝分类. 已完成首轮选档的格式保留当时的决策来源.
+            var preload = format == AdFormat.INTER ? this._interstitial : this._rewarded;
+            var reason = preload == null ? AdRejectReason.FormatDisabled : AdRejectReason.SdkNotReady;
+            this._preloader.Events?.Request(format, placement, preload?.DecisionId, preload?.OriginalTarget, context)
+                .Reject(reason);
+        }
+#endif
 
         /// <summary>申请全屏展示权并展示已就绪的插屏.</summary>
         /// <param name="placement">游戏业务版位.</param>

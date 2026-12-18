@@ -20,7 +20,7 @@ namespace LSFramework.Ads.Tracking
         public bool LocalFiles { get; set; } // 正式环境由宿主明确开启.
 #endif
         public IAdEventSink Sink { get; set; } // 自定义接收器替换默认 Firebase 出口, 防止同笔收益重复上报.
-        public bool EnableStrategyEvents { get; set; } // 初始化前显式开启决策和展示机会两个扩展点位.
+        public bool EnableStrategyEvents { get; set; } = true; // 默认自动发送决策和展示机会, 兼容需要关闭这两个点位的宿主.
         public string PolicyVersion { get; set; } // 业务提供的选档策略版本, 与单元配置和模型版本独立.
 #if UNITY_5_3_OR_NEWER
         public Func<bool> CanSend { get; set; } = () => true; // 默认由游戏在授权且 Firebase 就绪后初始化, 可另行绑定动态授权检查.
@@ -97,11 +97,8 @@ namespace LSFramework.Ads.Tracking
 #if UNITY_5_3_OR_NEWER
             else
             {
-                sinks.Add(FirebaseEventSink.CreateMax(FirebaseReporter.LogEvent));
-
-                // 扩展点位复用同一授权入口. 自定义 Sink 替换整个远程出口, 避免再次投递.
-                if (EnableStrategyEvents)
-                    sinks.Add(new FirebaseStrategyEventSink(FirebaseReporter.LogEvent));
+                // 初始化时一次性绑定所有广告点位, 首轮决策和后续回调共用授权入口.
+                sinks.Add(FirebaseEventSink.CreateMax(FirebaseReporter.LogEvent, EnableStrategyEvents));
             }
 #endif
             return new AdTracker(sinks.ToArray());

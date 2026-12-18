@@ -145,9 +145,14 @@ namespace LSFramework.Ads
         /// <param name="context">本次插屏触发时的关卡和对局快照.</param>
         public static bool TryShowInterstitial(string placement, Action onClose = null, AdShowContext? context = null)
         {
-            if (_flow != null && !string.IsNullOrWhiteSpace(placement))
+            if (!string.IsNullOrWhiteSpace(placement))
             {
-                return _flow.TryShowInterstitial(placement, onClose, context ?? _gameContext);
+                // 初始化已经受理时, 由持有采集器的待启动流程记录本次被拦截的展示机会.
+                if (_flow != null)
+                    return _flow.TryShowInterstitial(placement, onClose, context ?? _gameContext);
+#if UNITY_5_3_OR_NEWER
+                _pendingFlow?.RejectDuringStartup(AdFormat.INTER, placement, context ?? _gameContext);
+#endif
             }
 
             return EndUnavailableRequest(placement, onClose);
@@ -164,7 +169,7 @@ namespace LSFramework.Ads
             AdShowContext? context = null, string rewardType = null)
         {
             // 核心接管有效请求的全部结束路径, 包括无货、重复点击和平台同步关闭后抛错.
-            if (_flow != null && !string.IsNullOrWhiteSpace(placement))
+            if (!string.IsNullOrWhiteSpace(placement))
             {
                 // 在请求时复制对局, 单次奖励类型不能影响下一次点击.
                 var snapshot = context ?? _gameContext;
@@ -174,7 +179,13 @@ namespace LSFramework.Ads
                     current.RewardType = rewardType;
                     snapshot = current;
                 }
-                return _flow.TryShowRewarded(placement, onReward, onClose, snapshot);
+
+                // 只有就绪流程接管游戏回调, 启动中的请求仍由入口结束一次.
+                if (_flow != null)
+                    return _flow.TryShowRewarded(placement, onReward, onClose, snapshot);
+#if UNITY_5_3_OR_NEWER
+                _pendingFlow?.RejectDuringStartup(AdFormat.REWARDED, placement, snapshot);
+#endif
             }
 
             return EndUnavailableRequest(placement, onClose);

@@ -13,21 +13,18 @@ namespace LSFramework.Ads.Tracking
         private readonly AdTracker _tracker; // 同一管理器内各格式共享的采集器.
         private readonly Func<TimeSpan> _elapsed; // 与预加载器共用的单调时间来源.
         internal Func<AdFormat, TimeSpan, AdDecisionSnapshot> Capture { private get; set; } // 仅决策明细需要遍历库存.
-        internal AdTrackingOptions StrategyOptions { private get; set; } // 扩展点位的版本来源, 与完整候选订阅独立.
+        internal AdTrackingOptions StrategyOptions { private get; set; } // 广告点位的版本来源, 与完整候选订阅独立.
 
         /// <summary>在读取模型输入之前记录时间和版本, 避免异步预测完成时才取值.</summary>
-        /// <returns>扩展点位使用的决策摘要, 未启用时为空.</returns>
+        /// <returns>本轮的标量摘要, 是否投递由初始化时绑定的接收器决定.</returns>
         internal AdDecisionSummary BeginDecision()
         {
-            if (StrategyOptions == null)
-                return null;
-
             // 每轮只读取已提供的标量配置, 国家由本轮唯一一次宿主读取补充.
             return new AdDecisionSummary
             {
                 DecisionTimeMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
-                ConfigVersion = StrategyOptions.ConfigVersion,
-                PolicyVersion = StrategyOptions.PolicyVersion
+                ConfigVersion = StrategyOptions?.ConfigVersion,
+                PolicyVersion = StrategyOptions?.PolicyVersion
             };
         }
 

@@ -38,15 +38,15 @@ namespace LSFramework.Ads.Tests
             Run("跨请求迟到回调", AdLoadIsolationTest.LateCallbacks);
             Run("展示机会与迟到收益", AdOpportunityTest.AttributeRevenue);
             Run("决策明细按需读取", AdLocalTrackingTest.SnapshotScope);
-            Run("扩展点位按需读取", AdLocalTrackingTest.StrategyScope);
+            Run("自动上报复用选档输入", AdLocalTrackingTest.StrategyScope);
             Run("本地决策快照反读", AdLocalTrackingTest.ReadBack);
-            Run("Firebase 上报白名单", AdProtocolTest.AllowedEvents);
+            Run("默认七点位自动上报", AdProtocolTest.AllowedEvents);
             Run("跨实例加载与收益关联", AdProtocolTest.Attribute);
             Run("MAX 收益直报映射", AdProtocolTest.DirectRevenue);
             Run("连续失败与展示失败", AdProtocolTest.Failures);
             Run("竞价响应分片", AdProtocolTest.Encode);
 
-            // 使用本地接收器验证扩展协议, 包含国家输入、跨轮兜底和未就绪时的旧版兼容行为.
+            // 使用默认映射和本地接收器验证国家输入、跨轮兜底和未就绪时的旧版兼容行为.
             Run("多国选档摘要", AdProtocolTest.StrategyDecisions);
             Run("跨轮兜底机会", AdProtocolTest.FallbackOpportunity);
             Run("拦截和展示失败", AdProtocolTest.OpportunityFailures);

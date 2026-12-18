@@ -39,6 +39,7 @@ namespace LSFramework.Ads.Tracking.Events
     {
         NoInventory, // 没有可用库存.
         FullScreenBusy, // 全屏展示权已被占用.
-        FormatDisabled // 当前格式未启用.
+        FormatDisabled, // 当前格式未启用.
+        SdkNotReady // 已受理初始化, 平台尚未通知可以加载和展示.
     }
 }

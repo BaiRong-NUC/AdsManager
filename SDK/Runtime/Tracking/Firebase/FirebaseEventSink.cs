@@ -6,16 +6,28 @@ using LSFramework.Ads.Utils.Logging;
 
 namespace LSFramework.Ads.Tracking.Firebase
 {
-    /// <summary>只转发数据组约定的广告事件和旧版展示请求.</summary>
+    /// <summary>默认自动转发决策、加载、展示机会、展示请求、失败和收益事件.</summary>
     public sealed class FirebaseEventSink : IAdEventSink
     {
         private readonly Action<string, IReadOnlyDictionary<string, object>> _log; // 统一事件输出.
         private readonly Action<AdEvent, IReadOnlyDictionary<string, object>> _impression; // 唯一的收益处理入口.
+        private readonly FirebaseStrategyEventSink _strategy; // 随广告出口自动绑定的决策与展示机会映射.
 
         /// <summary>由 SDK 统一发送 MAX 广告事件, 同一笔收益不再由游戏重复发送.</summary>
         /// <param name="log">已检查授权的事件出口, 可绑定 Unity Firebase 或游戏已有方法.</param>
         /// <returns>同时负责新增事件和 MAX 展示收益的接收器.</returns>
         public static FirebaseEventSink CreateMax(Action<string, IReadOnlyDictionary<string, object>> log)
+        {
+            return CreateMax(log, true);
+        }
+
+        /// <summary>按宿主的兼容设置创建 MAX 自动上报出口.</summary>
+        /// <param name="log">统一授权后的事件发送方法.</param>
+        /// <param name="enableStrategyEvents">是否附加决策与展示机会的标量上报.</param>
+        /// <returns>负责广告事件和已归属收益的接收器.</returns>
+        public static FirebaseEventSink CreateMax(
+            Action<string, IReadOnlyDictionary<string, object>> log,
+            bool enableStrategyEvents)
         {
             return new FirebaseEventSink(log, (item, extra) =>
             {
@@ -40,7 +52,7 @@ namespace LSFramework.Ads.Tracking.Firebase
                 foreach (var pair in extra)
                     row.Add(pair.Key, pair.Value);
                 log("ad_impression", row);
-            });
+            }, enableStrategyEvents);
         }
 
         /// <summary>启用数据组协议, 游戏只在原收益入口合并新增字段.</summary>
@@ -48,12 +60,28 @@ namespace LSFramework.Ads.Tracking.Firebase
         /// <param name="impression">接收收益事实和待合并字段, 包括无法归属的收益.</param>
         public FirebaseEventSink(Action<string, IReadOnlyDictionary<string, object>> log,
             Action<AdEvent, IReadOnlyDictionary<string, object>> impression)
+            : this(log, impression, true)
+        {
+        }
+
+        /// <summary>为 SDK 直报和游戏自有计收入口绑定同一套广告点位.</summary>
+        /// <param name="log">每次调用都会检查授权的事件出口.</param>
+        /// <param name="impression">唯一的展示收益接收方法.</param>
+        /// <param name="enableStrategyEvents">已有单独策略出口的宿主可关闭内置映射, 避免重复发送.</param>
+        public FirebaseEventSink(
+            Action<string, IReadOnlyDictionary<string, object>> log,
+            Action<AdEvent, IReadOnlyDictionary<string, object>> impression,
+            bool enableStrategyEvents)
         {
             this._log = log ?? throw new ArgumentNullException(nameof(log));
             this._impression = impression ?? throw new ArgumentNullException(nameof(impression));
+
+            // 复用同一个安全发送方法, 单个点位发送异常不会中断其他点位和广告流程.
+            if (enableStrategyEvents)
+                this._strategy = new FirebaseStrategyEventSink(Send);
         }
 
-        /// <summary>按内部终态选择事件, 跳过样本、退避登记和业务拦截.</summary>
+        /// <summary>根据生命周期自动上报广告点位, 同一展示阶段可同时触发旧版请求和机会状态.</summary>
         /// <param name="item">已绑定实际库存及展示上下文的事件.</param>
         public void Track(AdEvent item)
         {
@@ -98,6 +126,9 @@ namespace LSFramework.Ads.Tracking.Firebase
                     this._impression(item, extra);
                     break;
             }
+
+            // 旧版展示和失败事件先按原时机发送, 再记录同一机会的状态变化.
+            this._strategy?.Track(item);
         }
 
         /// <summary>沿用旧版展示请求的三个参数, 不把提交当作实际曝光.</summary>
@@ -214,7 +245,7 @@ namespace LSFramework.Ads.Tracking.Firebase
         /// <summary>单条发送异常不影响同一次机会的其他事件.</summary>
         /// <param name="name">事件名.</param>
         /// <param name="row">已转换的参数.</param>
-        private void Send(string name, Dictionary<string, object> row)
+        private void Send(string name, IReadOnlyDictionary<string, object> row)
         {
             try
             {

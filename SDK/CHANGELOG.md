@@ -2,7 +2,7 @@
 
 ## 未发布
 
-- 四个广告事件补充决策、加载、展示与收益关联。`Tracking.EnableStrategyEvents` 可选开启 `ls_ad_decision` 和 `ls_ad_opportunity`，使用 `ModelContext.Country` 作为决策国家特征。
+- 默认自动上报七个广告点位，新增 `ls_ad_decision` 和 `ls_ad_opportunity`，四个广告事件补充决策、加载、展示与收益关联。`FirebaseEventSink` 已内置策略事件映射，原先额外注册 `FirebaseStrategyEventSink` 的宿主应移除重复注册。MAX 初始化期间的有效展示请求会记录 `SdkNotReady` 拦截。
 - 游戏环境与玩家输入从 `Tracking.Samples` 迁到 `AdsConfig.ModelContext`。仅保留推理所需的 8 项宿主字段，底价、版本和测试标记移至 `Tracking`。
 - JSONL v2 仅在 `DecisionSelected` 保留 `PredictionInput` 和 `Adopted`。自定义明细接收器需实现 `IAdDecisionSnapshotSink`。`InventoryReserved` 合并到 `ShowSubmitted`，其余事件编号不变。
 - `AdTier.Base` 仍为 1。原 `Middle`、`High` 改用 `(AdTier)2`、`(AdTier)3`，更多梯度依次递增。

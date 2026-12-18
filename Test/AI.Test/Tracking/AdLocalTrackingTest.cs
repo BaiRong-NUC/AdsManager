@@ -18,10 +18,10 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
 {
     internal static class AdLocalTrackingTest
     {
-        /// <summary>从两种格式的首轮选档开始, 核对扩展事件与完整候选订阅相互独立.</summary>
+        /// <summary>从两种格式的首轮选档开始, 核对自动上报与完整候选订阅相互独立.</summary>
         internal static void StrategyScope()
         {
-            // 只启用标量点位. 宿主每次返回不同国家, 重复读取或跨格式覆盖都会改变结果.
+            // 使用默认点位配置. 宿主每次返回不同国家, 重复读取或跨格式覆盖都会改变结果.
             var reads = 0;
             var floors = 0;
             var config = new AdFlowConfig(["rv-base", "rv-target"], ["inter-base", "inter-target"])
@@ -29,14 +29,13 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
                 ModelContext = () => new AdModelContext { Country = ++reads == 1 ? "US" : "JP" },
                 Diagnostics = new AdTrackingOptions
                 {
-                    EnableStrategyEvents = true,
                     PolicyVersion = "policy-1",
                     ConfigVersion = "units-2",
                     FloorUsd = (_, _) => ++floors
                 }
             };
             var decisions = new List<IReadOnlyDictionary<string, object>>();
-            var sink = new FirebaseStrategyEventSink((name, row) =>
+            var sink = FirebaseEventSink.CreateMax((name, row) =>
             {
                 if (name == "ls_ad_decision")
                     decisions.Add(row);

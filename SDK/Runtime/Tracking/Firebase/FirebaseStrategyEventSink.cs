@@ -6,7 +6,7 @@ using static LSFramework.Ads.Tracking.Firebase.FirebaseEventSink;
 
 namespace LSFramework.Ads.Tracking.Firebase
 {
-    /// <summary>显式订阅决策和展示机会的标量字段, 不申请候选快照或接管收益.</summary>
+    /// <summary>由 FirebaseEventSink 自动转发决策和展示机会的标量字段, 独立于候选快照与收益.</summary>
     public sealed class FirebaseStrategyEventSink : IAdEventSink
     {
         private readonly Action<string, IReadOnlyDictionary<string, object>> _log; // 每次调用检查授权的事件出口.
@@ -51,7 +51,7 @@ namespace LSFramework.Ads.Tracking.Firebase
             var data = item.Data;
             if (string.IsNullOrWhiteSpace(data.DecisionId))
             {
-                AdsLog.Warn($"决策缺少标识, eventId={item.EventId}, 跳过扩展上报.");
+                AdsLog.Warn($"决策缺少标识, eventId={item.EventId}, 跳过决策上报.");
                 return;
             }
 
@@ -98,7 +98,7 @@ namespace LSFramework.Ads.Tracking.Firebase
             var data = item.Data;
             if (string.IsNullOrWhiteSpace(data.ShowId))
             {
-                AdsLog.Warn($"展示机会缺少标识, eventId={item.EventId}, 跳过扩展上报.");
+                AdsLog.Warn($"展示机会缺少标识, eventId={item.EventId}, 跳过展示机会上报.");
                 return;
             }
 
