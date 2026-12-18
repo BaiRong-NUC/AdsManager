@@ -8,5 +8,6 @@
     <InternalsVisibleTo Include="Ads.Tests" />
     <Compile Include="SDK/Runtime/**/*.cs" />
     <Compile Include="Test/Simulated/*.cs" />
+    <EmbeddedResource Include="SDK/Runtime/Decision/Model/Resources/AdsManager/model.bytes" LogicalName="AdsManager.model.bytes" />
   </ItemGroup>
 </Project>

@@ -44,6 +44,18 @@ flowchart TD
     Event -->|LocalFiles| Local[本地调试 JSONL]
 ```
 
+## 本地价格模型
+
+```mermaid
+flowchart LR
+    Asset[Resources/AdsManager/model.bytes] -->|TextAsset.bytes| Reader[EcpmModelReader]
+    Reader -->|GZip 解压| Check{ECPM v1 和结构有效？}
+    Check -->|是| Local[EcpmModel · 只读参数]
+    Check -->|否| Failed[模型不可用]
+```
+
+[内置资源](../../SDK/Runtime/Decision/Model/Resources/AdsManager/model.bytes) 来自 `ecpm-v1`。Unity 由 `Resources.Load<TextAsset>("AdsManager/model")` 读取，离线构建嵌入同一份文件。读取器检查压缩长度、文件头、版本、数值、索引、树深和尾部。移动端单次解压上限为 16 MiB，用于限制损坏长度造成的内存分配。[二进制格式](../../Training/README.md#8-导出和反读验证)
+
 ## 固定数据 · 5 项
 
 | 训练字段 | 推理时从哪里读 |
