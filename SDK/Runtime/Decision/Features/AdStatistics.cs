@@ -15,7 +15,6 @@ namespace LSFramework.Ads.Decision.Features
         [DataMember(EmitDefaultValue = false)] internal double? RevenueUsd; // 仅暂存早于展示确认的原始收入.
         [DataMember(EmitDefaultValue = false)] internal long? RevenueUtcMs; // 暂存早到收益的时间.
         [DataMember(EmitDefaultValue = false)] internal AdShowSource Source; // 提交展示时绑定的动作.
-        [DataMember(EmitDefaultValue = false)] internal double Ecpm { get; set; } // v2 早到收益的价格, 迁移后清空.
 
         /// <summary>冻结关联, 避免后台写入时收到新回调.</summary>
         /// <returns>独立副本.</returns>

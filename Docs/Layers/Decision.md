@@ -66,9 +66,12 @@ flowchart TD
     Link -->|确认与收益均到达| Paid[按原 ShowId 和展示序号结算]
     Paid -->|仍在窗口才补值| Recent
     Paid --> Prices[RecentEcpm · 最近十笔已结算价格]
-    Recent --> Persist[分格式统计存档 v3]
+    Recent --> Persist[分格式统计存档 v1]
     Prices --> Persist
     Link -->|保留早到收益和去重键| Persist
+    Persist -->|下次启动按格式读取| Check{版本、格式与窗口有效？}
+    Check -->|是| Restored[恢复历史并重置本次运行展示数]
+    Check -->|缺失或无效| Empty[该格式从空历史开始]
 ```
 
 | 数据 | 保存到手机 | 用途 |
@@ -80,7 +83,9 @@ flowchart TD
 | `Paid`、`RecentEcpm` | 是 | 成功展示且收到有效收益才计入，保留最近十笔美元收益 × 1000，包含真实零值 |
 | 最近最多 128 条展示关联 | 是 | 按 `ShowId` 关联，按 `RevenueId` 去重，优先淘汰已结算记录 |
 
-`LocalStatistics` 默认开启，写入 `AdsStatistics/<格式>.json`，约一秒合并写入，失焦或退出时刷新。v1 恢复计数与最近展示时间，v2 另保留十价、关联和暂存收益。两者都从新的确认回调开始积累三笔窗口，升级后首次有变更时写 v3。国家切换沿用同格式历史。`Source` 区分普通基准 `Base`、常规梯度 `Normal`、上探 `Probe`、上探基准兜底 `ProbeFallback`、复用旧上探库存 `ReusedProbe` 和来源未知 `Unknown`。[记录定义](../../SDK/Runtime/Decision/Data/AdShowRecord.cs)
+`LocalStatistics` 默认开启。首版统计存档写入 `AdsStatistics/<格式>.json`，约一秒合并写入，失焦或退出时刷新。启动时校验 `Version=1`、`Format` 以及 `Prices`、`Shows`、`RecentShows` 三个必需集合。最近展示条数应等于累计确认展示数与 3 的较小值，待结算的展示也占一个位置。文件缺失或校验失败时，该格式从空历史开始，下一次统计变化后保存新文件。
+
+国家切换沿用同格式历史。`Source` 区分普通基准 `Base`、常规梯度 `Normal`、上探 `Probe`、上探基准兜底 `ProbeFallback`、复用旧上探库存 `ReusedProbe` 和来源未知 `Unknown`。[记录定义](../../SDK/Runtime/Decision/Data/AdShowRecord.cs)
 
 ## 输出与回退
 

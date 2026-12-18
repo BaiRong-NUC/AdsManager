@@ -4,7 +4,7 @@
 
 - 展示和库存分别冻结决策、地区和版本。展示机会记录首次选择、就绪状态及兜底原因，已占用后的失败与收益附带 `load_decision_id`。MAX 已确认展示后再报失败时继续匹配迟到收益。
 - `AdTierModelInput.Country` 统一为大写地区代码或 `UNKNOWN`。使用地区名称训练的模型需对齐类别。决策明细增加 `PredictionInput.ModelInput`、`RecentShows` 和候选可请求状态。
-- 本地统计存档升级到 v3，`RecentShows` 保存最近三次确认展示及结算情况。升级时保留 v1 计数和 v2 价格、早到收益与去重关联。
+- 本地统计存档首版为 v1。插屏和激励分别保存最近三次确认展示、最近十笔已结算价格、累计计数与收益关联，启动时按格式校验和恢复。
 - 默认自动上报六个广告点位，新增 `ls_ad_decision` 和 `ls_ad_opportunity`，四个广告事件补充决策、加载、展示与收益关联。`FirebaseEventSink` 已内置策略事件映射，原先额外注册 `FirebaseStrategyEventSink` 的宿主应移除重复注册。MAX 初始化期间的有效展示请求会记录 `SdkNotReady` 拦截。
 - 移除 `FirebaseEventSink` 对 `ls_ad_show` 的自动上报。需要延续这项业务统计的游戏可按自己的触发条件调用 `FirebaseReporter.LogEvent`。[接入示例](README.md#数据出口)
 - 游戏环境与玩家输入从 `Tracking.Samples` 迁到 `AdsConfig.ModelContext`。仅保留推理所需的 8 项宿主字段，底价、版本和测试标记移至 `Tracking`。

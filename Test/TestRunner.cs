@@ -59,7 +59,8 @@ namespace LSFramework.Ads.Tests
 
             // 验证本地统计与事件明细独立, 存储不可用时不丢失内存计数.
             Run("展示序列与跨日", AdStatisticsTest.LoadAndDisplay);
-            Run("三笔确认展示与旧价格迁移", AdStatisticsTest.ConfirmedWindow);
+            Run("首版统计存档与三笔展示恢复", AdStatisticsTest.ConfirmedWindow);
+            Run("无效统计存档重建", AdStatisticsTest.InvalidSnapshot);
             Run("统计恢复与异常隔离", AdStatisticsTest.Persistence);
 
             Run("库存", AdUnitInventoryTest.LateTargetLoadDoesNotChangeReservedFallback);
@@ -92,7 +93,6 @@ namespace LSFramework.Ads.Tests
             Run("十梯度价格分界", AdPreloadFlowTest.Bands);
             Run("异常回退基准", AdPreloadFlowTest.InvalidPrediction);
             Run("特征与历史恢复", AdPreloadFlowTest.RestoreLocalHistory);
-            Run("旧统计存档迁移", AdStatisticsTest.Legacy);
 
             // 模拟玩家点击时的选档、平台复核和重复占用, 核对实际交给展示流程的 ID.
             Run("展示占用", AdShowReservationTest.TargetFailureReservesFallbackOnlyOnce);

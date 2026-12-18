@@ -2,6 +2,8 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Threading;
 using LSFramework.Ads.Storage.Statistics;
 using LSFramework.Ads.Decision.Features;
@@ -77,7 +79,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Statistics
             TestAssert.That(result.SessionDisplayed == 0 && result.Paid == 1 && result.RecentEcpm.Single().Equals(15d), "恢复后重复结算.");
         }
 
-        /// <summary>从 v2 价格和暂存收益开始, 验证三笔窗口、真实零、重启和乱序结算.</summary>
+        /// <summary>从空目录写出首版统计存档, 验证三笔展示、真实零、重启和乱序结算.</summary>
         internal static void ConfirmedWindow()
         {
             var directory = Directory.CreateTempSubdirectory();
@@ -85,18 +87,35 @@ namespace LSFramework.Ads.Tests.AI.Test.Statistics
             var store = new AdStatisticsFileStore(directory.FullName);
             try
             {
-                // v2 已结算一笔, 第二笔仅收到收益. 旧展示时间无法逐笔还原, 仍保留原价格用于模型.
-                File.WriteAllText(path, """
-                    {"Version":2,"Format":1,"Displayed":1,"Paid":1,"Prices":[{"key":1,"value":12}],
-                     "Shows":[{"Id":"old","Order":1,"RevenueId":"a"},{"Id":"early","Order":0,"RevenueId":"b","Ecpm":8}]}
-                    """);
+                // 首笔正常结算, 第二笔收益比确认更早到达. 在确认前保存, 检查暂存收入和时间能否一起恢复.
+                var early = new AdEventData { ShowId = "early", ShowSource = AdShowSource.Base, RevenueId = "b", RevenueUsd = 0.008 };
+                using (var initial = new AdStatisticsSink(store))
+                {
+                    var tracker = new AdTracker(initial);
+                    var paid = new AdEventData { ShowId = "first", ShowSource = AdShowSource.Normal, RevenueId = "a", RevenueUsd = 0.012 };
+                    tracker.Track(AdEventType.ShowSubmitted, Format, paid);
+                    tracker.Track(AdEventType.ShowSucceeded, Format, paid);
+                    tracker.Track(AdEventType.RevenuePaid, Format, paid);
+                    tracker.Track(AdEventType.ShowSubmitted, Format, early);
+                    tracker.Track(AdEventType.RevenuePaid, Format, early);
+                }
+
+                // 直接检查磁盘上的版本与三个必需集合, 暂存收入只能在展示确认后进入已结算窗口.
+                var file = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(path));
+                var links = file.GetProperty("Shows");
+                TestAssert.That(file.GetProperty("Version").GetInt32() == 1 && file.GetProperty("RecentShows").GetArrayLength() == 1
+                    && file.GetProperty("Prices").GetArrayLength() == 1 && links.GetArrayLength() == 2, "首版统计存档的版本或窗口错误.");
+                var receivedAt = links[1].GetProperty("RevenueUtcMs").GetInt64();
                 var pending = new AdEventData { ShowId = "pending", ShowSource = AdShowSource.ProbeFallback };
                 using (var first = new AdStatisticsSink(store))
                 {
                     var tracker = new AdTracker(first);
-                    var migrated = first.Read(Format);
-                    TestAssert.That(migrated.RecentShows.Count == 0 && migrated.RecentEcpm.Single().Equals(12d), "v2 价格窗口迁移错误.");
-                    tracker.Track(AdEventType.ShowSucceeded, Format, new AdEventData { ShowId = "early" });
+                    var snapshot = first.Read(Format);
+                    TestAssert.That(snapshot.RecentShows.Single().ShowId == "first" && snapshot.RecentEcpm.Single().Equals(12d),
+                        "暂存收入在展示确认前进入统计.");
+
+                    // 补齐第二次确认, 第三次只确认展示, 故意把收益推迟到下一次启动.
+                    tracker.Track(AdEventType.ShowSucceeded, Format, early);
                     tracker.Track(AdEventType.ShowSubmitted, Format, pending);
                     tracker.Track(AdEventType.ShowSucceeded, Format, pending);
 
@@ -122,7 +141,8 @@ namespace LSFramework.Ads.Tests.AI.Test.Statistics
                 TestAssert.That(before.Select(row => row.Order).SequenceEqual([4L, 3L, 2L]) && before.All(row => row.DisplayedUtcMs > 0)
                     && before[0].IsSettled && before[0].RevenueUsd == 0 && before[0].RevenueUtcMs.HasValue
                     && !before[1].IsSettled && before[1].RevenueUsd == null && before[1].Source == AdShowSource.ProbeFallback
-                    && before[2].Ecpm.Equals(8d) && before[2].RevenueUtcMs == null, "确认顺序、来源或待结算状态错误.");
+                    && before[2].Ecpm.Equals(8d) && before[2].RevenueUtcMs == receivedAt && before[2].Source == AdShowSource.Base,
+                    "确认顺序、来源、收益到达时间或待结算状态错误.");
                 TestAssert.That(result.Paid == 4 && result.RecentEcpm.SequenceEqual([0d, 6.5, 8, 12])
                     && result.RecentShows[1].RevenueUsd.Equals(pending.RevenueUsd) && result.RecentShows[1].RevenueUtcMs.HasValue
                     && restored.Read(AdFormat.INTER).RecentShows.Count == 0, "迟到收益未补到原格式或原展示.");
@@ -143,19 +163,46 @@ namespace LSFramework.Ads.Tests.AI.Test.Statistics
             }
         }
 
-        /// <summary>旧摘要保留计数, 不猜测多个单元的展示顺序.</summary>
-        internal static void Legacy()
+        /// <summary>版本不匹配或首版必需字段缺失时从空历史开始, 新展示仍可正常写入并恢复.</summary>
+        internal static void InvalidSnapshot()
         {
             var directory = Directory.CreateTempSubdirectory();
             var path = Path.Combine(directory.FullName, Format + ".json");
             try
             {
-                // 模拟旧版格式文件, 额外的单元窗口不再参与推理.
-                File.WriteAllText(path, """{"Version":1,"Format":1,"Lifetime":{"Displayed":7,"Paid":5,"LastShowUtcMs":42},"Today":{"Displayed":1},"RevenueRows":[]}""");
-                using var sink = new AdStatisticsSink(new AdStatisticsFileStore(directory.FullName));
-                var result = sink.Read(Format);
-                TestAssert.That(result.Paid == 5 && result.LastShowUtcMs == 42 && result.RecentEcpm.Count == 0
-                    && result.RecentShows.Count == 0, "旧统计迁移错误.");
+                // 从正常保存的文件分别制造错误版本、同版本缺字段以及窗口被截断三种情况.
+                var store = new AdStatisticsFileStore(directory.FullName);
+                var show = new AdEventData { ShowId = "single", ShowSource = AdShowSource.Normal };
+                using (var initial = new AdStatisticsSink(store))
+                {
+                    var tracker = new AdTracker(initial);
+                    tracker.Track(AdEventType.ShowSubmitted, Format, show);
+                    tracker.Track(AdEventType.ShowSucceeded, Format, show);
+                }
+                var valid = JsonNode.Parse(File.ReadAllText(path))?.AsObject() ?? throw new InvalidDataException("统计存档缺少对象.");
+                var unsupported = valid.DeepClone();
+                unsupported["Version"] = 99;
+                var incomplete = valid.DeepClone().AsObject();
+                incomplete.Remove("RecentShows");
+                var truncated = valid.DeepClone();
+                truncated["RecentShows"] = new JsonArray();
+
+                // 每次都通过实际文件存储启动, 无效记录不得带入计数或占用新的展示关联.
+                foreach (var invalid in new[] { unsupported, incomplete, truncated })
+                {
+                    File.WriteAllText(path, invalid.ToJsonString());
+                    using var sink = new AdStatisticsSink(store);
+                    var empty = sink.Read(Format);
+                    TestAssert.That(empty.LastShowUtcMs == null && empty.RecentShows.Count == 0 && empty.TodayDisplayed == 0,
+                        "无效统计存档被当作当前历史恢复.");
+                    var tracker = new AdTracker(sink);
+                    tracker.Track(AdEventType.ShowSubmitted, Format, show);
+                    tracker.Track(AdEventType.ShowSucceeded, Format, show);
+                }
+
+                // 保存后的首版文件可再次读取, 新的确认序号从 1 开始.
+                using var restored = new AdStatisticsSink(store);
+                TestAssert.That(restored.Read(Format).RecentShows.Single().Order == 1, "重新生成的首版统计存档未正常恢复.");
             }
             finally
             {

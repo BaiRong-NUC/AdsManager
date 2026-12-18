@@ -29,8 +29,10 @@ flowchart TD
     Inventory[Inventory] -->|加载、重试与过期| Tracking
     Flow[Flow] -->|展示机会、奖励与收益| Tracking
     Tracking -->|展示提交、成功、失败及收益| Features[Decision/Features · 分格式统计]
-    Features -->|三笔确认展示、十笔已结算价格与关联| Store[Storage · 统计 JSON v3]
-    Store -.启动恢复.-> Features
+    Features -->|三笔确认展示、十笔已结算价格与关联| Store[Storage · 统计 JSON v1]
+    Store -.启动时按格式读取.-> Check{首版统计存档有效？}
+    Check -->|是，恢复历史| Features
+    Check -->|否，从空历史开始| Features
     Features -->|历史快照| Next[下一轮 Decision]
     Next -->|明细订阅时附带实际 19 项输入和三笔展示| Tracking
     Tracking -->|可选明细| Local[Storage · JSONL v3]
@@ -103,7 +105,7 @@ sequenceDiagram
 | `Decision.AdTierModel` | `Decision.Model.AdTierModel` |
 | `UnityAdsManager.Configure` + `Init()` | `AdsManager.Init(config)`，每局更新 `UpdateGameContext` |
 | `Contracts` | `AdFormat` 在根命名空间，展示上下文在 `Flow.Show`，加载上下文和结果在 `Inventory.Loading`，平台接口在 `Platform.Contracts` |
-| `Statistics` 和存储接口 | 统计读取在 `Decision.Features`，存储在 `Storage.Statistics`，存档路径不变 |
+| `Statistics` 和存储接口 | 统计读取在 `Decision.Features`，存储在 `Storage.Statistics`，首版格式见[本地统计存档 v1](../Layers/Decision.md) |
 | `IAdEventSink` 和 Firebase 适配 | `Tracking` 和 `Tracking.Firebase`，移除单参数构造，默认自动注册 |
 | 原玩家、环境与候选样本 | 游戏输入改用 [AdsConfig.ModelContext](../Layers/Decision.md)，明细接收器按 [JSONL v3](../Layers/Tracking.md) 读取。训练读取器兼容 v1 和 v2 |
 

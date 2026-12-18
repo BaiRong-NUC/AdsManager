@@ -13,7 +13,7 @@ Unity 全屏广告管理器。游戏传入版位和回调，SDK 为激励广告�
 | 如何选档？ | 注入模型后按预测 eCPM 选档，默认加载失败退档。无模型只用基准 | [Decision](Docs/Layers/Decision.md) |
 | 广告没准备好怎么办？ | 不阻塞游戏等待加载；本次请求结束后由游戏恢复界面 | [Flow](Docs/Layers/Flow.md) |
 | 现在会上报哪些数据？ | SDK 默认自动上报选档、加载请求、加载结果、展示机会、展示失败和收益六个点位。游戏业务点位按需调用 `FirebaseReporter.LogEvent` | [广告埋点流程图](Docs/Analyzes/广告埋点对接.md) |
-| 能恢复上次收益吗？ | 本地统计 v3 按格式恢复三次确认展示、待结算关联与最近十笔有效价格 | [Storage](Docs/Layers/Runtime.md) |
+| 能恢复上次收益吗？ | 本地统计存档 v1 按格式恢复最近三次确认展示、待结算关联与最近十笔已结算价格 | [Storage](Docs/Layers/Runtime.md) |
 | 如何接收训练明细？ | 通过 `Tracking.TrainingSink` 订阅授权后的后台事件，按 `EventId` 去重，再用两个决策 ID 分别关联展示和库存 | [SDK 接入](SDK/README.md#训练明细) · [训练读取](Training/README.md) |
 
 ## 离线验证
