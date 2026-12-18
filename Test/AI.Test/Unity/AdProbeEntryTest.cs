@@ -43,7 +43,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
             using var game = new ProbeGame();
             game.Config.UseUsInterstitialExperiment();
             game.Start();
-            TestAssert.That(game.Loader.Requests.Single() == (AdFormat.INTER, Base) && !AdsManager.TryPreloadRewarded(),
+            TestAssert.That(game.Reads == 1 && game.Loader.Requests.Single() == (AdFormat.INTER, Base) && !AdsManager.TryPreloadRewarded(),
                 "只配置美国插屏时首轮应只请求基准.");
 
             // 首次 Base 到账 8 后开始普通备货, 后两笔价格先后落到 6.5、5.6. 保留首轮补货的基准来源.
@@ -54,7 +54,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
             game.Play(AdFormat.INTER, Low, 5.6);
             var decision = game.Decision(AdFormat.INTER);
             var request = game.Rows.Last(item => item.Name == "ls_ad_request").Data;
-            TestAssert.That(game.Reads == 3 && game.Loader.Requests.Select(item => item.AdUnitId).SequenceEqual([Base, Base, High, Low, High]) &&
+            TestAssert.That(game.Reads == 4 && game.Loader.Requests.Select(item => item.AdUnitId).SequenceEqual([Base, Base, High, Low, High]) &&
                 Equals(decision["is_probe"], 1L) && Equals(decision["decision_country"], "US") && Equals(decision["probe_ecpm"], 7d) &&
                 Equals(request["ad_unit_name"], High) && Equals(request["predicted_value"], 5.6d), "无模型首测未准确命中 P15.");
 
@@ -63,7 +63,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
             var normal = game.Rows.Last(item => item.Name == "ls_ad_request").Data;
             TestAssert.That(Equals(normal["ad_unit_name"], Low) && Equals(normal["load_reason"], "ProbeNormal") &&
                 Equals(normal["decision_id"], decision["decision_id"]) && !Equals(normal["ad_unique_id"], request["ad_unique_id"]) &&
-                !AdsManager.TryPreloadInterstitial() && game.Reads == 3, "P15 失败后的原常规档发单错误.");
+                !AdsManager.TryPreloadInterstitial() && game.Reads == 4, "P15 失败后的原常规档发单错误.");
             game.Flow.OnAdLoadFailed(AdFormat.INTER, Low, "no fill");
             TestAssert.That(!AdsManager.TryPreloadInterstitial() && AdsManager.TryShowInterstitial("GameWin"), "上探失败未复用旧基准.");
             var session = game.Presenter.Requests.Last();

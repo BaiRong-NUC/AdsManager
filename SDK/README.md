@@ -23,7 +23,7 @@ AdsManager.UpdateGameContext(new AdShowContext { LevelId = "12", UnitId = "round
 AdsManager.TryShowInterstitial("GameWin");
 ```
 
-`Init` 返回成功表示已接受启动请求，库存还需等待 MAX 加载。激励使用 `RewardedIds` 和 `TryShowRewarded(placement, onReward, onClose)`，仅在 `onReward` 发奖。默认缺少模型时只加载基准。默认启用本地统计和梯度加载失败退档。
+`Init` 返回成功表示已接受启动请求，库存还需等待 MAX 加载。激励使用 `RewardedIds` 和 `TryShowRewarded(placement, onReward, onClose)`，仅在 `onReward` 发奖。默认启用本地统计和梯度加载失败退档。
 
 ### 游戏与 SDK 的交接
 
@@ -56,7 +56,7 @@ AdsManager.Init(config);
 
 上探依赖 `Tracking.LocalStatistics` 的同格式展示和结算记录。首轮常规备货。正常关闭后，若三次已结算普通展示在 30 分钟内连续下降至少 20%，用末价 × 1.25 查表，最多升一档。要求基准已就绪、两档都可新发请求、距上次发单至少 30 分钟、上轮结束后有三次普通展示，滚动 24 小时最多三次。
 
-常规轮优先使用 `config.Model`。实验范围内尚未注入模型时，首次从 Base 起步，之后可用刚关闭广告的已结算 eCPM 备常规梯度。缺少本次结算时只补 Base。
+常规轮优先使用模型有效预测。内置模型遇到最新展示待结算、模型缺失或异常时，按同格式最近已结算价格备常规梯度。真实零价保留，缺少历史时仅备 Base。
 
 ## 插屏和激励的加载与展示
 

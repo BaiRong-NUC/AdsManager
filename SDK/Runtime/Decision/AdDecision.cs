@@ -148,7 +148,7 @@ namespace LSFramework.Ads.Decision
             var assess = ClosedShowId != null && summary != null && this._checkStock != null && this._config.ProbeConfigured;
 
             // 启动、展示失败和到期恢复走常规路径. 只有自然关闭的已确认展示能触发规则.
-            if ((this._model != null || assess) && this._config.PriceBoundaries != null)
+            if ((this._model != null || this._statistics != null || assess) && this._config.PriceBoundaries != null)
             {
                 try
                 {
@@ -156,7 +156,10 @@ namespace LSFramework.Ads.Decision
                     if (version != this._version)
                         return;
                     Origin = summary?.FreezeOrigin(null);
-                    reason = assess ? AssessProbe(history, summary, version) : "Model";
+                    if (assess)
+                        reason = AssessProbe(history, summary, version);
+                    else if (this._model != null)
+                        reason = "Model";
                     if (version != this._version)
                         return;
 
@@ -170,48 +173,47 @@ namespace LSFramework.Ads.Decision
                     {
                         var price = await this._model(input);
                         if (price >= 0 && price <= double.MaxValue)
-                        {
-                            target = this._config.TierFor(price.Value);
                             predictedEcpm = price;
-                        }
+                        else if (!price.HasValue && input.LatestPending)
+                            reason = "PendingRevenue";
+                        else if (!price.HasValue && !input.LastEcpm.HasValue)
+                            reason = "NoHistory";
                         else
                         {
                             reason = "InvalidPrice";
-                            AdsLog.Warn($"预测价格无效, format={format}, 使用基准.");
+                            AdsLog.Warn($"预测价格无效, format={format}, 检查本轮已结算末价.");
                         }
                     }
-                    else if (reason != "ProbeDisabled")
-                    {
-                        // 首测尚无模型时, 只取刚关闭展示的已结算价格. 待结算时不能跨过这笔取旧价.
-                        var latest = history?.Confirmed.FirstOrDefault();
-                        if (latest?.ShowId == ClosedShowId && latest?.IsSettled == true && input.LastEcpm is { } price)
-                        {
-                            predictedEcpm = price;
-                            target = this._config.TierFor(price);
-                        }
-                    }
-                    else if (before != null)
-                        before.ModelInput = null;
+                    else
+                        reason = input.LatestPending ? "PendingRevenue" : "NoModel";
                 }
                 catch (Exception exception)
                 {
                     reason = "PredictionFailed";
-                    AdsLog.Warn($"读取输入或预测失败, format={format}, 使用基准. {exception}");
+                    AdsLog.Warn($"读取输入或预测失败, format={format}, 有冻结末价时按末价选档, 否则使用基准. {exception}");
                 }
             }
 
-            // 跳过推理或取值失败时仍可记录候选, 只有真正交给模型的输入才会出现在明细中.
-            if (input == null && version == this._version)
+            // 常规轮只使用决策开始时的同格式历史. 迟到回调只能改变下一轮, 回退价不能冒充模型预测.
+            if (version != this._version)
+                return;
+            if (summary?.IsProbe != true)
             {
-                before = this._events?.Snapshot(format);
-                // 无模型的恢复轮也能读取已登记结果, 保持实际模型输入为空.
-                if (summary != null && this._statistics is IAdProbeLedger && reason == "NoModel")
+                var reference = predictedEcpm ?? input?.LastEcpm;
+                if (reference >= 0 && reference <= double.MaxValue)
                 {
-                    var history = this._statistics.Read(format);
-                    if (history.Probe.LastStart.HasValue)
-                        history.Probe.Describe(history.CapturedUtcMs, summary);
+                    target = this._config.TierFor(reference.Value);
+                    if (summary != null)
+                    {
+                        summary.ReferenceEcpm = reference;
+                        summary.NormalTier = target;
+                    }
                 }
             }
+
+            // 跳过推理或取值失败时仍可记录候选. 本轮没有有效输入时不合成历史.
+            if (input == null)
+                before = this._events?.Snapshot(format);
 
             // 异步等待或明细回调期间可能已用基准完成展示或已退出, 不发布过期结果.
             if (version != this._version)
@@ -225,12 +227,6 @@ namespace LSFramework.Ads.Decision
             else if (target > AdTier.Base + 1)
                 this._secondTier = target - 1;
 
-            // 上探保留常规档 N 和参考价 C. 常规决策按实际预测值记录, 未取得价格时保留空值.
-            if (summary != null && !summary.IsProbe)
-            {
-                summary.ReferenceEcpm = predictedEcpm;
-                summary.NormalTier = predictedEcpm.HasValue ? target : (AdTier?)null;
-            }
             Origin = summary?.FreezeOrigin(this._events.NewDecisionId());
             this._events?.Decision(
                 format,

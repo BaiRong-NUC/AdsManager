@@ -39,6 +39,9 @@ namespace LSFramework.Ads.Decision.Data
 
         #endregion
 
+        // 仅用于本轮结算保护, 与快照 recent_shows 的第一项同源, 不作为额外模型特征或存档字段.
+        internal bool LatestPending { get; }
+
         /// <summary>从同一轮的宿主输入和同格式统计生成特征.</summary>
         /// <param name="format">广告格式.</param>
         /// <param name="context">推理前的宿主输入.</param>
@@ -58,6 +61,7 @@ namespace LSFramework.Ads.Decision.Data
             // 未启用统计与已启用但没有展示的零计数不同.
             if (statistics == null)
                 return;
+            LatestPending = statistics.Confirmed.Count > 0 && !statistics.Confirmed[0].IsSettled;
             SessionAdCount = statistics.SessionDisplayed;
             TodayAdCount = statistics.TodayDisplayed;
             HistoryAdCount = statistics.Paid;

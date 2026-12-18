@@ -26,7 +26,7 @@ namespace LSFramework.Ads.Flow
         /// <param name="loader">按格式和单元 ID 发起加载的平台接口.</param>
         /// <param name="presenter">接收实际展示会话的平台接口.</param>
         /// <param name="isReady">占用库存前复核平台就绪状态的查询.</param>
-        /// <param name="model">按格式输入预测美元 eCPM, 实验范围内缺省时可用刚关闭展示的实收选档.</param>
+        /// <param name="model">按格式输入预测美元 eCPM, 不可用时优先采用同格式最近已结算价.</param>
         /// <param name="scheduler">宿主管理的延迟调度器, 未提供时保留手动预加载行为.</param>
         /// <param name="tracker">当前运行周期两种格式共用的可选采集器.</param>
         public AdFlow(

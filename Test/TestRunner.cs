@@ -27,6 +27,8 @@ namespace LSFramework.Ads.Tests
             Run("对称树条件和叶下标", EcpmModelTest.Score);
             Run("双格式模型输入投影", EcpmModelTest.Projection);
             Run("价格目标还原与实模预测", EcpmModelTest.Prices);
+            Run("模型冷启动和结算回退", EcpmFallbackTest.Settlement);
+            Run("模型异常与回退价归属", EcpmFallbackTest.Failures);
 
             // 在接入广告业务前独立验证事件身份、快照和投递隔离.
             Run("采集标识", AdTrackerTest.UniqueIds);

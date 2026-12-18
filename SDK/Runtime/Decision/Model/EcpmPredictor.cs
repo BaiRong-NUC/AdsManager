@@ -65,8 +65,8 @@ namespace LSFramework.Ads.Decision.Model
         /// <returns>还原后的非负价格, 缺少历史或结果非有限时为空.</returns>
         internal double? Predict(AdTierModelInput input)
         {
-            // 三个候选目标只在有历史的行上拟合, 冷启动交给选档流程处理.
-            if (!(input.LastEcpm is { } last) || !(last >= 0 && last <= double.MaxValue))
+            // 最新确认展示待结算时, 价格序列的第一项属于更早的展示. 交给选档流程使用末价回退.
+            if (input.LatestPending || !(input.LastEcpm is { } last) || !(last >= 0 && last <= double.MaxValue))
                 return null;
             var raw = Score(input);
             return Restore(this._model.Target, raw, last);
