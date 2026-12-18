@@ -24,6 +24,7 @@ namespace LSFramework.Ads.Tests
             // 先核对 SDK 内的真实模型资源, 再执行推理和广告流程测试.
             Run("内置模型身份与结构", EcpmModelReaderTest.Bundled);
             Run("模型损坏和版本校验", EcpmModelReaderTest.Corrupted);
+            Run("对称树条件和叶下标", EcpmModelTest.Score);
 
             // 在接入广告业务前独立验证事件身份、快照和投递隔离.
             Run("采集标识", AdTrackerTest.UniqueIds);

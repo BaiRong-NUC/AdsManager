@@ -1,3 +1,5 @@
+using System;
+
 namespace LSFramework.Ads.Decision.Model
 {
     /// <summary>一次解析形成的模型参数, 由两种广告格式共享, 不保存用户数据.</summary>
@@ -9,6 +11,7 @@ namespace LSFramework.Ads.Decision.Model
         internal double Scale { get; } // 叶值总和的缩放倍数.
         internal double Bias { get; } // 缩放后加上的初始偏置.
         internal Tree[] Trees { get; } // 按训练顺序排列的对称树.
+        private readonly int _countryIndex; // 地区的列位置, 其他类别列为广告格式.
 
         /// <summary>绑定已完成结构校验的模型.</summary>
         /// <param name="version">模型版本.</param>
@@ -25,6 +28,47 @@ namespace LSFramework.Ads.Decision.Model
             Scale = scale;
             Bias = bias;
             Trees = trees;
+            this._countryIndex = Array.IndexOf(features, "country");
+        }
+
+        /// <summary>在调用方提供的特征上执行纯 C# 推理, 不保留本轮的输入或叶下标.</summary>
+        /// <param name="numbers">按模型列序排列的单精度数值, 缺失为 NaN, 类别位置忽略.</param>
+        /// <param name="country">规范化后的地区代码.</param>
+        /// <param name="format">训练端使用的广告格式名.</param>
+        /// <returns>所有树的双精度原始输出, 尚未按训练目标还原价格.</returns>
+        internal double Score(ReadOnlySpan<float> numbers, string country, string format)
+        {
+            if (numbers.Length != Features.Length)
+                throw new ArgumentException("模型输入长度与特征表不一致.", nameof(numbers));
+
+            // 对称树的同一层共用一个分裂条件. 第一层对应最低位, 走右支才设置该位.
+            var total = 0d;
+            foreach (var tree in Trees)
+            {
+                var leaf = 0;
+                for (var bit = 0; bit < tree.Splits.Length; bit++)
+                {
+                    ref readonly var split = ref tree.Splits[bit];
+                    bool right;
+                    if (split.Category != null)
+                    {
+                        var text = split.Index == this._countryIndex ? country : format;
+                        right = string.Equals(text, split.Category, StringComparison.Ordinal);
+                    }
+                    else
+                    {
+                        // 等于阈值走左支. 数值零有实际含义, 只有 NaN 才使用导出的缺失方向.
+                        var number = numbers[split.Index];
+                        right = float.IsNaN(number) ? split.MissingRight : number > split.Border;
+                    }
+                    if (right)
+                        leaf |= 1 << bit;
+                }
+                total += tree.Leaves[leaf];
+            }
+
+            // 按训练顺序累加完成后只缩放一次, 零深度树同样提供一个叶值.
+            return total * Scale + Bias;
         }
 
         /// <summary>同一深度共享一条判断条件, 叶子按分裂结果组成的位序索引.</summary>

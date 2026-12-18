@@ -52,9 +52,12 @@ flowchart LR
     Reader -->|GZip 解压| Check{ECPM v1 和结构有效？}
     Check -->|是| Local[EcpmModel · 只读参数]
     Check -->|否| Failed[模型不可用]
+    Local -->|逐树按最低位优先取叶| Score[双精度累加、缩放和偏置]
 ```
 
 [内置资源](../../SDK/Runtime/Decision/Model/Resources/AdsManager/model.bytes) 来自 `ecpm-v1`。Unity 由 `Resources.Load<TextAsset>("AdsManager/model")` 读取，离线构建嵌入同一份文件。读取器检查压缩长度、文件头、版本、数值、索引、树深和尾部。移动端单次解压上限为 16 MiB，用于限制损坏长度造成的内存分配。[二进制格式](../../Training/README.md#8-导出和反读验证)
+
+[对称树计算](../../SDK/Runtime/Decision/Model/EcpmModel.cs) 逐层比较类别或单精度数值。数值严格大于阈值走右支，缺失走文件记录的方向。每棵树的第一层对应叶下标最低位。所有树按训练顺序累加，最后乘以缩放并加偏置。
 
 ## 固定数据 · 5 项
 
