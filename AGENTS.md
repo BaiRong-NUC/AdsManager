@@ -47,7 +47,7 @@
 ## 广告数据与验证
 
 - 固定数据和序列信息分开标注. `Decision/Features` 维护推理历史, `Tracking` 独立记录事件. 保留决策时可见的候选和配置、真实加载、全部业务展示机会及收益的关联键和时间. 未请求、未知、待结算与真实零值要能区分, 避免把后续结果用作当时的输入.
-- 当前模型输入为 `AdsConfig.ModelContext` 的 8 项、Flow 的广告格式、同格式历史生成的 10 项. 仅推理前读一次宿主, 不从埋点或 JSONL 反取输入. 远程快照与本地明细共用预测前和采用时的库存观察. 仅 JSONL 或 `IAdDecisionSnapshotSink` 订阅完整明细时读取候选底价.
+- SDK 候选输入为 `AdsConfig.ModelContext` 的 8 项、Flow 的广告格式、同格式历史生成的 10 项. 实际模型按交付清单读取入选字段. 仅推理前读一次宿主, 不从埋点或 JSONL 反取输入. 远程快照与本地明细共用预测前和采用时的库存观察. 仅 JSONL 或 `IAdDecisionSnapshotSink` 订阅完整明细时读取候选底价.
 - 分层图中箭头从数据提供方指向接收方, 请求与返回分别标注. 清理字段或迁移模块时核对生产者、配置、消费方、持久化版本、测试、Unity `.meta`、包说明及分层文档. 兼容旧存档或公开接口时说明保留依据.
 - 涉及远程埋点时对照 `Docs/Analyzes/广告埋点对接.md` 的流程图和字段表. SDK 默认自动上报 `ls_ad_decision`、`ls_ad_snapshot`、`ls_ad_request`、`ls_ad_load`、`ls_ad_opportunity`、`ls_fail_display`、`ad_impression`. 正式选档按同一 `decision_id` 发送摘要和紧凑快照各一条. `ls_ad_show` 等游戏业务点位由游戏按需调用 `FirebaseReporter.LogEvent` 发送.
 - 每次真实发单使用新的完整 `LoadId` 作为 `ad_unique_id`, 后续沿用实际库存标识. MAX 收益直报仅计已归属的有效收益, 附带原展示的 `flag` 和 `ad_unique_id`, 不推测缺失归属. 游戏负责授权和 Firebase 就绪, 接入前排除重复收益来源. 自定义 `Tracking.Sink` 替换默认出口, 同一笔收益只报一次. 采集和写入失败不能打断广告流程.
@@ -62,6 +62,8 @@
 - `Training/Config/` 保存数据源、SDK 特征和实验参数. `Dataset/settings.py` 管理路径和配置, `Dataset/Impressions/` 获取并校验历史展示, `Dataset/Decisions/` 处理七个点位、快照与跨轮归属. 取数测试使用模拟 BigQuery 客户端.
 - `Analysis/` 负责分布、热力图、消融和敏感性分析. `Ecpm/` 依次由 `Prepare/` 准备样本和切分, `Train/` 拟合及还原价格, `Evaluate/` 比较误差和档位, `Export/` 打包并反读验证. 各阶段用 `__main__.py` 解析参数, 分析与训练复用同一份实现. 首测后按需在 `DecisionRevenue/` 扩展收入预测.
 - `Data/` 保存原始样本, `Reports/` 保存报告, `Outputs/` 按模型、运行编号和阶段保存中间文件与交付包. 仅在同一匿名批次内关联安装. 用 `sample_id` 对齐切分与预测, 标明特征时点、缺失值、真实零价、目标变换与回退规则.
+- 首版价格模型全地区共同训练, 国家和广告格式按类别传入, 插屏与激励独立取历史. 美国 Android 插屏用于首测选型与选档评估. 先隔离时间和安装测试集的并集, 仅用开发集内的训练和验证样本筛选特征、调整超参数. 确定方案后再做最终测试和导出反读.
+- `Training/README.md` 按数据处理、特征筛选、训练/验证/测试切分、拟合、评估、调参、最终测试和导出的顺序说明实际命令、产物与结果. 变更训练流程后同步核对任务表、流程图和字段口径.
 - 训练脚本、SQL 和测试也要写中文批注. Python 模块和函数用文档字符串说明职责、参数与返回值, 在取数、时间切分、历史可见性、目标还原、指标分母和导出校验等步骤前说明处理原因. 现有回归放 `Training/Tests/`, AI 新增训练用例放 `Test/AI.Test/Training/`, 决策点位回归放 `Test/AI.Test/Tracking/`.
 
 ## 警告处理

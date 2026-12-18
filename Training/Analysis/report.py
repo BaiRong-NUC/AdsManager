@@ -142,7 +142,7 @@ def write_report(
                 f"- {variant} 三个种子 MAE 为 {min(values):.3f} 至 {max(values):.3f}。改用 log1p 标签后 MAE {log.mae:.3f}，总额偏差 {log.bias:+.1%}。"
             )
         lines.append("")
-    ranks = pd.read_csv(folder / "correlation.csv", index_col=0)
+    ranks = pd.read_csv(folder / "numeric_correlation.csv", index_col=0)
     categories = pd.read_csv(folder / "categories.csv")
     related = categories.iloc[categories.cramer_v.argmax()]
     lines.extend(
@@ -237,7 +237,7 @@ def write_report(
             "- 时间验证保留末约 20% 展示，安装验证独立留出 20% 安装，允许使用其自身过去的历史。安装验证不保证训练数据早于验证日内时刻。",
             "- 四条基线只引用更早的个人历史或训练侧地区格式均值，缺失逐级回退到格式及全局。",
             "- CatBoost 使用原始标签、RMSE、120 轮、深度 6、学习率 0.07，预测下限为零。解释每组抽取 6000 行，置换三次。区间按安装重采样 1000 次，仅衡量验证样本波动。",
-            "- [数值秩相关](correlation.csv) · [类别关联](categories.csv) · [质量及互信息](quality.csv) · [分组 MAE](segments.csv) · [逐项对照及校准](comparison.csv) · [重要性](importance.csv)",
+            "- [数值秩相关](numeric_correlation.csv) · [类别关联](categories.csv) · [质量及互信息](quality.csv) · [分组 MAE](segments.csv) · [逐项对照及校准](comparison.csv) · [重要性](importance.csv)",
             "- 单日展示前快照晚于实际预加载。GA 会话与 SDK 运行期、属性日与 UTC 日有差异。仅评估条件展示价格，无法证明提高底价会增加收入。",
         ]
     )

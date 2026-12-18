@@ -21,7 +21,8 @@ def profile(frame: pd.DataFrame, folder: Path) -> None:
     numeric = frame[GAME + ADS].assign(target=target, log_target=np.log1p(target))
     ranks = numeric.corr(method="spearman")
     linear = numeric.corr()
-    ranks.to_csv(folder / "correlation.csv")
+    # 数值秩相关单独落盘, 允许与同批次的混合字段热力图同时生成.
+    ranks.to_csv(folder / "numeric_correlation.csv")
     linear.to_csv(folder / "pearson.csv")
     pairs = []
     for left, right in combinations(FIXED, 2):

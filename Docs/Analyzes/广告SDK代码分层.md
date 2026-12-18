@@ -69,6 +69,11 @@ flowchart TD
     Firebase -->|配置导出后| BQ[BigQuery]
     BQ -->|按运行返回七个点位| Join[Training · 按决策 ID 关联]
     Join -->|每个正式决策一行| Dataset[decisions.parquet]
+    BQ -->|历史展示实收| Impressions[Dataset · Impressions]
+    Impressions -->|同格式历史和标签| Prepare[Ecpm · Prepare]
+    Prepare -->|开发集| Train[Train 与 Evaluate]
+    Prepare -->|锁定模型后测试| Train
+    Train -->|已测试模型| Export[Export · 本地模型包]
 ```
 
 **每种格式每轮最多预测一次。** 宿主提供 8 项，Flow 提供广告格式，Decision 从 `IAdStatisticsReader` 读取同格式历史并计算 10 项特征。模型输出下一次同格式展示的预期 eCPM。实验范围内的上探由最近三次普通展示决定。未注入模型时从 Base 起步，实验格式可以刚关闭展示的已结算价格备常规梯度。正常关闭后读取新的内存快照，无需查询 BigQuery 或扫描 JSONL。Utils 为各模块提供日志与调度。
@@ -84,7 +89,7 @@ flowchart TD
 | [Tracking](../Layers/Tracking.md) | 决策、加载、展示和收益 | 带关联 ID 的事件，分发给已配置的接收器 |
 | [Platform](../Layers/Platform.md) | 加载与展示请求 | MAX 结果、奖励与收益回调 |
 | [Storage](../Layers/Storage.md) | 统计摘要、可选事件明细 | 本地 JSON 与 JSONL |
-| [Training](../../Training/README.md) | Firebase 的 BigQuery 导出表 | 按决策关联的 Parquet、快照匹配率 |
+| [Training](../../Training/README.md) | Firebase 的 BigQuery 导出表、历史展示样本 | 按决策关联的 Parquet、快照匹配率、离线 eCPM 模型包与评估报告 |
 | [Utils](../Layers/Utils.md) | 调度与日志调用 | 主线程投递、取消与统一日志 |
 
 `Docs/Layers` 按 `SDK/Runtime` 的七个子目录组织。统一入口、游戏侧操作与回调见 [SDK 接入](../../SDK/README.md#初始化与展示)。接口随实现模块维护。
