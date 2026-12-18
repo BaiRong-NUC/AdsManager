@@ -32,6 +32,7 @@ flowchart TD
     Features -->|三笔确认展示、十笔已结算价格与关联| Store[Storage · 统计 JSON v3]
     Store -.启动恢复.-> Features
     Features -->|历史快照| Next[下一轮 Decision]
+    Next -->|明细订阅时附带实际 19 项输入和三笔展示| Tracking
     Tracking -->|可选明细| Local[Storage · JSONL]
     Tracking -->|默认广告出口| Mapping[FirebaseEventSink]
     Mapping -->|加载请求、加载结果、展示失败与收益| Reporter[FirebaseReporter.LogEvent]

@@ -46,6 +46,8 @@ namespace LSFramework.Ads.Tracking.Events
         public double? LowerBound { get; set; } // 预测区间下界, 基准或分界无效时为空.
         public string State { get; set; } // 采集时的库存状态.
         public bool IsRetrying { get; set; } // 是否等待退避.
+        public bool IsDisabled { get; set; } // 该单元是否因配置错误停用.
+        public bool CanRequest { get; set; } // 本地空闲且未被退避、禁用、重试上限或排队补货阻挡.
         public long? CacheAgeMs { get; set; } // 就绪库存年龄.
         public string LoadId { get; set; } // 在途或可用库存来源.
     }
@@ -55,12 +57,22 @@ namespace LSFramework.Ads.Tracking.Events
     public sealed class AdDecisionSnapshot
     {
         private AdCandidate[] _candidates; // 按配置顺序冻结的库存.
+        private AdShowRecord[] _recentShows; // 预测前可见的三次确认展示, 收益未到也保留原位置.
         [DataMember] public long CapturedUtcMs { get; internal set; } // 观察时刻的 UTC 毫秒.
         [DataMember] public long ThroughSequence { get; internal set; } // 当时可见的最后事件序号.
         [DataMember] public AdModelContext? Context { get; internal set; } // 仅预测前记录实际读取的宿主信息.
+        [DataMember] public AdTierModelInput ModelInput { get; internal set; } // 实际交给模型的 19 项只读特征.
+        [DataMember] public string PolicyVersion { get; internal set; } // 当前时点的策略版本.
         [DataMember] public string ConfigVersion { get; internal set; } // 生效配置版本.
         [DataMember] public string ModelVersion { get; internal set; } // 预测模型版本.
         [DataMember] public bool IsTest { get; internal set; } // 编辑器、开发包或宿主标记的测试流量.
+        [DataMember]
+        public AdShowRecord[] RecentShows
+        {
+            get => (AdShowRecord[])this._recentShows?.Clone();
+            internal set => this._recentShows = value;
+        }
+
         [DataMember]
         public AdCandidate[] Candidates
         {

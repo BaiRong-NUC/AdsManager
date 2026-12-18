@@ -39,6 +39,9 @@ namespace LSFramework.Ads.Tests
             Run("展示机会与迟到收益", AdOpportunityTest.AttributeRevenue);
             Run("决策明细按需读取", AdLocalTrackingTest.SnapshotScope);
             Run("自动上报复用选档输入", AdLocalTrackingTest.StrategyScope);
+            Run("地区代码与模型输入一致性", AdLocalTrackingTest.CountryInputs);
+            Run("预测前历史与异步采用隔离", AdLocalTrackingTest.FreezePrediction);
+            Run("候选禁用与可请求状态", AdLocalTrackingTest.DisabledCandidate);
             Run("本地决策快照反读", AdLocalTrackingTest.ReadBack);
             Run("SDK 自动上报六个广告点位", AdProtocolTest.AllowedEvents);
             Run("跨实例加载与收益关联", AdProtocolTest.Attribute);
@@ -46,7 +49,7 @@ namespace LSFramework.Ads.Tests
             Run("连续失败与展示失败", AdProtocolTest.Failures);
             Run("竞价响应分片", AdProtocolTest.Encode);
 
-            // 使用默认映射和本地接收器验证国家输入、跨轮兜底和未就绪时的旧版兼容行为.
+            // 使用默认映射和本地接收器验证国家输入、跨轮兜底和未就绪时的失败归属.
             Run("多国选档摘要", AdProtocolTest.StrategyDecisions);
             Run("跨轮兜底机会", AdProtocolTest.FallbackOpportunity);
             Run("拦截和展示失败", AdProtocolTest.OpportunityFailures);

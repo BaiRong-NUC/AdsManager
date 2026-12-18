@@ -23,6 +23,7 @@ namespace LSFramework.Ads.Tracking
             return new AdDecisionSummary
             {
                 DecisionTimeMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                DecisionCountry = "UNKNOWN",
                 ConfigVersion = StrategyOptions?.ConfigVersion,
                 PolicyVersion = StrategyOptions?.PolicyVersion
             };

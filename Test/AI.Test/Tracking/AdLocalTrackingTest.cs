@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using System.Threading.Tasks;
 using LSFramework.Ads.Storage.Tracking;
 using LSFramework.Ads.Flow;
 using LSFramework.Ads.Tests.AI.Test.Flow;
@@ -26,7 +27,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
             var floors = 0;
             var config = new AdFlowConfig(["rv-base", "rv-target"], ["inter-base", "inter-target"])
             {
-                ModelContext = () => new AdModelContext { Country = ++reads == 1 ? "US" : "JP" },
+                ModelContext = () => new AdModelContext { Country = ++reads == 1 ? " United States " : "jp" },
                 Diagnostics = new AdTrackingOptions
                 {
                     PolicyVersion = "policy-1",
@@ -59,6 +60,99 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
                 && decisions.All(row => Equals(row["policy_version"], "policy-1") && Equals(row["config_version"], "units-2")
                     && Equals(row["reference_ecpm"], 1d) && Equals(row["is_probe"], 0L) && row["decision_time_ms"] is long),
                 "常规选档的国家、版本、时刻或参考价错误.");
+        }
+
+        /// <summary>通过模型、决策和明细三个入口检查同一宿主值, 覆盖跨地区名称和未知输入.</summary>
+        internal static void CountryInputs()
+        {
+            foreach (var (country, expected) in new[]
+            {
+                (" United States ", "US"), ("usa", "US"), ("us", "US"), ("日本", "JP"),
+                ("United Kingdom", "GB"), ("South Korea", "KR"), ("Côte d’Ivoire", "CI"), ("Brazil", "BR"),
+                ("ZZ", "UNKNOWN"), ("fr-CA", "UNKNOWN"), ("  ", "UNKNOWN"), (null, "UNKNOWN")
+            })
+            {
+                // 每次读取都改变会话时长, 第二次读取将与实际传给模型的输入不一致.
+                var reads = 0;
+                var events = new RecordingAdEventSink();
+                var config = new AdFlowConfig(interstitialIds: ["base", "target"])
+                {
+                    ModelContext = () => new AdModelContext { Country = country, Language = "en", SessionSeconds = ++reads }
+                };
+                AdTierModelInput actual = null;
+                using var flow = new AdFlow(config, new RecordingAdLoader(), new RecordingAdPresenter(), (_, _) => true,
+                    features => TestPrices.First(actual = features), tracker: new AdTracker(events));
+
+                // 首次选档只产生一条决策, 采用快照只记录采用时的状态.
+                var data = events.Events.Single().Data;
+                TestAssert.That(reads == 1 && actual.Country == expected && data.DecisionSummary.DecisionCountry == expected
+                    && data.PredictionInput.Context?.Country == expected && ReferenceEquals(actual, data.PredictionInput.ModelInput)
+                    && data.PredictionInput.RecentShows == null && data.Adopted.ModelInput == null,
+                    $"地区映射或模型输入快照不一致, country={country}.");
+            }
+        }
+
+        /// <summary>在异步推理期间结算前一笔展示并更换配置, 检查截止序号和两份快照.</summary>
+        internal static void FreezePrediction()
+        {
+            // 预先记录一笔待结算插屏, 明细要保留这一笔, 已结算价格仍为空.
+            using var history = new AdStatisticsSink();
+            var events = new RecordingAdEventSink();
+            var tracker = new AdTracker(history, events);
+            var show = new AdEventData { ShowId = tracker.NewShowId(), ShowSource = AdShowSource.Normal };
+            tracker.Track(AdEventType.ShowSubmitted, AdFormat.INTER, show);
+            tracker.Track(AdEventType.ShowSucceeded, AdFormat.INTER, show);
+            var pending = new TaskCompletionSource<double?>();
+            var config = new AdFlowConfig(interstitialIds: ["base", "target"])
+            {
+                Statistics = history,
+                ModelContext = () => new AdModelContext { Country = "United States", OsVersion = "14.2" },
+                Diagnostics = new AdTrackingOptions { ConfigVersion = "before", PolicyVersion = "one", ModelVersion = "m1" }
+            };
+            using var flow = new AdFlow(config, new RecordingAdLoader(), new RecordingAdPresenter(), (_, _) => true,
+                _ => pending.Task, tracker: tracker);
+
+            // 模型已收到输入. 等待时发生的收入和新版本只能在之后的观测中出现.
+            show.RevenueId = tracker.NewRevenueId();
+            show.RevenueUsd = 0.009;
+            tracker.Track(AdEventType.RevenuePaid, AdFormat.INTER, show);
+            config.Diagnostics.ConfigVersion = "after";
+            config.Diagnostics.PolicyVersion = "two";
+            config.Diagnostics.ModelVersion = "m2";
+            pending.SetResult(9);
+            var data = events.Events.Single(row => row.EventType == AdEventType.DecisionSelected).Data;
+            var before = data.PredictionInput;
+            var after = data.Adopted;
+            TestAssert.That(before.ThroughSequence == 2 && before.ModelInput.LastEcpm == null && before.ModelInput.SessionAdCount == 1
+                && before.ModelInput.OsVersion == "14" && before.ModelInput.Country == "US" && before.ModelVersion == "m1"
+                && before.PolicyVersion == "one" && before.ConfigVersion == "before" && data.DecisionSummary.ConfigVersion == "before",
+                "采用时的收益或版本覆盖了预测输入.");
+
+            // 返回给单个订阅者的数组可以更改, 已保存快照和读取器内部历史必须相互独立.
+            before.RecentShows[0] = default;
+            TestAssert.That(before.RecentShows.Single().ShowId == show.ShowId && !before.RecentShows[0].IsSettled
+                && history.Read(AdFormat.INTER).RecentShows.Single().IsSettled && after.ThroughSequence == 3
+                && after.ConfigVersion == "after" && after.ModelVersion == "m2" && after.PolicyVersion == "two"
+                && after.ModelInput == null && after.RecentShows == null, "预测前展示历史被改写或采用快照缺失.");
+        }
+
+        /// <summary>异步等待时基准被平台永久拒绝, 采用时应区分空闲和可发单.</summary>
+        internal static void DisabledCandidate()
+        {
+            // 先启动没有预测结果的异步备货, 基准在首份快照中仍可申请.
+            var pending = new TaskCompletionSource<double?>();
+            var events = new RecordingAdEventSink();
+            using var flow = new AdFlow(new AdFlowConfig(["base", "target"]), new RecordingAdLoader(),
+                new RecordingAdPresenter(), (_, _) => true, _ => pending.Task, tracker: new AdTracker(events));
+            flow.PreloadOnSdkReady();
+            flow.OnAdLoadFailed(AdFormat.REWARDED, "base", canRetry: false);
+
+            // 失败后单元恢复 Idle, 但配置错误已经禁止再次发单.
+            pending.SetResult(1);
+            var decision = events.Events.Single(row => row.EventType == AdEventType.DecisionSelected).Data;
+            var baseline = decision.Adopted.Candidates[0];
+            TestAssert.That(decision.PredictionInput.Candidates[0].CanRequest && baseline.State == "Idle"
+                && baseline.IsDisabled && !baseline.CanRequest && !baseline.IsRetrying, "禁用的空闲单元被误判为可请求.");
         }
 
         /// <summary>对比默认出口和明细订阅, 预测只读一次, 普通事件不遍历候选.</summary>
@@ -130,6 +224,11 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
                 // 反读实际宿主字段, 确认零值与非法值分开, 未附加旧版玩家画像.
                 var input = rows[0].GetProperty("Data").GetProperty("PredictionInput");
                 var context = input.GetProperty("Context");
+                var features = input.GetProperty("ModelInput");
+                TestAssert.That(features.EnumerateObject().Count() == 19 && features.GetProperty("Country").GetString() == "UNKNOWN"
+                    && features.GetProperty("Format").GetInt32() == (int)AdFormat.REWARDED
+                    && features.GetProperty("SessionSeconds").GetInt64() == 0 && features.GetProperty("HistoryAdCount").ValueKind == JsonValueKind.Null,
+                    "落盘的模型输入缺字段或把统计关闭当成零历史.");
                 TestAssert.That(rows.All(row => row.GetProperty("SchemaVersion").GetInt32() == 2)
                     && context.EnumerateObject().Count() == 8 && context.GetProperty("SessionSeconds").GetInt64() == 0
                     && context.GetProperty("ActiveDays7D").ValueKind == JsonValueKind.Null

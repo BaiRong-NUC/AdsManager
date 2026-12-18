@@ -1,39 +1,41 @@
 using System;
 using System.Linq;
+using System.Runtime.Serialization;
 using LSFramework.Ads.Decision.Features;
 
 namespace LSFramework.Ads.Decision.Data
 {
     /// <summary>推理时冻结的 19 项输入, 未知数值保留为空.</summary>
+    [DataContract]
     public sealed class AdTierModelInput
     {
         #region 固定数据 (5 项)
 
-        public string Country { get; } // country, 国家名.
-        public string DeviceBrand { get; } // device_brand, 设备品牌.
-        public string OsVersion { get; } // os_version, 系统主版本.
-        public string Language { get; } // language, 系统语言代码.
-        public AdFormat Format { get; } // ad_format, 本次请求的广告格式.
+        [DataMember] public string Country { get; private set; } // country, 大写国家或地区代码, 未知为 UNKNOWN.
+        [DataMember] public string DeviceBrand { get; private set; } // device_brand, 设备品牌.
+        [DataMember] public string OsVersion { get; private set; } // os_version, 系统主版本.
+        [DataMember] public string Language { get; private set; } // language, 系统语言代码.
+        [DataMember] public AdFormat Format { get; private set; } // ad_format, 本次请求的广告格式.
 
         #endregion
 
         #region 序列信息 (14 项)
 
-        public int? InstallDays { get; } // install_days, 首次触达天数.
-        public int? ActiveDays7D { get; } // active_days_7d, 近七天活跃天数.
-        public long? SessionSeconds { get; } // session_duration, 游戏会话秒数.
-        public long? TodayPlayTime { get; } // play_time_today, 当日已结算游戏秒数.
+        [DataMember] public int? InstallDays { get; private set; } // install_days, 首次触达天数.
+        [DataMember] public int? ActiveDays7D { get; private set; } // active_days_7d, 近七天活跃天数.
+        [DataMember] public long? SessionSeconds { get; private set; } // session_duration, 游戏会话秒数.
+        [DataMember] public long? TodayPlayTime { get; private set; } // play_time_today, 当日已结算游戏秒数.
 
-        public double? LastEcpm { get; } // ecpm_lag_1, 最近一次同格式有效价格.
-        public double? SecondEcpm { get; } // ecpm_lag_2, 倒数第二次价格.
-        public double? ThirdEcpm { get; } // ecpm_lag_3, 倒数第三次价格.
-        public double? MeanLast3Ecpm { get; } // ecpm_mean_3, 最近最多三次均价.
-        public double? MeanLast10Ecpm { get; } // ecpm_mean_10, 最近最多十次均价.
-        public double? StdLast10Ecpm { get; } // ecpm_std_10, 同一窗口的总体标准差.
-        public double? SecondsSinceLast { get; } // seconds_since_last_ad, 距最近展示秒数.
-        public long? SessionAdCount { get; } // session_ad_count, 本次运行展示数.
-        public long? TodayAdCount { get; } // today_ad_count, 当日展示数.
-        public long? HistoryAdCount { get; } // history_ad_count, 历史有效收益笔数.
+        [DataMember] public double? LastEcpm { get; private set; } // ecpm_lag_1, 最近一次同格式有效价格.
+        [DataMember] public double? SecondEcpm { get; private set; } // ecpm_lag_2, 倒数第二次价格.
+        [DataMember] public double? ThirdEcpm { get; private set; } // ecpm_lag_3, 倒数第三次价格.
+        [DataMember] public double? MeanLast3Ecpm { get; private set; } // ecpm_mean_3, 最近最多三次均价.
+        [DataMember] public double? MeanLast10Ecpm { get; private set; } // ecpm_mean_10, 最近最多十次均价.
+        [DataMember] public double? StdLast10Ecpm { get; private set; } // ecpm_std_10, 同一窗口的总体标准差.
+        [DataMember] public double? SecondsSinceLast { get; private set; } // seconds_since_last_ad, 距最近展示秒数.
+        [DataMember] public long? SessionAdCount { get; private set; } // session_ad_count, 本次运行展示数.
+        [DataMember] public long? TodayAdCount { get; private set; } // today_ad_count, 当日展示数.
+        [DataMember] public long? HistoryAdCount { get; private set; } // history_ad_count, 历史有效收益笔数.
 
         #endregion
 

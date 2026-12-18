@@ -30,7 +30,7 @@ flowchart TD
     Host --> Flow
     MAX -->|加载结果| Inventory
     MAX -->|展示结果与收益| Flow
-    Contracts --> Local["本地 JSONL<br/>完整事件记录"]
+    Contracts --> Local["本地 JSONL<br/>决策含预测输入与采用时状态"]
     Contracts -->|展示与收益| Features["Decision/Features<br/>本地推理历史"]
     Features -->|同格式历史快照| Next[下一轮 Decision]
     Contracts --> Firebase["FirebaseEventSink<br/>数据组埋点映射"]
@@ -72,9 +72,9 @@ flowchart TD
 
 | `DecisionSelected` 字段 | 记录内容 |
 | --- | --- |
-| `PredictionInput` | 预测前候选及读取的 8 项宿主输入 `Context`。未执行推理时 `Context` 为空 |
+| `PredictionInput` | 预测前候选、规范化的 8 项宿主输入 `Context`、实际传给模型的 19 项 `ModelInput`、同格式 `RecentShows`。跳过推理时仅保留采样时点与候选 |
 | `Adopted` | 采用结果时的候选。异步期间新到的库存只出现在这个时点 |
-| 两个时点共用的结构 | UTC 毫秒、事件截止序号、配置与模型版本、测试标记。每档记录单元、区间下界、底价、库存状态、退避、缓存年龄及 `LoadId` |
+| 两个时点共用的结构 | UTC 毫秒、事件截止序号 `ThroughSequence`、策略、配置与模型版本、测试标记。每档记录单元、区间下界、底价、库存状态、退避、禁用、是否可请求、缓存年龄及 `LoadId`。`CanRequest` 反映本地空闲和调度限制，采样不调用平台复核 |
 | `SelectionReason`、`PredictedEcpm`、`TargetTier` | 选档原因、预测价和原始目标，关闭明细仍可记录 |
 | `DecisionSummary` | 按值复制的标量摘要，包含决策时刻、国家、策略与配置版本、参考价、常规档、上探候选、跌幅及频次。与可选的候选列表独立 |
 

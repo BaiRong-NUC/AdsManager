@@ -61,6 +61,6 @@ if (AdsManager.TryShowInterstitial(placement))
 
 公共入口复用 `Tracking.CanSend`，业务参数由游戏传入。未初始化、退出后或未授权时丢弃事件。自定义 `Tracking.Sink` 只替换广告出口，游戏主动调用的 `FirebaseReporter.LogEvent` 仍直接走公共入口。
 
-`decision_country` 复用本轮推理的 `ModelContext.Country`，未读取或未知时填 `UNKNOWN`。策略与配置版本可通过 `Tracking.PolicyVersion`、`Tracking.ConfigVersion` 传入。默认接入只需正常初始化和调用展示接口。已有独立策略上报的项目可以在初始化前设置 `Tracking.EnableStrategyEvents = false` 避免重复投递。
+`ModelContext.Country` 可传二字码、三字码、英文名或简体中文名。模型与 `decision_country` 共用规范化地区代码，例如 `United States`、`USA` 和 `美国` 都转为 `US`。跳过推理或未知时填 `UNKNOWN`。策略与配置版本可通过 `Tracking.PolicyVersion`、`Tracking.ConfigVersion` 传入。默认接入只需正常初始化和调用展示接口。已有独立策略上报的项目可以在初始化前设置 `Tracking.EnableStrategyEvents = false` 避免重复投递。
 
 动态授权可在初始化前设置 `config.Tracking.CanSend = () => firebaseReady && consentGranted`，拒绝时丢弃当前事件。SDK 不修改 Firebase 全局采集配置。配置 `Tracking.Sink` 会替换整个默认远程出口，授权检查由自定义接收器负责。本地历史与明细分别由 `LocalStatistics` 和 `LocalFiles` 控制。

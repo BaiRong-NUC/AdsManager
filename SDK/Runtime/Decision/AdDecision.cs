@@ -1,9 +1,11 @@
 using System;
+using System.Linq;
 using System.Threading.Tasks;
 using LSFramework.Ads.Decision.Configuration;
 using LSFramework.Ads.Decision.Data;
 using LSFramework.Ads.Decision.Model;
 using LSFramework.Ads.Tracking;
+using LSFramework.Ads.Tracking.Events;
 using LSFramework.Ads.Utils.Logging;
 using LSFramework.Ads.Decision.Features;
 
@@ -73,7 +75,8 @@ namespace LSFramework.Ads.Decision
         {
             var format = this._config.Format;
             var summary = this._events?.BeginDecision();
-            var before = this._events?.Snapshot(format);
+            AdDecisionSnapshot before = null;
+            AdTierModelInput input = null;
             var target = AdTier.Base;
             double? predictedEcpm = null;
             var reason = this._model == null ? "NoModel" : "NoPriceBands";
@@ -88,12 +91,19 @@ namespace LSFramework.Ads.Decision
                     context.Normalize();
                     if (summary != null)
                         summary.DecisionCountry = context.Country;
-                    if (before != null)
-                        before.Context = context;
                     var statistics = this._statistics?.Read(format);
                     if (statistics != null && statistics.Format != format)
                         throw new InvalidOperationException("统计格式与请求不一致.");
-                    var input = new AdTierModelInput(format, context, statistics);
+                    input = new AdTierModelInput(format, context, statistics);
+
+                    // 所有输入就绪后再冻结截止序号. 模型和明细共享同一份只读输入, 异步等待期间不重算历史.
+                    before = this._events?.Snapshot(format);
+                    if (before != null)
+                    {
+                        before.Context = context;
+                        before.ModelInput = input;
+                        before.RecentShows = statistics?.RecentShows.ToArray();
+                    }
                     var price = await this._model(input);
 
                     // 价格恰好命中分界时进入高一档, 第一个梯度从编号 2 开始.
@@ -125,6 +135,10 @@ namespace LSFramework.Ads.Decision
             // 异步完成期间可能已用基准完成展示或已退出, 不发布过期结果.
             if (version != this._version)
                 return;
+
+            // 跳过推理或取值失败时仍可记录候选, 只有真正交给模型的输入才会出现在明细中.
+            if (input == null)
+                before = this._events?.Snapshot(format);
             OriginalTarget = Target = target;
             PredictedEcpm = predictedEcpm;
             DecisionId = this._events?.NewDecisionId();

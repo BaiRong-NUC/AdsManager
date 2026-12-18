@@ -229,9 +229,9 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
             var ready = adopted.Candidates[0];
             TestAssert.That(ready.Tier == 1 && ready.LoadId == request.LoadId && ready.CacheAgeMs >= 0 && !ready.IsRetrying
                 && ready.LowerBound == null && input.Candidates[1].LowerBound == 0, "异步加载来源或区间下界错误.");
-            TestAssert.That(input.ThroughSequence == 0 && input.Candidates[0].State == "Idle"
+            TestAssert.That(input.ThroughSequence == 0 && input.Candidates[0].State == "Idle" && input.Candidates[0].CanRequest
                 && input.Candidates[0].FloorUsd == 0 && input.ConfigVersion == "v1"
-                && adopted.ThroughSequence == 2 && adopted.Candidates[0].State == "Ready"
+                && adopted.ThroughSequence == 2 && ready.State == "Ready" && !ready.CanRequest && !ready.IsDisabled
                 && adopted.Candidates[0].FloorUsd == null, "采用时状态污染了原始预测输入.");
 
             // 一个接收器修改自己读取的候选列表, 不能改变其他接收器或文件看到的样本.

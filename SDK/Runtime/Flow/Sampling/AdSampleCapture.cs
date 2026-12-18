@@ -33,8 +33,11 @@ namespace LSFramework.Ads.Flow.Sampling
             var source = this._config.Diagnostics;
             var sample = new AdDecisionSnapshot
             {
-                CapturedUtcMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), ThroughSequence = this._tracker.LastSequence,
-                ConfigVersion = source?.ConfigVersion, ModelVersion = source?.ModelVersion,
+                CapturedUtcMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                ThroughSequence = this._tracker.LastSequence,
+                PolicyVersion = source?.PolicyVersion,
+                ConfigVersion = source?.ConfigVersion,
+                ModelVersion = source?.ModelVersion,
                 IsTest = source?.TestTraffic == true
             };
 
@@ -45,6 +48,7 @@ namespace LSFramework.Ads.Flow.Sampling
                 sample.Candidates = Array.Empty<AdCandidate>();
                 return sample;
             }
+            // 先一次性冻结库存. 底价由外部提供, 读取时即使触发新的加载回调也不能改变后面候选的状态.
             var candidates = new AdCandidate[config.AdUnitIds.Count];
             for (var index = 0; index < candidates.Length; index++)
             {
@@ -53,19 +57,29 @@ namespace LSFramework.Ads.Flow.Sampling
                 var loaded = unit?.State == AdUnitInventoryState.Ready ? unit.LoadContext?.LoadedAt : null;
                 candidates[index] = new AdCandidate
                 {
-                    Tier = index + 1, AdUnitId = id, State = (unit?.State ?? AdUnitInventoryState.Idle).ToString(),
-                    LoadId = unit?.LoadContext?.LoadId, IsRetrying = unit?.Retry.Pending == true,
+                    Tier = index + 1,
+                    AdUnitId = id,
+                    State = (unit?.State ?? AdUnitInventoryState.Idle).ToString(),
+                    LoadId = unit?.LoadContext?.LoadId,
+                    IsRetrying = unit?.Retry.Pending == true,
+                    IsDisabled = unit?.Retry.Disabled == true,
+                    CanRequest = unit == null || (unit.State == AdUnitInventoryState.Idle && !unit.Retry.Blocked && !unit.Expiration.Pending),
                     CacheAgeMs = (long?)(elapsed - loaded)?.TotalMilliseconds
                 };
 
                 // 区间下界来自选档配置, 与平台实际底价分别记录.
                 if (index > 0 && config.PriceBoundaries != null)
                     candidates[index].LowerBound = index == 1 ? 0 : config.PriceBoundaries[index - 2];
+            }
 
-                // 无法确认有效底价时留空, 不按档位序号猜测价格.
+            // 同一时点使用同一个底价提供方. 无法确认有效底价时留空, 不按档位序号猜测价格.
+            var readFloor = source?.FloorUsd;
+            for (var index = 0; readFloor != null && index < candidates.Length; index++)
+            {
+                var id = candidates[index].AdUnitId;
                 try
                 {
-                    var floor = source?.FloorUsd?.Invoke(format, id);
+                    var floor = readFloor(format, id);
                     if (floor >= 0 && floor <= double.MaxValue)
                         candidates[index].FloorUsd = floor;
                 }

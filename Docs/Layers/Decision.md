@@ -4,7 +4,9 @@
 
 ```mermaid
 flowchart TD
-    Host[AdsConfig.ModelContext] -->|4 项环境数据| Fixed[固定数据]
+    Host[AdsConfig.ModelContext · 推理前只读一次] -->|地区名称或代码| Country[AdCountry · 统一地区代码]
+    Country --> Fixed[固定数据]
+    Host -->|品牌、系统版本、语言| Fixed
     Request[Flow] -->|广告格式| Fixed
     Host -->|4 项游戏历史| Series[序列信息]
     Tracking[Tracking 展示和收益事件] --> Stats[Features 同格式历史]
@@ -13,21 +15,28 @@ flowchart TD
     Fixed --> Input[AdTierModelInput]
     Series --> Input
     Input --> Model[AdTierModel 预测下一次同格式展示的 eCPM]
+    Input -->|明细订阅时复用同一对象| Before[PredictionInput · 预测前截止序号和候选]
+    Stats -->|明细订阅时提供最近三次展示| Before
     Model -->|美元每千次展示| Select[AdDecision 选档]
     Bands[当前格式的价格分界] --> Select
     Select -->|目标档| Units[AdUnitConfig 映射单元]
     Units -->|当前单元 ID| Flow[Flow 备货]
     Select -->|预测价与档位| Flow
     Select -.-> Event[Tracking 记录预测价和目标档]
+    Before --> Event
+    Select -->|明细订阅时重新观察候选| Adopted[Adopted · 采用时截止序号和库存]
+    Adopted --> Event
 ```
 
 ## 固定数据 · 5 项
 
 | 训练字段 | 推理时从哪里读 |
 | --- | --- |
-| `country`、`device_brand`、`language` | [AdModelContext](../../SDK/Runtime/Decision/Data/AdModelContext.cs) 的 `Country`、`DeviceBrand`、`Language`。国家不从语言推断 |
+| `country`、`device_brand`、`language` | [AdModelContext](../../SDK/Runtime/Decision/Data/AdModelContext.cs) 的 `Country`、`DeviceBrand`、`Language`。`Country` 统一为大写地区代码 |
 | `os_version` | 环境的系统版本，取第一个点号之前的部分。建议宿主提供规范化版本号 |
 | `ad_format` | Flow 当前处理的 `INTER` 或 `REWARDED` |
+
+宿主可传二字码、三字码、英文或简体中文地区名。` us `、`USA`、`United States` 和 `美国` 均得到 `US`。匹配时去除首尾空白并忽略大小写，未知值为 `UNKNOWN`。词表含 ISO 3166-1 和 CLDR 的 `XK`。语言单独使用，`fr-CA` 等语言标签无法作为国家输入。[地区映射](../../SDK/Runtime/Decision/Data/AdCountry.cs)
 
 ## 序列信息 · 14 项
 
@@ -41,6 +50,8 @@ flowchart TD
 | `session_ad_count`、`today_ad_count`、`history_ad_count` | 本次 SDK 运行展示数、UTC 当日展示数、历史已结算收益笔数 |
 
 宿主字段从内存读取，跨启动所需的游戏数据由游戏维护。缺失数值留空，缺失字符串用 `UNKNOWN`。关闭本地统计时 10 项广告特征为空。训练端需对齐 UTC 日界和 SDK 会话口径。
+
+`PredictionInput.ModelInput` 保存本次实际推理的同一份只读输入。预测失败时，如已调用模型仍可核对输入。仅基准、缺模型或分界无效时跳过宿主读取，`ModelInput` 为空，决策地区记 `UNKNOWN`。`PredictionInput.RecentShows` 提供当时可见的三笔确认展示，统计关闭时为空值，启用且无历史时为空数组。[采集时点](Tracking.md)
 
 ## Features · 广告历史
 
