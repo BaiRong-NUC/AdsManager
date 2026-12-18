@@ -38,7 +38,7 @@ namespace LSFramework.Ads.Flow.Sampling
                 ThroughSequence = this._tracker.LastSequence,
                 PolicyVersion = source?.PolicyVersion,
                 ConfigVersion = source?.ConfigVersion,
-                ModelVersion = source?.ModelVersion,
+                ModelVersion = this._config.LocalModelVersion ?? source?.ModelVersion,
                 IsTest = source?.TestTraffic == true
             };
 

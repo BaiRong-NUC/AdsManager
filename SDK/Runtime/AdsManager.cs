@@ -1,6 +1,7 @@
 using System;
 using System.Threading;
 using LSFramework.Ads.Decision.Features;
+using LSFramework.Ads.Decision.Model;
 using LSFramework.Ads.Storage.Tracking;
 #if UNITY_5_3_OR_NEWER
 using LSFramework.Ads.Platform.Max;
@@ -56,6 +57,7 @@ namespace LSFramework.Ads
 
             // 先接入采集, 保留首轮决策和 SDK 首次就绪时的加载.
             var flowConfig = config.BuildFlowConfig();
+            var model = config.ResolveModel(flowConfig, EcpmModelAsset.Read);
             var tracker = config.Tracking.Create(out _local, out _statistics);
             flowConfig.Statistics = _statistics;
             // 统计、调试文件和广告出口均可独立关闭.
@@ -74,7 +76,7 @@ namespace LSFramework.Ads
                     _platform,
                     _platform,
                     _platform.IsReady,
-                    model: config.Model,
+                    model: model,
                     scheduler: _scheduler,
                     tracker: tracker);
                 _pendingFlow = flow;
@@ -99,7 +101,7 @@ namespace LSFramework.Ads
             }
 #else
             // 离线平台及其生命周期放在 Test/Simulated, 仍复用同一个公开初始化与备货入口.
-            StartFlow(SimulatedAdPlatform.CreateFlow(context, flowConfig, config.Model, tracker));
+            StartFlow(SimulatedAdPlatform.CreateFlow(context, flowConfig, model, tracker));
             return true;
 #endif
         }

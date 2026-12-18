@@ -37,7 +37,9 @@ AdsManager.TryShowInterstitial("GameWin");
 
 ## 接入预测
 
-在 `Init` 前设置 `config.Model` 和价格分界。用 `config.ModelContext` 返回 `LSFramework.Ads.Decision.Data.AdModelContext`，每次推理只读一次。固定字段为 `Country`、`DeviceBrand`、`OsVersion`、`Language`，序列字段为 `InstallDays`、`ActiveDays7D`、`SessionSeconds`、`TodayPlayTime`。格式与同格式广告历史由 SDK 补齐。[19 项特征说明](../Docs/Analyzes/PixelAntsColony-数据维度对齐.md)
+**配置有效梯度后，`AdsManager.Init(config)` 自动加载 `ecpm-v1`。** 资源随 SDK 安装，使用 `Resources/AdsManager/model.bytes`。启动时读取、解压和校验一次，激励与插屏共享模型，分别使用各自的价格历史、单元表和分界。两种格式都只有 Base 或分界无效时跳过加载。已设置 `config.Model` 时优先使用该委托，支持异步返回美元 eCPM。
+
+用 `config.ModelContext` 返回 `LSFramework.Ads.Decision.Data.AdModelContext`，每轮只读一次。固定字段为 `Country`、`DeviceBrand`、`OsVersion`、`Language`，序列字段为 `InstallDays`、`ActiveDays7D`、`SessionSeconds`、`TodayPlayTime`。SDK 补齐格式与同格式广告历史。内置模型从 19 项候选中取地区、格式及 7 项历史。预测变化量加回最近一次实收价后得到美元 eCPM。[19 项特征说明](../Docs/Analyzes/PixelAntsColony-数据维度对齐.md)
 
 ## 美国插屏实验
 
@@ -114,7 +116,7 @@ if (AdsManager.TryShowInterstitial(placement))
 
 ## 决策快照与本地调试
 
-`ls_ad_snapshot` 使用 `snapshot_version=1`，与 `ls_ad_decision` 在同一次选档生成。`model_version` 取选档开始时的 `Tracking.ModelVersion`，缺省为 `UNKNOWN`。
+`ls_ad_snapshot` 使用 `snapshot_version=1`，与 `ls_ad_decision` 在同一次选档生成。`model_version` 自动取已加载文件的版本，内置资源读取失败记 `UNKNOWN`。使用自定义 `config.Model` 时取选档开始时的 `Tracking.ModelVersion`，缺省为 `UNKNOWN`。
 
 在 Firebase 项目中启用 Analytics 到 BigQuery 的导出。[训练端](../Training/README.md) 通过相同 `decision_id` 关联决策和快照，恢复当时的 19 项模型输入、同格式近期展示和两段库存。[七个点位的逐项参数](../Docs/Analyzes/广告埋点对接.md)
 

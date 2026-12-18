@@ -21,7 +21,13 @@ flowchart TD
     Flow -.奖励与结束回调.-> Game
     Host -->|按格式传入开关、单元表和价格分界| Config[AdFlowConfig / AdUnitConfig]
     Config -->|有效梯度与底价顺序确认| Decision[Decision · 选档]
-    Host -->|模型、宿主输入与动态地区| Decision
+    Host -->|初始化时选择预测入口| Bind{显式设置 Model？}
+    Bind -->|是| Custom[宿主委托]
+    Bind -->|否，有有效梯度| Resource[Resources/AdsManager/model.bytes]
+    Resource -->|启动时读取一次| Local[EcpmPredictor · 共享只读参数]
+    Custom -->|AdTierModel| Decision
+    Local -->|AdTierModel 和文件版本| Decision
+    Host -->|宿主输入与动态地区| Decision
     Features[Decision/Features] -->|同格式历史| Decision
     Flow -->|格式、选档或退档请求| Decision
     Decision -.原始目标、唯一后备档与参考价.-> Flow
@@ -76,7 +82,7 @@ flowchart TD
     Train -->|已测试模型| Export[Export · 二进制模型 model.bytes]
 ```
 
-**每种格式每轮最多预测一次。** 宿主提供 8 项，Flow 提供广告格式，Decision 从 `IAdStatisticsReader` 读取同格式历史并计算 10 项特征。模型输出下一次同格式展示的预期 eCPM。实验范围内的上探由最近三次普通展示决定。未注入模型时从 Base 起步，实验格式可以刚关闭展示的已结算价格备常规梯度。正常关闭后读取新的内存快照，无需查询 BigQuery 或扫描 JSONL。Utils 为各模块提供日志与调度。
+**每种格式每轮最多预测一次。** 宿主提供 8 项，Flow 提供广告格式，Decision 从 `IAdStatisticsReader` 读取同格式历史并计算 10 项特征。内置模型按文件顺序使用其中 9 项，输出下一次同格式展示的美元 eCPM。最新展示待结算或模型不可用时用同格式最近已结算价，无有效价格时用 Base。上探仍由最近三次普通展示决定。正常关闭后读取新的内存快照。Utils 为各模块提供日志与调度。
 
 ## 按职责读代码
 

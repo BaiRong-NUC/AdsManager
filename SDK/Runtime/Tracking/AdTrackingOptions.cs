@@ -26,7 +26,7 @@ namespace LSFramework.Ads.Tracking
         public IAdStatisticsStore StatisticsStore { get; set; } // 可选的宿主存储, 未指定时按格式写入 JSON.
         public Func<AdFormat, string, double?> FloorUsd { get; set; } // 本地核对的有效底价, 不参与选档.
         public string ConfigVersion { get; set; } // 当前单元配置版本.
-        public string ModelVersion { get; set; } // 当前预测模型版本.
+        public string ModelVersion { get; set; } // 自定义预测函数的版本, 内置模型自动使用文件版本.
         public bool IsTest { get; set; } // 宿主指定的测试流量.
 #if UNITY_5_3_OR_NEWER
         internal bool TestTraffic => IsTest || UnityEngine.Application.isEditor || UnityEngine.Debug.isDebugBuild;

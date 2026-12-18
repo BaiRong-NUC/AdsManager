@@ -51,6 +51,7 @@ namespace LSFramework.Ads.Flow
             if (events != null)
             {
                 events.StrategyOptions = config.Diagnostics;
+                events.LocalModelVersion = config.LocalModelVersion;
                 if (tracker?.NeedsSnapshots == true)
                     events.Capture = new AdSampleCapture(config, this._preloader.Inventory, tracker).Capture;
             }

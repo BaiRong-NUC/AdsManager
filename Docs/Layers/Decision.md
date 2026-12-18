@@ -51,7 +51,9 @@ flowchart TD
 
 ```mermaid
 flowchart LR
-    Asset[Resources/AdsManager/model.bytes] -->|TextAsset.bytes| Reader[EcpmModelReader]
+    Init[AdsManager.Init] -->|有效梯度且未注入 Model| Asset[Resources/AdsManager/model.bytes]
+    Init -->|显式注入| Custom[宿主 AdTierModel]
+    Asset -->|TextAsset.bytes| Reader[EcpmModelReader]
     Reader -->|GZip 解压| Check{ECPM v1 和结构有效？}
     Check -->|是| Local[EcpmModel · 只读参数]
     Check -->|否| Failed[模型不可用]
@@ -60,6 +62,9 @@ flowchart LR
     Bind -->|类别原文和单精度数值| Score[逐树取叶、双精度累加、缩放和偏置]
     Score -->|原始分数| Restore[按训练目标还原美元 eCPM]
     Frozen -->|双精度最近实收价| Restore
+    Restore -->|AdTierModel| Choose[常规选档]
+    Failed -->|同格式最近已结算价或 Base| Choose
+    Custom -->|可异步返回| Choose
 ```
 
 [内置资源](../../SDK/Runtime/Decision/Model/Resources/AdsManager/model.bytes) 来自 `ecpm-v1`。Unity 由 `Resources.Load<TextAsset>("AdsManager/model")` 读取，离线构建嵌入同一份文件。读取器检查压缩长度、文件头、版本、数值、索引、树深和尾部。移动端单次解压上限为 16 MiB，用于限制损坏长度造成的内存分配。[二进制格式](../../Training/README.md#8-导出和反读验证)

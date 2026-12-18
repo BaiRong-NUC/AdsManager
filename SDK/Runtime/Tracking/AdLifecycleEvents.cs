@@ -15,6 +15,7 @@ namespace LSFramework.Ads.Tracking
         private readonly Func<TimeSpan> _elapsed; // 与预加载器共用的单调时间来源.
         internal Func<AdFormat, TimeSpan, AdDecisionSnapshot> Capture { private get; set; } // 仅决策明细需要遍历库存.
         internal AdTrackingOptions StrategyOptions { private get; set; } // 广告点位的版本来源, 与完整候选订阅独立.
+        internal string LocalModelVersion { private get; set; } // 已加载文件的版本, 优先于宿主自定义模型标签.
 
         /// <summary>在读取模型输入之前记录时间和版本, 避免异步预测完成时才取值.</summary>
         /// <returns>本轮的标量摘要, 是否投递由初始化时绑定的接收器决定.</returns>
@@ -26,7 +27,7 @@ namespace LSFramework.Ads.Tracking
                 DecisionTimeMs = this._tracker.UtcNow,
                 DecisionCountry = "UNKNOWN",
                 ConfigVersion = StrategyOptions?.ConfigVersion,
-                ModelVersion = StrategyOptions?.ModelVersion,
+                ModelVersion = LocalModelVersion ?? StrategyOptions?.ModelVersion,
                 PolicyVersion = StrategyOptions?.PolicyVersion
             };
         }

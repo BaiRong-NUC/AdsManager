@@ -37,7 +37,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
                 Equals(request["decision_id"], summary["decision_id"]), "恢复原因、发单单元或决策归属错误.");
         }
 
-        /// <summary>公开入口从没有模型和历史的状态起步, 验证美国插屏提档与旧库存实收归属.</summary>
+        /// <summary>内置模型从冷启动开始, 验证美国插屏提档与旧库存实收归属.</summary>
         internal static void UsColdStart()
         {
             using var game = new ProbeGame();
@@ -46,17 +46,17 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
             TestAssert.That(game.Reads == 1 && game.Loader.Requests.Single() == (AdFormat.INTER, Base) && !AdsManager.TryPreloadRewarded(),
                 "只配置美国插屏时首轮应只请求基准.");
 
-            // 首次 Base 到账 8 后开始普通备货, 后两笔价格先后落到 6.5、5.6. 保留首轮补货的基准来源.
+            // 首次 Base 到账 8, 内置预测约 6.660 命中 P5. 后续实收 6.5、5.6 触发原有上探规则.
             game.Play(AdFormat.INTER, Base, 8);
             game.Flow.OnAdLoaded(AdFormat.INTER, Base);
             var baseline = game.Rows.Last(item => item.Name == "ls_ad_request" && Equals(item.Data["ad_unit_name"], Base)).Data;
-            game.Play(AdFormat.INTER, High, 6.5);
+            game.Play(AdFormat.INTER, Low, 6.5);
             game.Play(AdFormat.INTER, Low, 5.6);
             var decision = game.Decision(AdFormat.INTER);
             var request = game.Rows.Last(item => item.Name == "ls_ad_request").Data;
-            TestAssert.That(game.Reads == 4 && game.Loader.Requests.Select(item => item.AdUnitId).SequenceEqual([Base, Base, High, Low, High]) &&
+            TestAssert.That(game.Reads == 4 && game.Loader.Requests.Select(item => item.AdUnitId).SequenceEqual([Base, Base, Low, Low, High]) &&
                 Equals(decision["is_probe"], 1L) && Equals(decision["decision_country"], "US") && Equals(decision["probe_ecpm"], 7d) &&
-                Equals(request["ad_unit_name"], High) && Equals(request["predicted_value"], 5.6d), "无模型首测未准确命中 P15.");
+                Equals(request["ad_unit_name"], High) && Equals(request["predicted_value"], 5.6d), "内置模型接入后上探未命中 P15.");
 
             // P15 无填充后只发 P5, 两档各用独立请求键. P5 在途或也失败时重复预加载均不增加请求.
             game.Flow.OnAdLoadFailed(AdFormat.INTER, High, "no fill");

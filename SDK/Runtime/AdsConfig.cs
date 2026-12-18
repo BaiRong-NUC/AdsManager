@@ -1,16 +1,18 @@
 using System;
+using System.Threading.Tasks;
 using LSFramework.Ads.Decision.Configuration;
 using LSFramework.Ads.Decision.Data;
 using LSFramework.Ads.Decision.Model;
 using LSFramework.Ads.Flow;
 using LSFramework.Ads.Tracking;
+using LSFramework.Ads.Utils.Logging;
 
 namespace LSFramework.Ads
 {
     /// <summary>游戏在启动时提供的分格式广告配置.</summary>
     public sealed class AdsConfig
     {
-        public AdTierModel Model { get; set; } // 常规价格预测入口, 实验范围内缺省时可用刚关闭展示的实收选档.
+        public AdTierModel Model { get; set; } // 可选的宿主预测入口, 留空时为有效梯度自动加载 SDK 内置模型.
         public Func<AdModelContext> ModelContext { get; set; } // 每次预测前读取游戏与设备数据.
         public bool LowerOnLoadFailure { get; set; } = true; // 常规首档失败只退一档, 关闭时最多同档重试一次. 上探独立回到原常规档.
         public string[] RewardedIds { get; set; } // 激励单元, 首项是基准.
@@ -82,6 +84,33 @@ namespace LSFramework.Ads
                 ModelContext = ReadContext,
                 Diagnostics = Tracking
             };
+        }
+
+        /// <summary>为本次启动选择价格入口, 由两个格式共用同一个只读模型实例.</summary>
+        /// <param name="flow">已完成单元校验的本次流程配置, 用来固定实际模型版本.</param>
+        /// <param name="readAsset">在初始化线程读取内置资源的方法.</param>
+        /// <returns>宿主预测函数、内置预测函数或模型不可用时的空值.</returns>
+        internal AdTierModel ResolveModel(AdFlowConfig flow, Func<byte[]> readAsset)
+        {
+            // 显式注入沿用宿主的版本和异步语义. 两种格式均无有效梯度时无需读取模型资源.
+            if (Model != null || flow.Interstitial?.PriceBoundaries == null && flow.Rewarded?.PriceBoundaries == null)
+                return Model;
+
+            try
+            {
+                // 先完整解析并绑定特征, 再把版本和预测函数一起交给 Flow. 推理期间只访问冻结输入.
+                var model = EcpmModelReader.Read(readAsset());
+                var predictor = new EcpmPredictor(model);
+                flow.LocalModelVersion = model.Version;
+                return input => Task.FromResult(predictor.Predict(input));
+            }
+            catch (Exception exception)
+            {
+                // 资源损坏仍然允许启动广告和采集, 后续由同一套常规选档逻辑决定末价或 Base.
+                flow.LocalModelVersion = "UNKNOWN";
+                AdsLog.Warn($"内置 eCPM 模型加载失败, 本次运行使用同格式末价或 Base. {exception}");
+                return null;
+            }
         }
 
         /// <summary>只在本轮确实需要推理时补充系统版本.</summary>
