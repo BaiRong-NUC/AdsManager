@@ -33,22 +33,31 @@ AdsManager.TryShowInterstitial("GameWin");
 
 激励展示时可直接传 `AdsManager.TryShowRewarded("Booster", onReward, onClose, rewardType: "magic")`。沿用当前对局，`rewardType` 仅覆盖本次展示的 `AdShowContext.RewardType`。插屏和未提供奖励类型的激励不发送 `reward_type`。`ad_platform` 固定为 `AppLovin`，格式读取 `ad_format`。
 
-游戏自定义事件在 `AdsManager.Init(config)` 成功返回后，从 Unity 主线程调用，无需创建接收器：
+`AdsManager.Init(config)` 默认自动绑定六个广告点位。每轮正式选档发送 `ls_ad_decision`，真实加载发送 `ls_ad_request` 和 `ls_ad_load`，每次业务展示请求及其状态变化发送 `ls_ad_opportunity`。`ls_fail_display` 记录无库存或提交后失败。可归属的 MAX 收益只发送一次 `ad_impression`，沿用原展示的 `show_id` 和真实库存的 `ad_unique_id`。
+
+游戏决定是否采集 `ls_ad_show` 等业务事件。初始化成功后，游戏可在 Unity 主线程调用 `FirebaseReporter.LogEvent`。下例演示游戏只在 `GameWin` 插屏成功发起时记录一次业务事件。把上文的展示调用替换为以下代码，每次机会只调用一次展示接口。
 
 ```csharp
 using System.Collections.Generic;
+using LSFramework.Ads;
 using LSFramework.Ads.Tracking.Firebase;
 
-FirebaseReporter.LogEvent("ls_booster_click", new Dictionary<string, object>
+// 游戏决定本次是否展示插屏. 平台 Show 正常返回后, 按游戏的统计口径记录本次请求.
+const string placement = "GameWin";
+if (AdsManager.TryShowInterstitial(placement))
 {
-    ["level_id"] = "12",
-    ["booster_type"] = "magic"
-});
+    FirebaseReporter.LogEvent("ls_ad_show", new Dictionary<string, object>
+    {
+        ["ad_format"] = AdFormat.INTER.ToString(),
+        ["placement"] = placement,
+        ["is_ready"] = true
+    });
+}
 ```
 
-公共入口复用 `Tracking.CanSend`，不自动附加对局参数。未初始化、退出后或未授权时丢弃事件。自定义 `Tracking.Sink` 只替换广告出口，不接收游戏主动调用的 `FirebaseReporter.LogEvent`。不要再次手动发送 SDK 已经上报的广告事件。
+`TryShowInterstitial` 和 `TryShowRewarded` 返回 `false` 的原因包括无库存、全屏忙、格式停用、启动中或平台调用抛错。分析无库存时取 `ls_ad_opportunity` 的 `rejected` 且 `reject_reason=NoInventory`，确认展示时取 `displayed`。
 
-`AdsManager.Init(config)` 自动绑定七个广告点位。每轮正式选档发送 `ls_ad_decision`，真实加载发送 `ls_ad_request` 和 `ls_ad_load`，每次业务展示请求及其状态变化发送 `ls_ad_opportunity`。`ls_ad_show` 沿用提交时的就绪口径，`ls_fail_display` 记录无库存或提交后失败。可归属的 MAX 收益只发送一次 `ad_impression`，沿用原展示的 `show_id` 和真实库存的 `ad_unique_id`。
+公共入口复用 `Tracking.CanSend`，业务参数由游戏传入。未初始化、退出后或未授权时丢弃事件。自定义 `Tracking.Sink` 只替换广告出口，游戏主动调用的 `FirebaseReporter.LogEvent` 仍直接走公共入口。
 
 `decision_country` 复用本轮推理的 `ModelContext.Country`，未读取或未知时填 `UNKNOWN`。策略与配置版本可通过 `Tracking.PolicyVersion`、`Tracking.ConfigVersion` 传入。默认接入只需正常初始化和调用展示接口。已有独立策略上报的项目可以在初始化前设置 `Tracking.EnableStrategyEvents = false` 避免重复投递。
 

@@ -40,7 +40,7 @@ namespace LSFramework.Ads.Tests
             Run("决策明细按需读取", AdLocalTrackingTest.SnapshotScope);
             Run("自动上报复用选档输入", AdLocalTrackingTest.StrategyScope);
             Run("本地决策快照反读", AdLocalTrackingTest.ReadBack);
-            Run("默认七点位自动上报", AdProtocolTest.AllowedEvents);
+            Run("SDK 自动上报六个广告点位", AdProtocolTest.AllowedEvents);
             Run("跨实例加载与收益关联", AdProtocolTest.Attribute);
             Run("MAX 收益直报映射", AdProtocolTest.DirectRevenue);
             Run("连续失败与展示失败", AdProtocolTest.Failures);

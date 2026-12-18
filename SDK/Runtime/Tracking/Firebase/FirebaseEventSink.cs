@@ -6,7 +6,7 @@ using LSFramework.Ads.Utils.Logging;
 
 namespace LSFramework.Ads.Tracking.Firebase
 {
-    /// <summary>默认自动转发决策、加载、展示机会、展示请求、失败和收益事件.</summary>
+    /// <summary>自动上报选档、加载请求、加载结果、展示机会、展示失败和收益. 游戏业务事件由宿主主动发送.</summary>
     public sealed class FirebaseEventSink : IAdEventSink
     {
         private readonly Action<string, IReadOnlyDictionary<string, object>> _log; // 统一事件输出.
@@ -56,7 +56,7 @@ namespace LSFramework.Ads.Tracking.Firebase
         }
 
         /// <summary>启用数据组协议, 游戏只在原收益入口合并新增字段.</summary>
-        /// <param name="log">加载、展示请求和失败事件的授权转发入口.</param>
+        /// <param name="log">选档、加载请求、加载结果、展示机会和展示失败事件的授权转发入口.</param>
         /// <param name="impression">接收收益事实和待合并字段, 包括无法归属的收益.</param>
         public FirebaseEventSink(Action<string, IReadOnlyDictionary<string, object>> log,
             Action<AdEvent, IReadOnlyDictionary<string, object>> impression)
@@ -81,7 +81,7 @@ namespace LSFramework.Ads.Tracking.Firebase
                 this._strategy = new FirebaseStrategyEventSink(Send);
         }
 
-        /// <summary>根据生命周期自动上报广告点位, 同一展示阶段可同时触发旧版请求和机会状态.</summary>
+        /// <summary>按广告生命周期映射 SDK 点位, 展示提交由展示机会的状态记录.</summary>
         /// <param name="item">已绑定实际库存及展示上下文的事件.</param>
         public void Track(AdEvent item)
         {
@@ -93,16 +93,9 @@ namespace LSFramework.Ads.Tracking.Firebase
                 case AdEventType.LoadFailed:
                     TrackLoad(item);
                     break;
-                case AdEventType.ShowSubmitted:
-                    TrackShow(item, true);
-                    break;
                 case AdEventType.ShowRejected when data.RejectReason == AdRejectReason.NoInventory:
-                    // 旧版激励在未就绪时也记录点击, 插屏仅记录实际提交.
-                    if (item.Format == AdFormat.REWARDED)
-                        TrackShow(item, false);
-                    TrackFailure(item);
-                    break;
                 case AdEventType.ShowFailed:
+                    // 插屏和激励共用失败口径, 按是否已经提交展示区分就绪状态.
                     TrackFailure(item);
                     break;
                 case AdEventType.RevenuePaid:
@@ -127,19 +120,8 @@ namespace LSFramework.Ads.Tracking.Firebase
                     break;
             }
 
-            // 旧版展示和失败事件先按原时机发送, 再记录同一机会的状态变化.
+            // 选档和展示机会由策略接收器统一映射, 包括提交、无库存拦截和平台失败.
             this._strategy?.Track(item);
-        }
-
-        /// <summary>沿用旧版展示请求的三个参数, 不把提交当作实际曝光.</summary>
-        /// <param name="item">已提交或未取得库存的展示机会.</param>
-        /// <param name="ready">本次请求是否取得可展示库存.</param>
-        private void TrackShow(AdEvent item, bool ready)
-        {
-            var row = new Dictionary<string, object> { ["ad_format"] = item.Format.ToString() };
-            Add(row, "placement", item.Data.Placement);
-            Add(row, "is_ready", ready);
-            Send("ls_ad_show", row);
         }
 
         /// <summary>每次实际发单和对应的首次终态各发送一条, 共享完整加载标识.</summary>

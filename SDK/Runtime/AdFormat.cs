@@ -1,7 +1,7 @@
 namespace LSFramework.Ads
 {
     /// <summary>
-    /// 全屏广告格式. 已上线的 ls_ad_show 事件使用枚举名作为 ad_format, 名称和值沿用旧版约定.
+    /// 全屏广告格式. 广告事件使用枚举名作为 ad_format, 名称和值沿用旧版约定.
     /// </summary>
     public enum AdFormat
     {

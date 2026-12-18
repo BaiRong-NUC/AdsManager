@@ -4,9 +4,9 @@
 
 **输入**：决策、加载、库存和展示回调。**输出**：按发生顺序分发的 `AdEvent`。AdTracker 负责分发，Tracking/Firebase 负责筛选与发送。
 
-## 七个自动上报点位
+## 六个自动上报点位
 
-SDK 初始化时自动连接七个广告点位。游戏保留原收益入口时可通过自定义接收器合并字段。两条收益路径互斥，见 [Host 配置](Host.md)和[埋点协议](../Analyzes/广告埋点对接.md)。
+SDK 初始化时自动连接六个广告点位。展示提交由 `ls_ad_opportunity` 的 `submitted` 状态记录。游戏业务点位按需走[公共上报入口](Runtime.md)。游戏保留原收益入口时可通过自定义接收器合并字段。两条收益路径互斥，见 [Host 配置](Host.md)和[埋点协议](../Analyzes/广告埋点对接.md)。
 
 ```mermaid
 flowchart TD
@@ -40,8 +40,6 @@ flowchart TD
     Firebase -->|收益二选一| Revenue{"谁负责计收？"}
     Firebase --> Request["ls_ad_request"]
     Firebase --> Load["ls_ad_load"]
-    Firebase --> Show["ls_ad_show"]
-    Show --> BQ
     Firebase --> Fail["ls_fail_display"]
     Revenue -->|已有入口| Existing[游戏发送前合并字段]
     Revenue -->|默认 CreateMax| Direct[仅直报已归属收益]
@@ -60,7 +58,7 @@ flowchart TD
     classDef cloud fill:#f3e5f5,stroke:#9575cd,color:#493669
     class Decision,Flow,Inventory,Tracking,Contracts core
     class Game,Host,MAX,Local,Features data
-    class Firebase,Revenue,Request,Load,Show,Fail,Impression,Strategy,Choice,Opportunity event
+    class Firebase,Revenue,Request,Load,Fail,Impression,Strategy,Choice,Opportunity event
     class BQ cloud
 ```
 

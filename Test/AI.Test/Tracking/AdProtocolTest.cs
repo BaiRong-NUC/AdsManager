@@ -18,14 +18,14 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
 {
     internal static class AdProtocolTest
     {
-        /// <summary>验证默认单个接收器自动投递七个点位, 显式关闭策略点位时沿用原五个点位.</summary>
+        /// <summary>验证默认出口只投递六个广告点位, 关闭策略上报后只投递四个基础点位.</summary>
         internal static void AllowedEvents()
         {
-            // 默认创建接收器后直接投递所有生命周期事件, 无需游戏手动发送决策和机会.
+            // 分别创建默认出口和关闭策略上报的出口, 为两者提供相同的激励生命周期事件.
             var names = new List<string>();
-            var legacy = new List<string>();
+            var basicNames = new List<string>();
             var tracker = new AdTracker(FirebaseEventSink.CreateMax((name, _) => names.Add(name)));
-            var previous = new AdTracker(FirebaseEventSink.CreateMax((name, _) => legacy.Add(name), false));
+            var basicTracker = new AdTracker(FirebaseEventSink.CreateMax((name, _) => basicNames.Add(name), false));
             var data = new AdEventData
             {
                 DecisionId = tracker.NewDecisionId(),
@@ -36,19 +36,23 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
             foreach (var type in Enum.GetValues<AdEventType>())
             {
                 tracker.Track(type, AdFormat.REWARDED, data);
-                previous.Track(type, AdFormat.REWARDED, data);
+                basicTracker.Track(type, AdFormat.REWARDED, data);
             }
 
-            // 每个正式决策一次, 每个机会状态一次. 收益、奖励和库存反馈不能引发重复上报.
-            TestAssert.That(new AdTrackingOptions().EnableStrategyEvents && names.Count == 15
+            // 加载成功和失败各一次, 无库存和提交后失败各一次. 仅已归属的收益可以计收.
+            TestAssert.That(basicNames.ToHashSet().SetEquals(["ls_ad_request", "ls_ad_load", "ls_fail_display", "ad_impression"])
+                && basicNames.Count(name => name == "ls_ad_request") == 1
+                && basicNames.Count(name => name == "ls_ad_load") == 2
+                && basicNames.Count(name => name == "ls_fail_display") == 2
+                && basicNames.Count(name => name == "ad_impression") == 1,
+                "基础出口漏报、重复上报或混入了游戏业务事件.");
+
+            // 默认出口在基础点位之外只增加选档和机会状态, 游戏自行决定是否记录业务点击.
+            TestAssert.That(new AdTrackingOptions().EnableStrategyEvents
                 && names.Count(name => name == "ls_ad_decision") == 1
                 && names.Count(name => name == "ls_ad_opportunity") == 6
-                && names.Count(name => name == "ad_impression") == 1,
-                "默认出口缺少策略事件或同一笔收益被多次投递.");
-            TestAssert.That(legacy.Count == 8 && legacy.Count(name => name == "ls_ad_show") == 2
-                && legacy.ToHashSet().SetEquals(["ls_ad_request", "ls_ad_load", "ls_ad_show", "ls_fail_display", "ad_impression"])
-                && names.Where(name => name != "ls_ad_decision" && name != "ls_ad_opportunity").SequenceEqual(legacy),
-                "基础广告事件集合或激励未就绪口径错误.");
+                && names.Where(name => name != "ls_ad_decision" && name != "ls_ad_opportunity").SequenceEqual(basicNames),
+                "默认出口应只增加选档和展示机会两个点位.");
         }
 
         /// <summary>在相同的单元配置下组合三种国家输入与两种广告格式, 校验决策协议全字段和缺失值.</summary>
@@ -240,11 +244,12 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
                         "拦截阶段伪造了库存或决策标识.");
                 }
 
-                // 先检查旧版展示请求次数, 避免下一次真实提交混入未就绪统计.
-                var legacy = rows.Where(row => row.Name == "ls_ad_show").Select(row => row.Data).ToArray();
-                TestAssert.That(legacy.Length == (format == AdFormat.REWARDED ? 1 : 0)
-                    && legacy.All(row => row.Count == 3 && Equals(row["is_ready"], 0L))
-                    && rows.Count(row => row.Name == "ls_fail_display") == 1, "旧版未就绪口径变化.");
+                // 在真实提交前核对无库存失败, 只有对应的拒绝机会应收到未就绪标记.
+                var unavailable = rows.Single(row => row.Name == "ls_fail_display").Data;
+                var rejectedInventory = rows.Single(row => row.Name == "ls_ad_opportunity"
+                    && Equals(row.Data.GetValueOrDefault("reject_reason"), "NoInventory")).Data;
+                TestAssert.That(Equals(unavailable["is_ready"], 0L) && Equals(unavailable["show_id"], rejectedInventory["show_id"])
+                    && !unavailable.ContainsKey("ad_unique_id"), "无库存失败未关联到正确的展示机会.");
 
                 // 实际提交后平台拒绝展示. 两个点位共用机会 ID, 只有扩展状态报告等待耗时.
                 var failed = new AdEventData
@@ -257,6 +262,8 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
                 tracker.Track(AdEventType.ShowSubmitted, format, failed);
                 failed.ShowWaitMs = 23;
                 tracker.Track(AdEventType.ShowFailed, format, failed);
+                // 两种格式均由游戏决定是否发送 ls_ad_show, 无库存和提交展示都只能产生 SDK 点位.
+                TestAssert.That(rows.All(row => row.Name != "ls_ad_show"), $"{format} 自动发送了游戏事件 ls_ad_show.");
                 var failure = rows.Last(row => row.Name == "ls_fail_display").Data;
                 var last = rows.Last().Data;
                 TestAssert.That(Equals(failure["show_id"], last["show_id"]) && Equals(failure["is_ready"], 1L)
@@ -266,7 +273,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
             }
         }
 
-        /// <summary>只配置插屏基准单元, 验证 SDK 自动投递全部七个点位且只计收一次.</summary>
+        /// <summary>只配置插屏基准单元, 验证 SDK 自动投递全部六个点位且只计收一次.</summary>
         internal static void DirectRevenue()
         {
             // 先触发无库存, 再成功加载并展示同一条插屏.
@@ -289,10 +296,10 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
             // 不传 Diagnostics 或预测模型时, 首次基准决策仍有时间、国家占位和上探标志.
             var decision = rows.Single(row => row.Name == "ls_ad_decision").Data;
             var request = rows.Single(row => row.Name == "ls_ad_request").Data;
-            var submitted = rows.Single(row => row.Name == "ls_ad_show").Data;
+            var submitted = rows.Single(row => row.Name == "ls_ad_opportunity" && Equals(row.Data["show_status"], "submitted")).Data;
             TestAssert.That(decision["decision_time_ms"] is long and > 0 && Equals(decision["decision_country"], "UNKNOWN")
                 && Equals(decision["is_probe"], 0L) && Equals(decision["decision_id"], request["decision_id"])
-                && Equals(submitted["is_ready"], 1L) && Equals(submitted["placement"], "GameWin")
+                && Equals(submitted["ad_unique_id"], request["ad_unique_id"]) && Equals(submitted["placement"], "GameWin")
                 && rows.All(row => row.Name != "ad_impression"), "默认基准决策缺字段或展示前提前计收.");
 
             // 同一会话重复回调及未归属收益均不能触发第二次直报.
@@ -304,7 +311,8 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
 
             // 首次请求被拒, 第二次确认展示并关闭一次. 关闭后自然换轮, 自动产生第二条决策.
             var opportunities = rows.Where(row => row.Name == "ls_ad_opportunity").Select(row => row.Data).ToArray();
-            TestAssert.That(rows.Select(row => row.Name).Distinct().Count() == 7
+            TestAssert.That(rows.Select(row => row.Name).ToHashSet().SetEquals(
+                    ["ls_ad_decision", "ls_ad_request", "ls_ad_load", "ls_ad_opportunity", "ls_fail_display", "ad_impression"])
                 && rows.Count(row => row.Name == "ls_ad_decision") == 2
                 && opportunities.Select(row => (string)row["show_status"]).SequenceEqual(
                     ["requested", "rejected", "requested", "submitted", "displayed", "closed"]),
@@ -387,7 +395,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
                     && Equals(extras[0]["decision_id"], requests[2]["decision_id"])
                     && extras[0]["show_id"] is string && extras[0]["revenue_id"] is string
                     && Equals(extras[0]["reward_type"], "magic")
-                    && extras[1].Count == 0 && rows.Count(row => row.Name == "ls_ad_show") == 1
+                    && extras[1].Count == 0 && rows.All(row => row.Name != "ls_ad_show")
                     && rows.Count(row => row.Name == "ls_ad_opportunity") == 6
                     && rows.All(row => row.Name != "ad_impression"), "收益重复或跨轮错配.");
             }
