@@ -2,7 +2,7 @@
 
 Unity 全屏广告管理器。游戏传入版位和回调，SDK 为激励广告与插屏广告分别备货，展示时优先使用目标档，没有可用目标时尝试基准档。两个格式共用一个全屏展示权。
 
-[上报点位与本地数据](Docs/Analyzes/广告埋点对接.md) · [文档导航与代码分层](Docs/Analyzes/广告SDK代码分层.md) · [Unity 接入](Docs/Layers/Host.md) · [训练与推理特征](Docs/Analyzes/PixelAntsColony-数据维度对齐.md) · [上探任务表](Docs/Analyzes/插屏主动上探V1任务表.md)
+[上报点位与本地数据](Docs/Analyzes/广告埋点对接.md) · [文档导航与代码分层](Docs/Analyzes/广告SDK代码分层.md) · [Unity 接入](SDK/README.md#初始化与展示) · [训练与推理特征](Docs/Analyzes/PixelAntsColony-数据维度对齐.md) · [上探任务表](Docs/Analyzes/插屏主动上探V1任务表.md)
 
 ## 现在能做什么
 
@@ -13,7 +13,7 @@ Unity 全屏广告管理器。游戏传入版位和回调，SDK 为激励广告�
 | 如何选档？ | 注入模型后按预测 eCPM 选档，默认加载失败退档。无模型只用基准 | [Decision](Docs/Layers/Decision.md) |
 | 广告没准备好怎么办？ | 不阻塞游戏等待加载；本次请求结束后由游戏恢复界面 | [Flow](Docs/Layers/Flow.md) |
 | 现在会上报哪些数据？ | SDK 默认自动上报选档、决策快照、加载请求、加载结果、展示机会、展示失败和收益七个点位。游戏业务点位按需调用 `FirebaseReporter.LogEvent` | [广告埋点流程图](Docs/Analyzes/广告埋点对接.md) |
-| 能恢复上次收益吗？ | 本地统计存档 v1 按格式恢复最近三次确认展示、待结算关联与最近十笔已结算价格 | [Storage](Docs/Layers/Runtime.md) |
+| 能恢复上次收益吗？ | 本地统计存档 v1 按格式恢复最近三次确认展示、待结算关联与最近十笔已结算价格 | [Storage](Docs/Layers/Storage.md) |
 | 如何取得训练数据？ | 训练端直接查询 Firebase 导出的 BigQuery 事件，按 `decision_id` 生成一轮一行的 Parquet。本地 JSONL 供调试 | [SDK 接入](SDK/README.md#决策快照与本地调试) · [训练读取](Training/README.md) |
 
 ## 离线验证

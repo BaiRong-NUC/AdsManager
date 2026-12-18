@@ -64,17 +64,17 @@ flowchart TD
 
 | 模块 | 输入 | 输出 |
 | --- | --- | --- |
-| [AdsManager](../Layers/Host.md) | 游戏配置、对局、版位、生命周期 | 初始化、预加载与展示请求，向游戏转交奖励和结束通知 |
+| [AdsManager](../../SDK/README.md#初始化与展示) | 游戏配置、对局、版位、生命周期 | 初始化、预加载与展示请求，向游戏转交奖励和结束通知 |
 | [Flow](../Layers/Flow.md) | 版位、选档结果、平台回调 | 备货请求、展示会话、奖励与结束通知 |
 | [Decision](../Layers/Decision.md) | 19 项特征、价格分界、单元表 | 预测价、原始目标、当前档位和单元 ID |
 | [Inventory](../Layers/Inventory.md) | 备货需求、就绪查询、加载结果 | 可占用库存、失败通知、维护任务 |
 | [Tracking](../Layers/Tracking.md) | 决策、加载、展示和收益 | 带关联 ID 的事件，分发给已配置的接收器 |
-| [Platform](../Layers/Ads.md) | 加载与展示请求 | MAX 结果、奖励与收益回调 |
-| [Storage](../Layers/Runtime.md) | 统计摘要、可选事件明细 | 本地 JSON 与 JSONL |
+| [Platform](../Layers/Platform.md) | 加载与展示请求 | MAX 结果、奖励与收益回调 |
+| [Storage](../Layers/Storage.md) | 统计摘要、可选事件明细 | 本地 JSON 与 JSONL |
 | [Training](../../Training/README.md) | Firebase 的 BigQuery 导出表 | 按决策关联的 Parquet、快照匹配率 |
 | [Utils](../Layers/Utils.md) | 调度与日志调用 | 主线程投递、取消与统一日志 |
 
-接入见[游戏业务](../Layers/Game.md)和[统一入口](../Layers/Host.md)。[接口索引](../Layers/Contracts.md)按使用方列出契约。
+`Docs/Layers` 按 `SDK/Runtime` 的七个子目录组织。统一入口、游戏侧操作与回调见 [SDK 接入](../../SDK/README.md#初始化与展示)。接口随实现模块维护。
 
 ## 一次兜底展示
 

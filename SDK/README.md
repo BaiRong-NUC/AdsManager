@@ -25,6 +25,16 @@ AdsManager.TryShowInterstitial("GameWin");
 
 `Init` 返回成功表示已接受启动请求，库存还需等待 MAX 加载。激励使用 `RewardedIds` 和 `TryShowRewarded(placement, onReward, onClose)`，仅在 `onReward` 发奖。无模型只加载基准。默认启用本地统计和梯度加载失败退档。
 
+### 游戏与 SDK 的交接
+
+| 游戏操作 | SDK 行为 |
+| --- | --- |
+| 在 Unity 主线程调用 `Init(config)` | 启动期间重复调用复用原配置。单元列表为空的格式停用 |
+| 进入关卡调用 `UpdateGameContext` | 每次进入生成新的 `UnitId`，同一关卡可沿用 `LevelId` 和 `Flag`。离开传 `null` 清空。单次展示传 `context` 可覆盖本次对局 |
+| `TryPreloadInterstitial()` 或 `TryPreloadRewarded()` | 发出新请求时返回 `true`，命中库存或复用在途请求时返回 `false` |
+| 游戏按进度决定版位并调用 `TryShow` 系列方法 | 平台 Show 正常返回时为 `true`。请求被拒时也会交付 `onClose`，游戏在回调中恢复操作一次。奖励仅在 `onReward` 交付 |
+| 切换前后台或退出 | 回到前台复核库存。失焦时 `FlushTracking()` 保存本地数据，退出时取消任务、解除平台绑定、关闭本地接收器。自定义 `Sink` 由游戏管理 |
+
 ## 接入预测
 
 在 `Init` 前设置 `config.Model` 和价格分界。用 `config.ModelContext` 返回 `LSFramework.Ads.Decision.Data.AdModelContext`，每次推理只读一次。固定字段为 `Country`、`DeviceBrand`、`OsVersion`、`Language`，序列字段为 `InstallDays`、`ActiveDays7D`、`SessionSeconds`、`TodayPlayTime`。格式与同格式广告历史由 SDK 补齐。旧接口迁移见[更新记录](CHANGELOG.md)。
@@ -68,6 +78,8 @@ if (AdsManager.TryShowInterstitial(placement))
 `ModelContext.Country` 可传二字码、三字码、英文名或简体中文名。模型与 `decision_country` 共用规范化地区代码，例如 `United States`、`USA` 和 `美国` 都转为 `US`。跳过推理或未知时填 `UNKNOWN`。策略与配置版本可通过 `Tracking.PolicyVersion`、`Tracking.ConfigVersion` 传入。默认接入只需正常初始化和调用展示接口。已有独立策略上报的项目可以在初始化前设置 `Tracking.EnableStrategyEvents = false` 避免重复投递。
 
 动态授权可在初始化前设置 `config.Tracking.CanSend = () => firebaseReady && consentGranted`，拒绝时丢弃当前事件。SDK 不修改 Firebase 全局采集配置。配置 `Tracking.Sink` 会替换整个默认远程出口，授权检查由自定义接收器负责。本地历史与明细分别由 `LocalStatistics` 和 `LocalFiles` 控制。
+
+如需沿用游戏已有的收益入口，设置 `config.Tracking.Sink = new FirebaseEventSink(log, impression)`。`log` 接收其余六个点位，`impression` 在原收益入口合并关联字段。自定义出口自行检查授权，确保每笔收入只上报一次。
 
 ## 决策快照与本地调试
 

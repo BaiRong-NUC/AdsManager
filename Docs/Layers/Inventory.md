@@ -19,6 +19,8 @@ stateDiagram-v2
 
 `AdLoadPlan` 和 `AdLoadContext` 只持有发单时的只读 `AdDecisionOrigin`。预加载期间还在等待模型返回时，基准可携带地区和版本，决策 ID 留空。`AdReadiness` 把本次检查的在途、加载失败、明确过期、查询异常或可用结果交给 Flow。平台复核异常时保留原库存，后续仍可复核。
 
+`OnAdLoaded` 与 `OnAdLoadFailed` 先核对单元、在途状态和平台支持的请求 ID，再通过 [AdLoadResult](../../SDK/Runtime/Inventory/Loading/AdLoadResult.cs) 交付一次终态、耗时、错误码和重试许可。
+
 ## 谁负责再次加载
 
 | 触发 | 执行逻辑 | 终止条件 |
@@ -29,6 +31,6 @@ stateDiagram-v2
 | 展示失败 | 释放实际占用后异步检查该单元，补货加载失败再按上述策略处理 | 已换档、已停止或已有可复用库存时不重复发单 |
 | 正常关闭 | 由 [Flow](Flow.md) 按下一轮计划检查缺口 | 不为已退出的旧目标无条件补货 |
 
-重试到期先解除等待，再核实需求。成功后清除退避。自动重试有新的 `LoadId`，`ParentLoadId` 指向上次失败；过期后的新备货不是原失败的重试。只有支持回传请求标识的平台才能严格校验每次加载归属，详见 [Ads](Ads.md)。
+重试到期先解除等待，再核实需求。成功后清除退避。自动重试有新的 `LoadId`，`ParentLoadId` 指向上次失败；过期后的新备货不是原失败的重试。只有支持回传请求标识的平台才能严格校验每次加载归属，详见 [Platform](Platform.md)。
 
 `ConsecutiveFailures` 独立于退避次数。同格式同单元每次有效加载失败加一，重复回调不计，加载成功清零。该值用于 `ls_ad_load.retry_times`，即使不安排重试也记录首败。

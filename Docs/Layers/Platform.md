@@ -13,6 +13,10 @@
 | 奖励、关闭 | 转交匹配的激励或插屏会话 | 关闭不代替奖励，解绑后才通知游戏 |
 | 收益 | 美元金额、渠道、精度 | 匹配原会话或转入未归属收益，不得重复确认 |
 
+## 平台接口
+
+[Platform/Contracts](../../SDK/Runtime/Platform/Contracts/) 中的 `IAdLoader` 接收格式与单元，`IAdRequestLoader` 另接收 `loadId` 并在结果中原样传回。`IAdPresenter` 接收已绑定的 `AdShowSession`。`AdPlatformInfo` 传递允许的回调字段，`AdShowContext` 由游戏提供对局与奖励信息。
+
 ## MAX Bidding 的加载字段
 
 项目使用 Bidding。`WaterfallInfo` 是 [MAX Unity SDK](https://github.com/AppLovin/AppLovin-MAX-Unity-Plugin/blob/master/DemoApp/Assets/MaxSdk/Scripts/MaxSdkBase.cs) 的接口名。`NetworkResponses` 描述 SDK 返回的渠道加载状态，不能用列表顺序推断竞价排名，也不能据此还原所有参与方的出价。

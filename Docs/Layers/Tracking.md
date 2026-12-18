@@ -6,7 +6,7 @@
 
 ## 七个自动上报点位
 
-SDK 初始化时自动连接七个广告点位。展示提交由 `ls_ad_opportunity` 的 `submitted` 状态记录。游戏业务点位按需走[公共上报入口](Runtime.md)。游戏保留原收益入口时可通过自定义接收器合并字段。两条收益路径互斥，见 [Host 配置](Host.md)和[埋点协议](../Analyzes/广告埋点对接.md)。
+SDK 初始化时自动连接七个广告点位。展示提交由 `ls_ad_opportunity` 的 `submitted` 状态记录。游戏业务点位按需走[公共上报入口](../../SDK/README.md#数据出口)。游戏保留原收益入口时可通过自定义接收器合并字段。两条收益路径互斥，见 [接入配置](../../SDK/README.md#数据出口)和[埋点协议](../Analyzes/广告埋点对接.md)。
 
 ```mermaid
 flowchart TD
@@ -65,13 +65,21 @@ flowchart TD
     class BQ cloud
 ```
 
-`AdLifecycleEvents` 和 `AdShowOpportunity` 将回调转换为事件，`AdTracker` 通过 `IAdEventSink` 分发。图中 `Decision/Features` 是本地订阅方，与 JSONL 各自按配置启用。两者都不直接上传文件。MAX 的 Bidding 字段含义见[平台适配层](Ads.md)。
+`AdLifecycleEvents` 和 `AdShowOpportunity` 将回调转换为事件，`AdTracker` 通过 `IAdEventSink` 分发。图中 `Decision/Features` 是本地订阅方，与 JSONL 各自按配置启用。两者都不直接上传文件。MAX 的 Bidding 字段含义见[平台适配层](Platform.md)。
 
 `AdFlow` 在首轮选档前自动绑定标量摘要。`AdDecision` 从已有的宿主输入复制国家特征，`AdLifecycleEvents` 在正式采用时与目标一起发布。`ShowRequested` 到 `ShowClosed` 的各次状态变化沿用同一 `ShowId`。详见[点位协议](../Analyzes/广告埋点对接.md)。
 
+## Firebase 出口
+
+默认使用 [FirebaseEventSink](../../SDK/Runtime/Tracking/Firebase/FirebaseEventSink.cs)、[快照编码器](../../SDK/Runtime/Tracking/Firebase/FirebaseSnapshotEncoder.cs) 和[响应编码器](../../SDK/Runtime/Tracking/Firebase/NetworkResponseEncoder.cs)。自定义 `FirebaseEventSink(log, impression)` 时，`log` 自动接收决策、快照、加载请求、加载结果、展示机会和展示失败六类事件，`impression` 接收收益事实及待合并字段。
+
+`FirebaseEventSink.CreateMax(log)` 将已归属的 MAX 收益也交给 `log`。同一笔收益只选一个出口，见 [接入配置](../../SDK/README.md#数据出口)。
+
+[UnityFirebaseReporter.LogEvent](../../SDK/Runtime/Tracking/Firebase/UnityFirebaseReporter.cs) 是可复用的 Unity 发送方法。在 Unity 主线程调用，每次发送前检查游戏提供的就绪和授权条件。条件不满足时丢弃，不缓存补传。`null` 参数值省略，布尔值转 1/0，整数转 `long`，浮点转 `double`。参数超过 25 个、名称超长、字符串超过 100 字符、类型不支持或数值非有限时跳过整条事件并告警。此出口只控制经它发送的事件，不控制 Firebase 自动采集。
+
 ## 快照订阅与本地 JSONL v1
 
-`AdTracker` 根据接收器声明绑定 [AdSampleCapture](../../SDK/Runtime/Flow/Sampling/AdSampleCapture.cs)。默认策略出口通过 `ICompactSnapshotSink` 订阅预测前输入及两次库存观察。[FirebaseSnapshotEncoder](../../SDK/Runtime/Tracking/Firebase/FirebaseSnapshotEncoder.cs) 在正式选档时提取最多 24 个标量。底价回调仅供本地 JSONL 或自定义 `IAdDecisionSnapshotSink` 的完整明细使用。两类订阅同时启用时共享一次采样，只有普通接收器或统计时跳过候选遍历。[授权和文件写入](Runtime.md)
+`AdTracker` 根据接收器声明绑定 [AdSampleCapture](../../SDK/Runtime/Flow/Sampling/AdSampleCapture.cs)。默认策略出口通过 `ICompactSnapshotSink` 订阅预测前输入及两次库存观察。[FirebaseSnapshotEncoder](../../SDK/Runtime/Tracking/Firebase/FirebaseSnapshotEncoder.cs) 在正式选档时提取最多 24 个标量。底价回调仅供本地 JSONL 或自定义 `IAdDecisionSnapshotSink` 的完整明细使用。两类订阅同时启用时共享一次采样，只有普通接收器或统计时跳过候选遍历。[本地文件写入](Storage.md)
 
 本地调试文件 `AdEvent.SchemaVersion` 为整数 `1`，每个内部事件一行。
 
