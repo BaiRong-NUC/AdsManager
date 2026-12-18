@@ -9,7 +9,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def config(name: Literal["dataset", "features", "ecpm"]) -> dict[str, Any]:
+def config(name: Literal["dataset", "features", "countries", "ecpm"]) -> dict[str, Any]:
     """按配置名读取独立的 YAML 字典, 允许单次运行在内存中补充日期等参数."""
     path = ROOT / "Config" / f"{name}.yaml"
     values = yaml.safe_load(path.read_text(encoding="utf-8"))

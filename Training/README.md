@@ -20,6 +20,12 @@ ruff check @sources
 
 历史价格样本按一次 Android 插屏或激励的有效美元展示生成。新版 SDK 的决策明细按 `DecisionId` 关联。[训练与推理特征对照](../Docs/Analyzes/PixelAntsColony-数据维度对齐.md) · [上报点位与本地数据](../Docs/Analyzes/广告埋点对接.md)
 
+## 从历史展示准备训练样本
+
+在仓库根目录运行 `python -m Training.Ecpm.Prepare --period 20261116-20261215 --run-id ecpm-v1`。第一次运行需要该批次的 `samples.parquet` 和 `manifest.json`。训练保留所有地区的插屏与激励，国家和格式作为类别输入，历史只取同安装同格式。首测的美国插屏范围和十档分界用于评估。[实验配置](Config/ecpm.yaml) · [地区词表](Config/countries.yaml)
+
+`Outputs/Ecpm/<run_id>/Prepare/` 保存按时间排序的样本、按 `sample_id` 关联的 `splits.parquet` 和批次清单。两列布尔值分别代表时间与安装验证集，`False` 代表该切分的训练集。同一时刻整体留出，安装隔离按全量批次固定抽取约 20% 安装。
+
 ## 从 BigQuery 读取 SDK 决策
 
 在 Firebase 项目中把 Google Analytics 关联到 BigQuery，确认所选导出包含七个广告点位。SDK 默认自动发送，设备上的统计 JSON 和调试 JSONL 留在本地。使用下方[环境与凭据](#单日运行)，在仓库根目录运行命令。
