@@ -12,7 +12,7 @@ $python = (Get-Command python).Source
 $sources = 'Training', 'Test/AI.Test/Training', 'Test/AI.Test/Tracking/test_decision_details.py'
 & $python -W error -m compileall -q -f -x '[/\\]\.venv[/\\]' @sources
 npx --yes pyright --pythonpath $python @sources
-ruff check @sources
+& $python -m ruff check @sources
 & $python -W error -m unittest discover -s Training/Tests
 & $python -W error -m unittest discover -s Test/AI.Test/Training
 & $python -W error -m unittest discover -s Test/AI.Test/Tracking -p test_decision_details.py
@@ -27,6 +27,8 @@ ruff check @sources
 `Outputs/Ecpm/<run_id>/Prepare/` 保存按时间排序的样本、按 `sample_id` 关联的 `splits.parquet` 和批次清单。先排除 `test_时间` 与 `test_安装` 的并集，再按 `时间`、`安装` 两列在开发集内部留出验证行。两组分别以同一时刻和同一安装为界。
 
 运行 `python -m Training.Ecpm.Train --run-id ecpm-v1`。每个验证视角都评估两组特征、三个价格目标和两组超参数。`Train/` 按切分和候选保存 `model.cbm`，每种切分用一份 `predictions.parquet` 按样本键记录基线、还原后的各候选价格与回退来源。
+
+运行 `python -m Training.Ecpm.Evaluate --run-id ecpm-v1` 比较候选，按美国插屏两种验证 MAE 的等权平均选型。运行 `python -m Training.Ecpm.Train --run-id ecpm-v1 --final` 在开发集重新拟合，再用 `python -m Training.Ecpm.Evaluate --run-id ecpm-v1 --test` 检查留出结果。报告保存在 `Reports/Ecpm/<run_id>/`。
 
 ## 从 BigQuery 读取 SDK 决策
 
@@ -68,10 +70,10 @@ python -m Training.Dataset.Decisions --start 20261213 --end 20261214 --through 2
 
 ```powershell
 $period = '20261116-20261215'
-& $python Training/Analysis/heatmap.py --day $period
-& $python Training/Analysis/run.py --day $period --device GPU
-& $python -c "import sys; sys.path.insert(0,'Training/Analysis'); from run import load,experiment; data,folder=load('20261214'); dest=folder/'GPU'; dest.mkdir(exist_ok=True); experiment(data,dest,True,'GPU')"
-& $python Training/Analysis/month_report.py --day $period --reference 20261214
+& $python -m Training.Analysis.heatmap --day $period
+& $python -m Training.Analysis.ablation --day $period --device GPU
+& $python -m Training.Analysis.ablation --day 20261214 --reference --device GPU
+& $python -m Training.Analysis.month_report --day $period --reference 20261214
 ```
 
 `Reports/<起止日期>/Features/Charts/correlation_19.png` 显示 19 项输入和末行、末列的 `target_ecpm`。`correlation_with_ecpm.csv` 为 20×20 矩阵，`correlation.csv` 只含输入。变更模型参数后请使用新的缓存目录，避免复用旧预测。
@@ -108,10 +110,10 @@ $python = 'Training/.venv/Scripts/python.exe'
 ```powershell
 & $python -m pip install -r Training/Analysis/requirements.txt
 & $python -m unittest discover -s Training/Tests
-& $python Training/Analysis/profile_features.py
-& $python Training/Analysis/run.py
-& $python Training/Analysis/sensitivity.py
-& $python Training/Analysis/report.py
+& $python -m Training.Analysis.profile_features
+& $python -m Training.Analysis.ablation
+& $python -m Training.Analysis.sensitivity
+& $python -m Training.Analysis.report
 ```
 
 查看 `Reports/YYYYMMDD/Features/feature_analysis.md`。`quality.csv` 和 `distribution.csv` 给出全日描述统计，`importance.csv` 给出两组验证抽样的模型解释。`comparison.csv` 对比四条基线、八组特征和逐项删除结果，`segments.csv` 按历史、地区、格式和价格分组列出 MAE。`sensitivity.csv` 额外比较随机种子和对数目标。预测矩阵只在本地用于复核，不导出模型。
