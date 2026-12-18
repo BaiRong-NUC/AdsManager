@@ -23,6 +23,8 @@ flowchart TD
     Sink -->|是| Host[自定义接收器]
     Sink -->|否| Map[FirebaseEventSink]
     Map -->|五个广告点位| Shared[FirebaseReporter.LogEvent]
+    Sink -->|未自定义且显式开启扩展| Strategy[FirebaseStrategyEventSink]
+    Strategy -->|选档与机会| Shared
     Game[游戏主动埋点] --> Shared
     Shared --> Reporter[UnityFirebaseReporter 检查授权并直报]
     Host -.可选转发.-> Firebase[Firebase Analytics]

@@ -192,10 +192,17 @@ namespace LSFramework.Ads.Tracking.Firebase
         /// <param name="row">目标事件.</param>
         /// <param name="key">参数名.</param>
         /// <param name="value">原始参数值.</param>
-        private static void Add(Dictionary<string, object> row, string key, object value)
+        internal static void Add(Dictionary<string, object> row, string key, object value)
         {
             if (value == null)
                 return;
+
+            // 单个异常数值可能使 Firebase 拒绝整条记录, 缺失时保留其他可用字段.
+            if (value is double number && (double.IsNaN(number) || double.IsInfinity(number)))
+            {
+                AdsLog.Warn($"分析参数不是有限数值, key={key}, 省略该字段.");
+                return;
+            }
             if (value is string text && text.Length > 100)
             {
                 AdsLog.Warn($"分析参数过长, key={key}, 省略该字段.");

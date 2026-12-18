@@ -4,7 +4,7 @@
 
 **输入**：决策、加载、库存和展示回调。**输出**：按发生顺序分发的 `AdEvent`。AdTracker 负责分发，Tracking/Firebase 负责筛选与发送。
 
-## 五个广告埋点的数据流
+## 默认广告事件与可选扩展事件
 
 默认出口包含三个新增事件、旧 `ls_ad_show` 和更新后的 `ad_impression`。游戏保留收益入口时须替换默认出口。两条收益路径互斥，见 [Host 配置](Host.md)和[埋点协议](../Analyzes/广告埋点对接.md)。
 
@@ -34,6 +34,9 @@ flowchart TD
     Contracts -->|展示与收益| Features["Decision/Features<br/>本地推理历史"]
     Features -->|同格式历史快照| Next[下一轮 Decision]
     Contracts --> Firebase["FirebaseEventSink<br/>数据组埋点映射"]
+    Contracts -->|EnableStrategyEvents| Strategy["FirebaseStrategyEventSink<br/>选档与机会标量映射"]
+    Strategy --> Choice["ls_ad_decision"]
+    Strategy --> Opportunity["ls_ad_opportunity"]
     Firebase -->|收益二选一| Revenue{"谁负责计收？"}
     Firebase --> Request["ls_ad_request"]
     Firebase --> Load["ls_ad_load"]
@@ -47,6 +50,8 @@ flowchart TD
     Request --> BQ["Firebase Analytics → BigQuery"]
     Load --> BQ
     Fail --> BQ
+    Choice --> BQ
+    Opportunity --> BQ
     Impression --> BQ
 
     classDef core fill:#e8f5e9,stroke:#43a047,color:#17324d
@@ -55,11 +60,13 @@ flowchart TD
     classDef cloud fill:#f3e5f5,stroke:#9575cd,color:#493669
     class Decision,Flow,Inventory,Tracking,Contracts core
     class Game,Host,MAX,Local,Features data
-    class Firebase,Revenue,Request,Load,Show,Fail,Impression event
+    class Firebase,Revenue,Request,Load,Show,Fail,Impression,Strategy,Choice,Opportunity event
     class BQ cloud
 ```
 
 `AdLifecycleEvents` 和 `AdShowOpportunity` 将回调转换为事件，`AdTracker` 通过 `IAdEventSink` 分发。图中 `Decision/Features` 是本地订阅方，与 JSONL 各自按配置启用。两者都不直接上传文件。MAX 的 Bidding 字段含义见[平台适配层](Ads.md)。
+
+设置 `Tracking.EnableStrategyEvents = true` 时，`AdFlow` 在首轮选档前绑定标量摘要。`AdDecision` 从已有的宿主输入复制国家特征，`AdLifecycleEvents` 在正式采用时与目标一起发布。扩展接收器只读取标量，`ShowRequested` 到 `ShowClosed` 的各次状态变化沿用同一 `ShowId`。详见[点位协议](../Analyzes/广告埋点对接.md)。
 
 ## JSONL v2 · 决策明细
 

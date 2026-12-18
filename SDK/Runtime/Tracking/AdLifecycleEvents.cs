@@ -13,6 +13,23 @@ namespace LSFramework.Ads.Tracking
         private readonly AdTracker _tracker; // 同一管理器内各格式共享的采集器.
         private readonly Func<TimeSpan> _elapsed; // 与预加载器共用的单调时间来源.
         internal Func<AdFormat, TimeSpan, AdDecisionSnapshot> Capture { private get; set; } // 仅决策明细需要遍历库存.
+        internal AdTrackingOptions StrategyOptions { private get; set; } // 扩展点位的版本来源, 与完整候选订阅独立.
+
+        /// <summary>在读取模型输入之前记录时间和版本, 避免异步预测完成时才取值.</summary>
+        /// <returns>扩展点位使用的决策摘要, 未启用时为空.</returns>
+        internal AdDecisionSummary BeginDecision()
+        {
+            if (StrategyOptions == null)
+                return null;
+
+            // 每轮只读取已提供的标量配置, 国家由本轮唯一一次宿主读取补充.
+            return new AdDecisionSummary
+            {
+                DecisionTimeMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                ConfigVersion = StrategyOptions.ConfigVersion,
+                PolicyVersion = StrategyOptions.PolicyVersion
+            };
+        }
 
         /// <summary>在指定业务时刻读取当时可见的特征.</summary>
         /// <param name="format">广告格式.</param>
@@ -73,8 +90,10 @@ namespace LSFramework.Ads.Tracking
         /// <param name="prediction">预测前冻结的样本.</param>
         /// <param name="predictedEcpm">预测输出, 单位为美元每千次展示.</param>
         /// <param name="reason">选档或回退原因.</param>
+        /// <param name="summary">本轮正式选档的标量摘要, 仅确认库存状态时为空.</param>
         internal void Decision(AdFormat format, string decisionId, AdTier target, bool? available = null,
-            AdLoadContext source = null, AdDecisionSnapshot prediction = null, double? predictedEcpm = null, string reason = null)
+            AdLoadContext source = null, AdDecisionSnapshot prediction = null, double? predictedEcpm = null,
+            string reason = null, AdDecisionSummary summary = null)
         {
             // 当前决策与库存来源分开保存, 禁止把旧库存重新归入本轮加载.
             var data = source == null ? default : FromLoad(source);
@@ -83,6 +102,7 @@ namespace LSFramework.Ads.Tracking
             data.TargetAvailable = available;
             if (!available.HasValue)
             {
+                data.DecisionSummary = summary;
                 data.PredictionInput = prediction;
                 data.PredictedEcpm = predictedEcpm;
                 data.SelectionReason = reason;

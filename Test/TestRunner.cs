@@ -38,6 +38,7 @@ namespace LSFramework.Ads.Tests
             Run("跨请求迟到回调", AdLoadIsolationTest.LateCallbacks);
             Run("展示机会与迟到收益", AdOpportunityTest.AttributeRevenue);
             Run("决策明细按需读取", AdLocalTrackingTest.SnapshotScope);
+            Run("扩展点位按需读取", AdLocalTrackingTest.StrategyScope);
             Run("本地决策快照反读", AdLocalTrackingTest.ReadBack);
             Run("Firebase 上报白名单", AdProtocolTest.AllowedEvents);
             Run("跨实例加载与收益关联", AdProtocolTest.Attribute);

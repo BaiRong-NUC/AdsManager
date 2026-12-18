@@ -72,6 +72,7 @@ namespace LSFramework.Ads.Decision
         private async Task SelectAsync(int version)
         {
             var format = this._config.Format;
+            var summary = this._events?.BeginDecision();
             var before = this._events?.Snapshot(format);
             var target = AdTier.Base;
             double? predictedEcpm = null;
@@ -85,6 +86,8 @@ namespace LSFramework.Ads.Decision
                     // 宿主只读一次, 明细只接收副本, 不向模型提供数据.
                     var context = this._context?.Invoke() ?? default;
                     context.Normalize();
+                    if (summary != null)
+                        summary.DecisionCountry = context.Country;
                     if (before != null)
                         before.Context = context;
                     var statistics = this._statistics?.Read(format);
@@ -125,7 +128,21 @@ namespace LSFramework.Ads.Decision
             OriginalTarget = Target = target;
             PredictedEcpm = predictedEcpm;
             DecisionId = this._events?.NewDecisionId();
-            this._events?.Decision(format, DecisionId, target, prediction: before, predictedEcpm: PredictedEcpm, reason: reason);
+
+            // 当前常规选档直接按原预测价查表. 无有效预测时只记录实际采用的基准目标.
+            if (summary != null && predictedEcpm.HasValue)
+            {
+                summary.ReferenceEcpm = predictedEcpm;
+                summary.NormalTier = target;
+            }
+            this._events?.Decision(
+                format,
+                DecisionId,
+                target,
+                prediction: before,
+                predictedEcpm: PredictedEcpm,
+                reason: reason,
+                summary: summary);
             if (version == this._version)
                 this._changed();
         }

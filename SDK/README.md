@@ -50,4 +50,15 @@ FirebaseReporter.LogEvent("ls_booster_click", new Dictionary<string, object>
 
 默认自动映射 `ls_ad_request`、`ls_ad_load`、`ls_ad_show`、`ls_fail_display` 和 `ad_impression`。仅在 MAX 回调收益可归属时计收，携带实际库存的 `ad_unique_id` 和可用的 `flag`。同名事件不会自动合并。
 
+需要决策和展示机会时，在 `AdsManager.Init(config)` 之前开启扩展点位。`ls_ad_decision` 每轮正式选档时发送一次，`ls_ad_opportunity` 按 `show_id` 关联该次展示的各阶段。`decision_country` 取本轮推理已经读取的 `ModelContext.Country`，建议传 `US`、`JP` 等国家代码，未读取或未知时填 `UNKNOWN`。按格式共用单元表时无需逐国配置。
+
+```csharp
+// 使用本次实际发布的策略和单元配置版本.
+config.Tracking.EnableStrategyEvents = true;
+config.Tracking.PolicyVersion = "v1";
+config.Tracking.ConfigVersion = "units-1";
+```
+
+使用自定义 `Tracking.Sink` 时，游戏负责将需要的事件交给 `FirebaseEventSink` 和 `FirebaseStrategyEventSink`。后者仅投递两个扩展事件，构造时传入授权后的发送方法，例如 `FirebaseReporter.LogEvent`。扩展开关只控制点位和标量摘要，选档策略单独接入。
+
 动态授权可在初始化前设置 `config.Tracking.CanSend = () => firebaseReady && consentGranted`，拒绝时丢弃当前事件。SDK 不修改 Firebase 全局采集配置。配置 `Tracking.Sink` 会替换整个默认远程出口，授权检查由自定义接收器负责。本地历史与明细分别由 `LocalStatistics` 和 `LocalFiles` 控制。

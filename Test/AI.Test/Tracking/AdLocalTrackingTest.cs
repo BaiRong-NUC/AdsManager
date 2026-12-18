@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
@@ -17,6 +18,50 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
 {
     internal static class AdLocalTrackingTest
     {
+        /// <summary>从两种格式的首轮选档开始, 核对扩展事件与完整候选订阅相互独立.</summary>
+        internal static void StrategyScope()
+        {
+            // 只启用标量点位. 宿主每次返回不同国家, 重复读取或跨格式覆盖都会改变结果.
+            var reads = 0;
+            var floors = 0;
+            var config = new AdFlowConfig(["rv-base", "rv-target"], ["inter-base", "inter-target"])
+            {
+                ModelContext = () => new AdModelContext { Country = ++reads == 1 ? "US" : "JP" },
+                Diagnostics = new AdTrackingOptions
+                {
+                    EnableStrategyEvents = true,
+                    PolicyVersion = "policy-1",
+                    ConfigVersion = "units-2",
+                    FloorUsd = (_, _) => ++floors
+                }
+            };
+            var decisions = new List<IReadOnlyDictionary<string, object>>();
+            var sink = new FirebaseStrategyEventSink((name, row) =>
+            {
+                if (name == "ls_ad_decision")
+                    decisions.Add(row);
+            });
+
+            // 启动时每种格式各选档一次, 随后的加载反馈和重复预加载都不产生新决策.
+            using var flow = new AdFlow(
+                config,
+                new RecordingAdLoader(),
+                new RecordingAdPresenter(),
+                (_, _) => true,
+                TestPrices.First,
+                tracker: new AdTracker(sink));
+            flow.PreloadOnSdkReady();
+            flow.OnAdLoaded(AdFormat.REWARDED, "rv-target");
+            flow.TryPreloadInterstitial();
+
+            // 复用实际输入和原预测价, 扩展点位本身不触发候选遍历.
+            TestAssert.That(reads == 2 && floors == 0 && decisions.Count == 2, "扩展点位额外读取了宿主或候选.");
+            TestAssert.That(Equals(decisions[0]["decision_country"], "US") && Equals(decisions[1]["decision_country"], "JP")
+                && decisions.All(row => Equals(row["policy_version"], "policy-1") && Equals(row["config_version"], "units-2")
+                    && Equals(row["reference_ecpm"], 1d) && Equals(row["is_probe"], 0L) && row["decision_time_ms"] is long),
+                "常规选档的国家、版本、时刻或参考价错误.");
+        }
+
         /// <summary>对比默认出口和明细订阅, 预测只读一次, 普通事件不遍历候选.</summary>
         internal static void SnapshotScope()
         {
