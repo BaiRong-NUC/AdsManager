@@ -1,5 +1,7 @@
 # Pixel Ants Colony · 训练样本与特征分析
 
+[训练代码改造计划](../Docs/Analyzes/训练代码改造计划.md) · 已有实验、分阶段目录、文件迁移顺序与验收标准
+
 历史价格样本按一次 Android 插屏或激励的有效美元展示生成。新版 SDK 的决策明细按 `DecisionId` 关联。[训练与推理特征对照](../Docs/Analyzes/PixelAntsColony-数据维度对齐.md) · [上报点位与本地数据](../Docs/Analyzes/广告埋点对接.md)
 
 ## 从 BigQuery 读取 SDK 决策
