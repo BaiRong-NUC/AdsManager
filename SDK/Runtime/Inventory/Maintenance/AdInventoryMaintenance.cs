@@ -81,8 +81,9 @@ namespace LSFramework.Ads.Inventory.Maintenance
         /// <param name="unit">本次需要的库存.</param>
         /// <param name="tier">实际档位.</param>
         /// <param name="reason">备货原因.</param>
+        /// <param name="commit">仅首次发出上探梯度时提供的登记方法.</param>
         /// <returns>是否实际发单.</returns>
-        internal bool Ensure(AdUnitInventory unit, AdTier tier, AdLoadReason reason)
+        internal bool Ensure(AdUnitInventory unit, AdTier tier, AdLoadReason reason, Func<long, bool> commit = null)
         {
             if (tier == AdTier.Base)
                 this._baseline = unit;
@@ -90,7 +91,7 @@ namespace LSFramework.Ads.Inventory.Maintenance
                 this._target = unit;
             else
                 return false;
-            return Request(unit, tier, reason);
+            return Request(unit, tier, reason, commit: commit);
         }
 
         /// <summary>延迟回调执行时核对单元和档位是否仍在维护.</summary>
@@ -105,10 +106,16 @@ namespace LSFramework.Ads.Inventory.Maintenance
         /// <param name="tier">实际档位.</param>
         /// <param name="reason">请求原因.</param>
         /// <param name="parent">重试的父请求.</param>
+        /// <param name="commit">真实发单前的策略登记, 常规请求为空.</param>
         /// <returns>是否发起新的平台请求.</returns>
-        private bool Request(AdUnitInventory unit, AdTier tier, AdLoadReason reason, AdLoadContext parent = null)
+        private bool Request(AdUnitInventory unit, AdTier tier, AdLoadReason reason, AdLoadContext parent = null,
+            Func<long, bool> commit = null)
         {
             if (!Needs(unit, tier))
+                return false;
+
+            // 上探的梯度只接受首发入口. 常规补货、手动预加载和延迟重试都不能再次请求 H.
+            if (tier != AdTier.Base && this._origin?.IsProbe == true && (commit == null || !unit.CanRequest))
                 return false;
             if (unit.State == AdUnitInventoryState.Ready)
             {
@@ -137,7 +144,7 @@ namespace LSFramework.Ads.Inventory.Maintenance
                 tier == AdTier.Base ? null : this._predictedEcpm);
             try
             {
-                return this._loader.TryPreload(unit, plan, result => Complete(unit, tier, result));
+                return this._loader.TryPreload(unit, plan, result => Complete(unit, tier, result), commit);
             }
             catch (Exception exception)
             {
@@ -154,6 +161,13 @@ namespace LSFramework.Ads.Inventory.Maintenance
         {
             if (!Needs(unit, tier))
                 return;
+
+            // 按原发单来源限制梯度失败的处理. 旧上探的迟到失败也不能降低新一轮的常规档位.
+            if (!result.Success && tier != AdTier.Base && result.Source.Origin?.IsProbe == true)
+            {
+                Report(unit, tier, false, result.Source);
+                return;
+            }
             var lower = !result.Success && tier != AdTier.Base && this._onFailure != null;
             if (result.Success)
                 ScheduleReview(unit, tier);
@@ -235,12 +249,18 @@ namespace LSFramework.Ads.Inventory.Maintenance
         /// <param name="reason">补货原因.</param>
         internal void ScheduleRefill(AdUnitInventory unit, AdTier tier, AdLoadReason reason)
         {
+            if (tier != AdTier.Base && this._origin?.IsProbe == true)
+                return;
             if (this._scheduler == null || !Needs(unit, tier) || unit.State != AdUnitInventoryState.Idle || unit.Retry.Blocked)
                 return;
             if (tier == this._tier)
                 this._reported = null;
             unit.Expiration.Schedule(this._scheduler, unit, () => Request(unit, tier, reason));
         }
+
+        /// <summary>仅复核已缓存基准, 不占用库存. 平台明确拒绝时沿用正常失效处理.</summary>
+        /// <returns>本次基准就绪检查结果.</returns>
+        internal AdReadiness CheckBase() => this._baseline == null ? AdReadiness.NotReady : Check(this._baseline, AdTier.Base);
 
         /// <summary>只记录本轮目标的可用性变化.</summary>
         /// <param name="unit">实际单元.</param>

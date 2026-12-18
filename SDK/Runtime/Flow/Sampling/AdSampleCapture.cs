@@ -61,7 +61,7 @@ namespace LSFramework.Ads.Flow.Sampling
                     State = (unit?.State ?? AdUnitInventoryState.Idle).ToString(),
                     IsRetrying = unit?.Retry.Pending == true,
                     IsDisabled = unit?.Retry.Disabled == true,
-                    CanRequest = unit == null || (unit.State == AdUnitInventoryState.Idle && !unit.Retry.Blocked && !unit.Expiration.Pending)
+                    CanRequest = unit?.CanRequest ?? true
                 };
 
                 // 仅完整明细保留库存来源、缓存时间和配置下界. 远程快照按档号解码状态.

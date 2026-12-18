@@ -164,7 +164,8 @@ namespace LSFramework.Ads.Flow.Show
             var close = this._onClose;
             this._onClose = null;
             this._opportunity?.End(reason == AdShowEndReason.Closed ? null : message ?? reason.ToString(), errorCode, info);
-            this._preload.EndShow(this._unit, this._actual, reason == AdShowEndReason.Closed);
+            this._preload.EndShow(this._unit, this._actual, reason == AdShowEndReason.Closed,
+                WasDisplayed ? this._opportunity?.ShowId : null);
 
             // 不等待加载完成, 允许调用方在关闭回调中发起独立请求.
             NotifyClosed(close, Placement);

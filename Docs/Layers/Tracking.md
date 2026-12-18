@@ -138,6 +138,8 @@ flowchart TD
 
 `ShowSource` 记录实际动作。常规基准和梯度分别取 `Base`、`Normal`。当策略选择上探时，目标展示和基准兜底分别为 `Probe`、`ProbeFallback`，后续轮次复用该梯度为 `ReusedProbe`。`ShowRequested` 仅冻结当时已知的展示决策与游戏快照。实际选库存后才添加首次机会和复核状态，成功占用后才绑定库存加载来源。[跨轮时序与远程字段](../Analyzes/广告埋点对接.md)
 
+`is_probe=1` 表示已选中目标。统计实际发单时再匹配 `decision_id` 和 `actual_tier=probe_tier`。上探梯度的 `request_time_ms` 与本地 `Probe.Starts` 共用取得加载权时的 UTC 毫秒。基准的补货与重试独立于梯度额度。
+
 ## 按阶段查事件
 
 | 来源 | 事件 | 读法 |

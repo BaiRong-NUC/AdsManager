@@ -100,6 +100,12 @@ namespace LSFramework.Ads.Tests
             Run("按格式滚动上探额度", AdProbePolicyTest.RollingLimit);
             Run("上探存档与重启恢复", AdProbePolicyTest.Restart);
             Run("上探真实发单登记", AdProbePolicyTest.RequestGate);
+            Run("上探单次请求及跨轮兜底", AdProbeFlowTest.SingleRequest);
+            Run("基准与结算前置条件", AdProbeFlowTest.SkipConditions);
+            Run("双候选库存限制", AdProbeFlowTest.CandidateStock);
+            Run("上探迟到库存复用", AdProbeFlowTest.ReuseLateStock);
+            Run("上探过期与展示失败恢复", AdProbeFlowTest.Readiness);
+            Run("上探到期与绑定会话隔离", AdProbeFlowTest.Lifetime);
             Run("异常回退基准", AdPreloadFlowTest.InvalidPrediction);
             Run("特征与历史恢复", AdPreloadFlowTest.RestoreLocalHistory);
 

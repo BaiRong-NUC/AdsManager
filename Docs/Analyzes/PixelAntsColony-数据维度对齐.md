@@ -37,6 +37,8 @@
 
 ## 样本核对
 
+`snapshot.features` 同时覆盖规则和常规模型使用的选档输入。`selection_reason=PriceDecay` 时 `reference_ecpm`、`predicted_value` 是刚关闭的已结算末价 C，`probe_ecpm` 是 C × 1.25，`probe_tier` 限制在常规档的上一档以内。样本按同一决策下的实际梯度发单时间观察首次有效机会，保留跨轮 Base 兜底的实收。
+
 - **时点**　预测前读取一次宿主。`through_sequence` 对应本地 `PredictionInput.ThroughSequence`。训练读取 `snapshot.features`，`inventory_before` 记录当时库存，`inventory_adopted` 只用于核对采用时的变化。历史 SQL 用展示时间近似，排除同微秒及以后记录。
 - **匹配**　快照缺失时 `snapshot` 为空。只有 `input_status` 为 `ready` 或 `no_statistics` 时才恢复输入。快照和摘要同名的历史价格取快照值。`recent_shows` 中保留的待结算位置与价格序列分别解析。
 - **缺失**　未知数值留空，未知地区为 `UNKNOWN`，真实零值保留。关闭本地统计时十项广告特征为空。`platform`、`traffic_source`、安装标识、版本和时间用于核对。

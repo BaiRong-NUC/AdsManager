@@ -1,4 +1,5 @@
 using System;
+using LSFramework.Ads.Decision.Data;
 using LSFramework.Ads.Flow.Preload;
 using LSFramework.Ads.Tracking;
 using LSFramework.Ads.Tracking.Events;
@@ -47,7 +48,7 @@ namespace LSFramework.Ads.Flow.Show
             AdShowContext? context = null)
         {
             // 各版位和格式共用全屏展示权, 已有请求占用时直接结束本次请求.
-            if (IsFullScreenBusy)
+            if (IsFullScreenBusy || reservation?.ProbeBusy == true)
             {
                 if (reservation != null)
                     this._events?.Request(reservation.Format, placement, reservation.Origin,
@@ -69,16 +70,23 @@ namespace LSFramework.Ads.Flow.Show
 
             // 查询 SDK 就绪状态也可能同步重入. 选档期间先拦住其他入口, 两档都不可用时立即放行下次请求.
             // 将点击时的决策绑定到本次会话. 后续平台查询或占用可能推进下一轮.
-            var selected = reservation.OriginalTarget;
+            AdTier? selected;
             AdShowOpportunity opportunity;
             AdReservation result;
             this._isReserving = true;
             try
             {
                 var first = reservation.BeginOpportunity();
+                // 过期或关闭上探后已恢复常规需求, 本次机会必须绑定复核之后的目标和决策.
+                selected = reservation.OriginalTarget;
                 opportunity = this._events?.Request(reservation.Format, placement, reservation.Origin, selected, context);
                 result = reservation.ReserveForShow();
                 opportunity?.RecordSelection(first, result.TargetReady, result.BaseReady, result.FallbackReason);
+                if (result.Unit == null)
+                {
+                    opportunity?.Reject(AdRejectReason.NoInventory);
+                    reservation.NoInventory();
+                }
             }
             finally
             {
@@ -88,7 +96,6 @@ namespace LSFramework.Ads.Flow.Show
             // 没有可用单元时, 先释放选档标记再通知调用方本次请求已结束.
             if (result.Unit == null)
             {
-                opportunity?.Reject(AdRejectReason.NoInventory);
                 AdShowSession.NotifyClosed(onClose, placement);
                 return false;
             }

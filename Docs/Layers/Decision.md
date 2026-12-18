@@ -14,15 +14,19 @@ flowchart TD
     Build --> Series
     Fixed --> Input[AdTierModelInput]
     Series --> Input
-    Input --> Model[AdTierModel 预测下一次同格式展示的 eCPM]
+    Input --> Eligibility
     Input -->|快照复用同一对象| Before[PredictionInput · 预测前截止序号和候选]
     Stats -->|同一时点的最近三次展示| Before
-    Model -->|美元每千次展示| Select[AdDecision 选档]
+    Model[常规模型或无模型时的实验参考价] -->|美元每千次展示| Select[AdDecision 选档]
     Bands[当前格式的价格分界] --> Select
     Country --> Eligibility{该格式开启且该地区梯度递增？}
     Bands -->|至少两个有效梯度| Eligibility
-    Eligibility -->|是，允许评估上探| Select
-    Eligibility -->|否，常规选档| Select
+    Eligibility -->|自然关闭且已授权| Probe{三笔普通展示满足连跌与额度？}
+    Eligibility -->|其他情况| Model
+    Probe -->|否| Model
+    Probe -->|是| Check{Flow 核对 Base 与 N、H}
+    Check -->|通过，保留 C 和 N| Select
+    Check -->|跳过上探| Model
     Select -->|目标档| Units[AdUnitConfig 映射单元]
     Units -->|当前单元 ID| Flow[Flow 备货]
     Select -->|预测价与档位| Flow
@@ -58,7 +62,7 @@ flowchart TD
 
 宿主字段从内存读取，跨启动所需的游戏数据由游戏维护。缺失数值留空，缺失字符串用 `UNKNOWN`。关闭本地统计时 10 项广告特征为空。训练端需对齐 UTC 日界和 SDK 会话口径。
 
-`PredictionInput.ModelInput` 保存本次实际推理的同一份只读输入。预测失败时，如已调用模型仍可核对输入。仅基准、缺模型或分界无效时跳过宿主读取，`ModelInput` 为空，决策地区记 `UNKNOWN`。`PredictionInput.RecentShows` 提供当时可见的三笔确认展示，统计关闭时为空值，启用且无历史时为空数组。[采集时点](Tracking.md)
+`PredictionInput.ModelInput` 保存本次规则或模型实际使用的只读输入。预测失败时，如已调用模型仍可核对输入。仅基准、分界无效或两条选档路径均关闭时跳过宿主读取，`ModelInput` 为空，决策地区记 `UNKNOWN`。`PredictionInput.RecentShows` 提供当时可见的三笔确认展示，统计关闭时为空值，启用且无历史时为空数组。[采集时点](Tracking.md)
 
 ## Features · 广告历史
 
@@ -102,13 +106,13 @@ flowchart TD
 
 `AdsConfig.InterstitialProbe` 与 `RewardedProbe` 分别经 `AdFlowConfig` 进入对应的 `AdUnitConfig`。同时满足开关开启、至少两个有效梯度、地区已知、游戏确认梯度实际底价严格递增时，`CanProbe` 才放行。底价确认使用当前地区的本地配置，`Tracking.FloorUsd` 仍仅用于调试。[首测接入](../../SDK/README.md#美国插屏实验)
 
-每种格式在备货流程创建和正常关闭后各选档一次。预测期间基准可先加载和展示。加载结果、重试、迟到收益及展示失败都不会单独触发预测。换轮或退出后旧结果失效。
+每种格式在启动和正常关闭后选档。上探未发出、机会无库存、提交后失败、未消费到期或配置失效时恢复一轮常规选档。预测期间基准可先加载和展示。加载结果、重试和迟到收益沿用原决策。换轮或退出后旧结果失效。
 
 [AdUnitConfig](../../SDK/Runtime/Decision/Configuration/AdUnitConfig.cs) 复制并校验各格式单元表，拒绝空白或重复 ID。`AdUnitIds[档位编号 - 1]` 从基准开始，后续梯度按价格升序排列。开启退档后 `TryLower` 只降低当前备货档，原目标和预测价保持不变。由 [Flow](Flow.md) 决定何时发单。
 
 `AdTierModel` 返回可空美元 eCPM。基准单独保留，N 个梯度需要 N−1 个正数、有限、严格递增的分界。价格等于分界时进入较高档。例如梯度从 P5、P15、P25 开始，前两个分界为 6.856 和 10.1298，预测 7 落在 `[6.856, 10.1298)`，选择 P15。分界是配置，不能作为预测结果上报。
 
-只配置基准、缺模型或分界无效时跳过推理。模型抛错、返回空、负数或非有限值时只用基准。零是有效预测。当前提供委托入口，尚未内置 CatBoost 模型。
+正常关闭后若满足上探条件，直接用末价 C 计算目标 H。其余情况优先使用已有模型。实验范围内缺模型时，刚关闭且已结算的展示提供常规参考价；首次启动及待结算时只用基准。分界无效、模型抛错、返回空、负数或非有限值时只用基准。零是有效预测。
 
 ## 旧版迁移
 

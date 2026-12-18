@@ -27,6 +27,10 @@ flowchart TD
     Decision -.预测价、目标档与当前单元.-> Flow
     Flow -->|备货计划与决策来源、占用请求| Inventory[Inventory · 库存]
     Inventory -.占用结果、实际复核状态或加载失败.-> Flow
+    Decision -->|上探候选 N 和 H| Flow
+    Flow -->|复核 Base、检查 N 和 H| Inventory
+    Inventory -.复核结果.-> Flow
+    Flow -.允许或跳过.-> Decision
     Inventory -->|加载与查询| Platform[Platform · MAX Bidding]
     Platform -.加载结果与就绪状态.-> Inventory
     Flow -->|提交展示会话| Platform
@@ -38,8 +42,12 @@ flowchart TD
     Decision[Decision] -->|决策事件| Tracking[Tracking · 关联与分发]
     Inventory[Inventory] -->|加载、重试与过期| Tracking
     Flow[Flow] -->|展示机会、奖励与收益| Tracking
+    Inventory -->|取得上探加载权| Gate[Flow · AdProbeRound]
+    Gate -->|登记真实发单与机会结果| Features
+    Features -.登记成功或拒绝.-> Gate
+    Gate -.是否允许发单.-> Inventory
     Tracking -->|展示提交、成功、失败及收益| Features[Decision/Features · 分格式统计]
-    Features -->|三笔确认展示、十笔已结算价格与关联| Store[Storage · 统计 JSON v1]
+    Features -->|三笔确认展示、十笔已结算价格、归属和上探额度| Store[Storage · 统计 JSON v1]
     Store -.启动时按格式读取.-> Check{首版统计存档有效？}
     Check -->|是，恢复历史| Features
     Check -->|否，从空历史开始| Features
@@ -60,7 +68,7 @@ flowchart TD
     Join -->|每个正式决策一行| Dataset[decisions.parquet]
 ```
 
-**每种格式每轮最多预测一次。** 宿主提供 8 项，Flow 提供广告格式，Decision 从 `IAdStatisticsReader` 读取同格式历史并计算 10 项特征。模型输出下一次同格式展示的预期 eCPM。未注入模型时只准备基准。正常关闭后读取新的内存快照，无需查询 BigQuery 或扫描 JSONL。Utils 为各模块提供日志与调度。
+**每种格式每轮最多预测一次。** 宿主提供 8 项，Flow 提供广告格式，Decision 从 `IAdStatisticsReader` 读取同格式历史并计算 10 项特征。模型输出下一次同格式展示的预期 eCPM。实验范围内的上探由最近三次普通展示决定。未注入模型时从 Base 起步，实验格式可以刚关闭展示的已结算价格备常规梯度。正常关闭后读取新的内存快照，无需查询 BigQuery 或扫描 JSONL。Utils 为各模块提供日志与调度。
 
 ## 按职责读代码
 
@@ -78,9 +86,9 @@ flowchart TD
 
 `Docs/Layers` 按 `SDK/Runtime` 的七个子目录组织。统一入口、游戏侧操作与回调见 [SDK 接入](../../SDK/README.md#初始化与展示)。接口随实现模块维护。
 
-## 一次兜底展示
+## 常规轮的兜底展示
 
-`AdsConfig.LowerOnLoadFailure` 默认开启，每次梯度加载失败降低一档，基准仍按指数退避重试。关闭时梯度使用同档重试。
+`AdsConfig.LowerOnLoadFailure` 默认开启，常规梯度加载失败降低一档，基准仍按指数退避重试。关闭时梯度使用同档重试。
 
 ```mermaid
 sequenceDiagram
@@ -105,6 +113,10 @@ sequenceDiagram
 ```
 
 目标加载失败和业务展示成功同时成立。`TargetTier` 保留第 2 档，`ActualTier` 为基准，`IsFallback` 为真，`FallbackReason=LoadFailed`。数据组的 `ad_unique_id` 取实际展示的 `L1`。跨轮复用时，[AdDecisionOrigin](../../SDK/Runtime/Decision/Data/AdDecisionOrigin.cs) 分别固定展示决策和发单来源的地区及版本。查询异常、未查和明确未就绪按[展示机会字段表](广告埋点对接.md)区分。
+
+## 上探轮的兜底展示
+
+[AdProbePolicy](../../SDK/Runtime/Decision/Probing/AdProbePolicy.cs) 只评估历史和额度。[AdPreloadFlow](../../SDK/Runtime/Flow/Preload/AdPreloadFlow.cs) 核对库存并绑定 [AdProbeRound](../../SDK/Runtime/Flow/Preload/AdProbeRound.cs)。库存取得加载权后由回调登记，失败直接使用原 Base，常规退档开关只作用于普通请求。[完整时序](广告埋点对接.md#跨轮兜底示例)
 
 ## 旧代码迁移
 

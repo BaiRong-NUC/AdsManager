@@ -25,6 +25,7 @@ namespace LSFramework.Ads.Inventory
         internal AdLoadRetry Retry { get; } = new AdLoadRetry(); // 本单元独享的退避记录, 等待期间库存仍为 Idle.
         internal int ConsecutiveFailures { get; private set; } // 按单元累计, 与退避上限和换档无关.
         internal AdExpiration Expiration { get; } = new AdExpiration(); // 本单元的有效性检查与失效补货任务.
+        internal bool CanRequest => State == AdUnitInventoryState.Idle && !Retry.Blocked && !Expiration.Pending; // 候选须同时排除已排队的补货.
         internal AdLoadContext LoadContext { get; set; } // 在途、就绪或已占用库存的原始加载来源.
         internal Action<AdLoadResult> LoadCompleted { get; set; } // 仅在途请求持有的结果通知.
 

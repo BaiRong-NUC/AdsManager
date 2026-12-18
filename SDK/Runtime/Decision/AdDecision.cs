@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using LSFramework.Ads.Decision.Configuration;
 using LSFramework.Ads.Decision.Data;
 using LSFramework.Ads.Decision.Model;
+using LSFramework.Ads.Decision.Probing;
 using LSFramework.Ads.Tracking;
 using LSFramework.Ads.Tracking.Events;
 using LSFramework.Ads.Utils.Logging;
@@ -20,12 +21,14 @@ namespace LSFramework.Ads.Decision
         private readonly Func<AdModelContext> _context; // 模型独立读取宿主输入.
         private readonly AdLifecycleEvents _events; // 可选的决策采集入口.
         private readonly Action _changed; // 采用新目标后通知流程层备货.
+        private readonly Func<AdDecisionSummary, string> _checkStock; // 由流程层复核基准及两个候选, 返回跳过原因.
         private int _version; // 防止旧任务覆盖新一轮或退出后的状态.
         internal AdTier? OriginalTarget { get; private set; } // 本轮首次选档, 退档后仍用于归因.
         internal AdTier? Target { get; private set; } // 当前备货档位, 等待预测时为空.
         internal string TargetId => Target.HasValue ? this._config.UnitId(Target.Value) : null; // 当前备货单元.
         internal double? PredictedEcpm { get; private set; } // 同一轮退档保留原始预测价.
         internal AdDecisionOrigin Origin { get; private set; } // 当前轮次的来源, 预测完成前没有正式决策 ID.
+        internal string ClosedShowId { get; private set; } // 触发本轮决策的确认展示, 启动或恢复时为空.
 
         /// <summary>绑定预测所需的只读输入与结果出口.</summary>
         /// <param name="config">本格式已校验的价格和单元配置.</param>
@@ -34,8 +37,9 @@ namespace LSFramework.Ads.Decision
         /// <param name="context">设备和玩家输入来源.</param>
         /// <param name="events">采集入口.</param>
         /// <param name="changed">目标采用通知.</param>
+        /// <param name="checkStock">仅在历史与额度符合条件时调用的库存复核入口.</param>
         internal AdDecision(AdUnitConfig config, AdTierModel model, IAdStatisticsReader statistics,
-            Func<AdModelContext> context, AdLifecycleEvents events, Action changed)
+            Func<AdModelContext> context, AdLifecycleEvents events, Action changed, Func<AdDecisionSummary, string> checkStock)
         {
             this._config = config;
             this._model = model;
@@ -43,11 +47,14 @@ namespace LSFramework.Ads.Decision
             this._context = context;
             this._events = events;
             this._changed = changed;
+            this._checkStock = checkStock;
         }
 
         /// <summary>首轮或正常关闭后重新取值, 不等待上轮库存结果.</summary>
-        internal void Advance()
+        /// <param name="closedShowId">刚确认且正常关闭的展示标识, 其他入口不允许触发上探.</param>
+        internal void Advance(string closedShowId = null)
         {
+            ClosedShowId = closedShowId;
             OriginalTarget = Target = null;
             PredictedEcpm = null;
             Origin = null;
@@ -59,7 +66,7 @@ namespace LSFramework.Ads.Decision
         /// <returns>是否已采用更低的备货档位.</returns>
         internal bool TryLower(AdTier failed)
         {
-            if (Target != failed || failed == AdTier.Base)
+            if (Origin?.IsProbe == true || Target != failed || failed == AdTier.Base)
                 return false;
             Target = failed - 1;
             return true;
@@ -67,6 +74,54 @@ namespace LSFramework.Ads.Decision
 
         /// <summary>退出后使在途预测失效.</summary>
         internal void Stop() => this._version++;
+
+        /// <summary>读取一次宿主和同格式历史, 在调用模型或复核库存之前冻结真实输入.</summary>
+        /// <param name="summary">本轮选档开始时已有的标量, 关闭采集时为空.</param>
+        /// <param name="statistics">与模型输入同一时点的历史.</param>
+        /// <param name="before">按订阅生成的预测前快照.</param>
+        /// <returns>供规则与常规模型共用的只读特征.</returns>
+        private AdTierModelInput ReadInput(AdDecisionSummary summary, out AdStatisticsSnapshot statistics,
+            out AdDecisionSnapshot before)
+        {
+            // 地区只从宿主读取一次. 本地统计读错格式时拒绝跨格式使用历史.
+            var format = this._config.Format;
+            var context = this._context?.Invoke() ?? default;
+            context.Normalize();
+            if (summary != null)
+                summary.DecisionCountry = context.Country;
+            statistics = this._statistics?.Read(format);
+            if (statistics != null && statistics.Format != format)
+                throw new InvalidOperationException("统计格式与请求不一致.");
+
+            // 快照仅记录实际用于选档的输入, 异步等待期间不重算价格和展示序列.
+            var input = new AdTierModelInput(format, context, statistics);
+            before = this._events?.Snapshot(format);
+            if (before != null)
+            {
+                before.Context = context;
+                before.ModelInput = input;
+                before.RecentShows = statistics?.RecentShows.ToArray();
+            }
+            return input;
+        }
+
+        /// <summary>按本轮授权、历史和库存依次评估, 常规轮次跳过上探专用查询.</summary>
+        /// <param name="history">预测前的同格式历史.</param>
+        /// <param name="summary">本轮价格与候选摘要.</param>
+        /// <param name="version">判断宿主回调是否已经启动了下一轮.</param>
+        /// <returns>跳过原因或 PriceDecay 表示采用候选.</returns>
+        private string AssessProbe(AdStatisticsSnapshot history, AdDecisionSummary summary, int version)
+        {
+            if (!this._config.CanProbe(summary.DecisionCountry) || version != this._version)
+                return "ProbeDisabled";
+
+            // 先用本地历史筛选, 只在确实可能升档时查询平台.
+            var reason = AdProbePolicy.Evaluate(this._config, history, ClosedShowId, summary);
+            if (reason == null)
+                reason = this._checkStock(summary);
+            summary.IsProbe = reason == null;
+            return reason ?? "PriceDecay";
+        }
 
         /// <summary>校验预测并发布当前轮次的价格与目标.</summary>
         /// <param name="version">发起推理时的轮次.</param>
@@ -80,48 +135,53 @@ namespace LSFramework.Ads.Decision
             var target = AdTier.Base;
             double? predictedEcpm = null;
             var reason = this._model == null ? "NoModel" : "NoPriceBands";
+            var assess = ClosedShowId != null && summary != null && this._checkStock != null && this._config.ProbeConfigured;
 
-            // 没有有效分界配置时保留基准, 避免猜测价格或目标.
-            if (this._model != null && this._config.PriceBoundaries != null)
+            // 启动、展示失败和到期恢复走常规路径. 只有自然关闭的已确认展示能触发规则.
+            if ((this._model != null || assess) && this._config.PriceBoundaries != null)
             {
                 try
                 {
-                    // 宿主只读一次, 明细只接收副本, 不向模型提供数据.
-                    var context = this._context?.Invoke() ?? default;
-                    context.Normalize();
-                    if (summary != null)
-                        summary.DecisionCountry = context.Country;
-                    var statistics = this._statistics?.Read(format);
-                    if (statistics != null && statistics.Format != format)
-                        throw new InvalidOperationException("统计格式与请求不一致.");
-                    input = new AdTierModelInput(format, context, statistics);
-
-                    // 所有输入就绪后再冻结截止序号. 模型和明细共享同一份只读输入, 异步等待期间不重算历史.
-                    before = this._events?.Snapshot(format);
-                    if (before != null)
-                    {
-                        before.Context = context;
-                        before.ModelInput = input;
-                        before.RecentShows = statistics?.RecentShows.ToArray();
-                    }
-                    // 宿主或底价查询可能重入流程. 已过期时不能覆盖新一轮的备货来源.
+                    input = ReadInput(summary, out var history, out before);
                     if (version != this._version)
                         return;
                     Origin = summary?.FreezeOrigin(null);
-                    var price = await this._model(input);
+                    reason = assess ? AssessProbe(history, summary, version) : "Model";
+                    if (version != this._version)
+                        return;
 
-                    // 价格恰好命中分界时进入高一档, 第一个梯度从编号 2 开始.
-                    if (price >= 0 && price <= double.MaxValue)
+                    // 上探直接采用 H, 请求仍记录 C. 其余轮次优先使用注入的常规预测.
+                    if (summary?.IsProbe == true && summary.ProbeTier is { } probe)
                     {
-                        target = this._config.TierFor(price.Value);
-                        predictedEcpm = price;
-                        reason = "Model";
+                        target = probe;
+                        predictedEcpm = summary.ReferenceEcpm;
                     }
-                    else
+                    else if (this._model != null)
                     {
-                        reason = "InvalidPrice";
-                        AdsLog.Warn($"预测价格无效, format={format}, 使用基准.");
+                        var price = await this._model(input);
+                        if (price >= 0 && price <= double.MaxValue)
+                        {
+                            target = this._config.TierFor(price.Value);
+                            predictedEcpm = price;
+                        }
+                        else
+                        {
+                            reason = "InvalidPrice";
+                            AdsLog.Warn($"预测价格无效, format={format}, 使用基准.");
+                        }
                     }
+                    else if (reason != "ProbeDisabled")
+                    {
+                        // 首测尚无模型时, 只取刚关闭展示的已结算价格. 待结算时不能跨过这笔取旧价.
+                        var latest = history?.Confirmed.FirstOrDefault();
+                        if (latest?.ShowId == ClosedShowId && latest?.IsSettled == true && input.LastEcpm is { } price)
+                        {
+                            predictedEcpm = price;
+                            target = this._config.TierFor(price);
+                        }
+                    }
+                    else if (before != null)
+                        before.ModelInput = null;
                 }
                 catch (Exception exception)
                 {
@@ -140,11 +200,11 @@ namespace LSFramework.Ads.Decision
             OriginalTarget = Target = target;
             PredictedEcpm = predictedEcpm;
 
-            // 当前常规选档直接按原预测价查表. 无有效预测时只记录实际采用的基准目标.
-            if (summary != null && predictedEcpm.HasValue)
+            // 上探保留常规档 N 和参考价 C. 常规决策按实际预测值记录, 未取得价格时保留空值.
+            if (summary != null && !summary.IsProbe)
             {
                 summary.ReferenceEcpm = predictedEcpm;
-                summary.NormalTier = target;
+                summary.NormalTier = predictedEcpm.HasValue ? target : (AdTier?)null;
             }
             Origin = summary?.FreezeOrigin(this._events.NewDecisionId());
             this._events?.Decision(

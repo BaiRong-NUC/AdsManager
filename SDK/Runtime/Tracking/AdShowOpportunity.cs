@@ -16,6 +16,7 @@ namespace LSFramework.Ads.Tracking
         private readonly TimeSpan _requested; // 进入全屏互斥检查前的时间.
         private TimeSpan? _displayed; // 平台确认展示的时间.
         private AdEventData _data; // 只保存值快照, 不持有可复用的库存引用.
+        internal string ShowId => this._data.ShowId; // 正常关闭时核对最后一笔确认展示的标识.
 
         /// <summary>先记录机会分母, 后续拦截也保留该记录.</summary>
         /// <param name="tracker">共享采集器.</param>

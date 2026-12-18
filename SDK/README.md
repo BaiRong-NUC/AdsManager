@@ -23,7 +23,7 @@ AdsManager.UpdateGameContext(new AdShowContext { LevelId = "12", UnitId = "round
 AdsManager.TryShowInterstitial("GameWin");
 ```
 
-`Init` 返回成功表示已接受启动请求，库存还需等待 MAX 加载。激励使用 `RewardedIds` 和 `TryShowRewarded(placement, onReward, onClose)`，仅在 `onReward` 发奖。无模型只加载基准。默认启用本地统计和梯度加载失败退档。
+`Init` 返回成功表示已接受启动请求，库存还需等待 MAX 加载。激励使用 `RewardedIds` 和 `TryShowRewarded(placement, onReward, onClose)`，仅在 `onReward` 发奖。默认缺少模型时只加载基准。默认启用本地统计和梯度加载失败退档。
 
 ### 游戏与 SDK 的交接
 
@@ -44,6 +44,10 @@ AdsManager.TryShowInterstitial("GameWin");
 在参与首测的游戏版本中，给 `config.ModelContext` 绑定游戏现有的输入读取方法，初始化前调用 `config.UseUsInterstitialExperiment()`。该方法在 Android 装入 [Base 和十档插屏 ID、九个分界](../Docs/Analyzes/AppLovin-MAX-广告变现策略总结.md#美国插屏单元表)，并按已提供的档位顺序为 `US` 开启插屏上探。价格 `7` 落在 `[6.856, 10.1298)`，对应 P15 单元 `7d4c0e226ab22057`。
 
 `InterstitialProbe.Enabled` 与 `RewardedProbe.Enabled` 默认分别关闭。自定义梯度时，给对应格式的 `ConfirmAscendingFloors` 绑定本地判断，输入为本轮规范化地区，只有该地区参加实验且这套梯度的实际底价严格递增时才返回 `true`。激励使用自己的 `RewardedIds` 和 `RewardedBoundaries`。配置缺失、地区未知或确认异常时走常规路径。
+
+上探依赖 `Tracking.LocalStatistics` 的同格式展示和结算记录。首轮常规备货。正常关闭后，若三次已结算普通展示在 30 分钟内连续下降至少 20%，用末价 × 1.25 查表，最多升一档。要求基准已就绪、两档都可新发请求、距上次发单至少 30 分钟、上轮结束后有三次普通展示，滚动 24 小时最多三次。
+
+通过检查时只请求一次高档，首次有效机会优先展示该档，失败或在途时直接尝试已有 Base。常规轮优先使用 `config.Model`。实验范围内尚未注入模型时，首次从 Base 起步，之后可用刚关闭广告的已结算 eCPM 备常规梯度。缺少本次结算时使用 Base。
 
 ## 数据出口
 
