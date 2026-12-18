@@ -30,6 +30,9 @@ namespace LSFramework.Ads.Flow.Sampling
         /// <returns>允许部分宿主字段缺失的样本.</returns>
         internal AdDecisionSnapshot Capture(AdFormat format, TimeSpan elapsed)
         {
+            // 只有训练出口且动态授权关闭时, 跳过候选遍历与宿主底价回调.
+            if (!this._tracker.CanCapture())
+                return null;
             var source = this._config.Diagnostics;
             var sample = new AdDecisionSnapshot
             {

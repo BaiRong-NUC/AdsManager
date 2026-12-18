@@ -69,6 +69,7 @@ namespace LSFramework.Ads.Tracking.Events
     /// <summary>采集时固定的事件快照, 允许接收器留存供后续异步写入.</summary>
     public sealed class AdEvent
     {
+        public const int SchemaVersion = 3; // 本地 JSONL 与授权训练接收器共用的明细协议版本.
         public string SessionId { get; } // 采集器所代表的运行周期.
         public string EventId { get; } // 本条事件在所有输出端共用的标识.
         public long Sequence { get; } // 运行周期内从 1 开始的事件序号.

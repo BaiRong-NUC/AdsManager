@@ -87,7 +87,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
                 var data = events.Events.Single().Data;
                 TestAssert.That(reads == 1 && actual.Country == expected && data.DecisionSummary.DecisionCountry == expected
                     && data.PredictionInput.Context?.Country == expected && ReferenceEquals(actual, data.PredictionInput.ModelInput)
-                    && data.PredictionInput.RecentShows == null && data.Adopted.ModelInput == null,
+                    && actual.HistoryAdCount == null && data.PredictionInput.RecentShows == null && data.Adopted.ModelInput == null,
                     $"地区映射或模型输入快照不一致, country={country}.");
             }
         }
@@ -134,6 +134,39 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
                 && history.Read(AdFormat.INTER).RecentShows.Single().IsSettled && after.ThroughSequence == 3
                 && after.ConfigVersion == "after" && after.ModelVersion == "m2" && after.PolicyVersion == "two"
                 && after.ModelInput == null && after.RecentShows == null, "预测前展示历史被改写或采用快照缺失.");
+        }
+
+        /// <summary>接收器重入选档时, 正在排队的收益不能被计入已可见的历史范围.</summary>
+        internal static void QueuedRevenueCutoff()
+        {
+            // 先确认展示. 关闭事件开始分发时, 本地历史中这笔展示仍待结算.
+            using var history = new AdStatisticsSink();
+            var events = new RecordingAdEventSink();
+            var tracker = new AdTracker(history, events);
+            var show = new AdEventData { ShowId = tracker.NewShowId() };
+            tracker.Track(AdEventType.ShowSubmitted, AdFormat.INTER, show);
+            tracker.Track(AdEventType.ShowSucceeded, AdFormat.INTER, show);
+            var config = new AdFlowConfig(interstitialIds: ["base", "target"]) { Statistics = history };
+            events.OnTrack = item =>
+            {
+                if (item.EventType != AdEventType.ShowClosed)
+                    return;
+
+                // 收益已拿到序号 4, 但要等当前关闭回调结束才能更新统计. 在此期间立即触发下一次预测.
+                var paid = item.Data;
+                paid.RevenueId = tracker.NewRevenueId();
+                paid.RevenueUsd = 0.006;
+                tracker.Track(AdEventType.RevenuePaid, AdFormat.INTER, paid);
+                using var flow = new AdFlow(config, new RecordingAdLoader(), new RecordingAdPresenter(), (_, _) => true,
+                    TestPrices.First, tracker: tracker);
+            };
+            tracker.Track(AdEventType.ShowClosed, AdFormat.INTER, show);
+
+            // 决策事件排在收益之后, 但两次观测都应截止到序号 3, 只有随后读取的统计才能看到结算结果.
+            var decision = events.Events.Single(item => item.EventType == AdEventType.DecisionSelected);
+            TestAssert.That(decision.Sequence == 5 && decision.Data.PredictionInput.ThroughSequence == 3
+                && decision.Data.Adopted.ThroughSequence == 3 && decision.Data.PredictionInput.ModelInput.LastEcpm == null
+                && history.Read(AdFormat.INTER).Paid == 1, "排队中的迟到收益被误记为预测时已经可见.");
         }
 
         /// <summary>异步等待时基准被平台永久拒绝, 采用时应区分空闲和可发单.</summary>
@@ -193,8 +226,10 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
                 var other = Path.Combine(directory.FullName, "other.jsonl");
                 File.WriteAllText(old, "old");
                 File.WriteAllText(other, "keep");
+                using var history = new AdStatisticsSink();
                 var config = new AdFlowConfig(new[] { "base", "target" })
                 {
+                    Statistics = history,
                     Diagnostics = new AdTrackingOptions { FloorUsd = (_, id) => id == "base" ? null : 12.5 },
                     ModelContext = () => new AdModelContext { SessionSeconds = 0, ActiveDays7D = 8, InstallDays = -1 }
                 };
@@ -202,9 +237,10 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
                 // 先产生完整的展示机会, 退出时不足 20 行也必须写完.
                 var presenter = new RecordingAdPresenter();
                 var local = new AdJsonLinesSink(directory.FullName);
+                var training = new RecordingAdEventSink();
                 using (local)
                 using (var flow = new AdFlow(config, new RecordingAdLoader(), presenter, (_, _) => true,
-                    TestPrices.First, tracker: new AdTracker(local)))
+                    TestPrices.First, tracker: new AdTracker(history, local, training)))
                 {
                     flow.PreloadOnSdkReady();
                     flow.OnAdLoaded(AdFormat.REWARDED, "target");
@@ -218,7 +254,10 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
                 // 用独立 JSON 解析器验证实际文件, 不从内存事件推断写入成功.
                 TestAssert.That(local.Dropped == 0 && !File.Exists(old) && File.Exists(other), "分卷清理或落盘失败.");
                 var path = directory.GetFiles("ads-*.jsonl").Single().FullName;
-                var rows = File.ReadLines(path).Select(line => JsonSerializer.Deserialize<JsonElement>(line)).ToArray();
+                var lines = File.ReadAllLines(path);
+                TestAssert.That(lines.SequenceEqual(training.Events.Select(AdJsonLinesSink.Serialize)),
+                    "本地 JSONL 和训练事件的序列化字段或去重键不一致.");
+                var rows = lines.Select(line => JsonSerializer.Deserialize<JsonElement>(line)).ToArray();
                 TestAssert.That(rows.Select(row => row.GetProperty("Sequence").GetInt32()).SequenceEqual(Enumerable.Range(1, rows.Length)),
                     "本地事件顺序不连续.");
                 // 反读实际宿主字段, 确认零值与非法值分开, 未附加旧版玩家画像.
@@ -227,9 +266,9 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
                 var features = input.GetProperty("ModelInput");
                 TestAssert.That(features.EnumerateObject().Count() == 19 && features.GetProperty("Country").GetString() == "UNKNOWN"
                     && features.GetProperty("Format").GetInt32() == (int)AdFormat.REWARDED
-                    && features.GetProperty("SessionSeconds").GetInt64() == 0 && features.GetProperty("HistoryAdCount").ValueKind == JsonValueKind.Null,
-                    "落盘的模型输入缺字段或把统计关闭当成零历史.");
-                TestAssert.That(rows.All(row => row.GetProperty("SchemaVersion").GetInt32() == 2)
+                    && features.GetProperty("SessionSeconds").GetInt64() == 0 && features.GetProperty("HistoryAdCount").GetInt64() == 0,
+                    "落盘的模型输入缺字段或初始计数错误.");
+                TestAssert.That(AdEvent.SchemaVersion == 3 && rows.All(row => row.GetProperty("SchemaVersion").GetInt32() == AdEvent.SchemaVersion)
                     && context.EnumerateObject().Count() == 8 && context.GetProperty("SessionSeconds").GetInt64() == 0
                     && context.GetProperty("ActiveDays7D").ValueKind == JsonValueKind.Null
                     && context.GetProperty("InstallDays").ValueKind == JsonValueKind.Null, "决策上下文或版本错误.");
@@ -239,6 +278,14 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
                 var paid = rows.Single(row => row.GetProperty("EventType").GetString() == "RevenuePaid").GetProperty("Data");
                 TestAssert.That(Math.Abs(paid.GetProperty("RevenueUsd").GetDouble() - 0.015) < 1e-9 && paid.GetProperty("Placement").GetString() == "测试版位",
                     "本地收益或版位丢失.");
+
+                // 第二轮只能看到首轮已结算的那一笔. 通过实际写出的决策键关联展示和发单两份来源.
+                var later = rows.Last(row => row.GetProperty("EventType").GetString() == "DecisionSelected").GetProperty("Data");
+                var recent = later.GetProperty("PredictionInput").GetProperty("RecentShows");
+                var decisionId = rows[0].GetProperty("Data").GetProperty("DecisionId").GetString();
+                TestAssert.That(recent.GetArrayLength() == 1 && recent[0].GetProperty("ShowId").GetString() == paid.GetProperty("ShowId").GetString()
+                    && paid.GetProperty("DecisionOrigin").GetProperty("Id").GetString() == decisionId
+                    && paid.GetProperty("LoadOrigin").GetProperty("Id").GetString() == decisionId, "跨事件来源关联缺失.");
 
                 // 将普通文件作为目录模拟不可写路径, 业务调用不抛错且丢弃数可见.
                 var broken = new AdJsonLinesSink(other);

@@ -136,13 +136,13 @@ namespace LSFramework.Ads.Decision
                 }
             }
 
-            // 异步完成期间可能已用基准完成展示或已退出, 不发布过期结果.
+            // 跳过推理或取值失败时仍可记录候选, 只有真正交给模型的输入才会出现在明细中.
+            if (input == null && version == this._version)
+                before = this._events?.Snapshot(format);
+
+            // 异步等待或明细回调期间可能已用基准完成展示或已退出, 不发布过期结果.
             if (version != this._version)
                 return;
-
-            // 跳过推理或取值失败时仍可记录候选, 只有真正交给模型的输入才会出现在明细中.
-            if (input == null)
-                before = this._events?.Snapshot(format);
             OriginalTarget = Target = target;
             PredictedEcpm = predictedEcpm;
 

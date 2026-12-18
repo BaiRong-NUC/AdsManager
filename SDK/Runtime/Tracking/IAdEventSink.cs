@@ -5,6 +5,14 @@ namespace LSFramework.Ads.Tracking
     /// <summary>自定义接收器显式订阅决策前后候选明细, 普通埋点无需实现.</summary>
     public interface IAdDecisionSnapshotSink : IAdEventSink { }
 
+    /// <summary>运行中可暂停的订阅, 仅此类订阅存在时允许在未授权期间跳过候选采样.</summary>
+    internal interface IConditionalSnapshotSink : IAdDecisionSnapshotSink
+    {
+        /// <summary>检查本次明细订阅是否有效.</summary>
+        /// <returns>允许本次候选采样时为真.</returns>
+        bool CanCapture();
+    }
+
     /// <summary>广告事件输出接口, 由宿主注入具体接收器.</summary>
     public interface IAdEventSink
     {

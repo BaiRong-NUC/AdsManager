@@ -66,3 +66,37 @@ if (AdsManager.TryShowInterstitial(placement))
 `ModelContext.Country` 可传二字码、三字码、英文名或简体中文名。模型与 `decision_country` 共用规范化地区代码，例如 `United States`、`USA` 和 `美国` 都转为 `US`。跳过推理或未知时填 `UNKNOWN`。策略与配置版本可通过 `Tracking.PolicyVersion`、`Tracking.ConfigVersion` 传入。默认接入只需正常初始化和调用展示接口。已有独立策略上报的项目可以在初始化前设置 `Tracking.EnableStrategyEvents = false` 避免重复投递。
 
 动态授权可在初始化前设置 `config.Tracking.CanSend = () => firebaseReady && consentGranted`，拒绝时丢弃当前事件。SDK 不修改 Firebase 全局采集配置。配置 `Tracking.Sink` 会替换整个默认远程出口，授权检查由自定义接收器负责。本地历史与明细分别由 `LocalStatistics` 和 `LocalFiles` 控制。
+
+## 训练明细
+
+如需同步收集训练数据，在初始化前将宿主实现的 `IAdDecisionSnapshotSink` 赋给 `config.Tracking.TrainingSink`，六个默认广告点位继续自动发送。下例中的 `saveLine` 由游戏提供，用于将每条 JSON 交给自己的存储或传输服务。
+
+```csharp
+using System;
+using LSFramework.Ads.Storage.Tracking;
+using LSFramework.Ads.Tracking;
+using LSFramework.Ads.Tracking.Events;
+
+public sealed class GameTrainingSink : IAdDecisionSnapshotSink
+{
+    private readonly Action<string> _saveLine; // 游戏的训练明细写入方法.
+
+    /// <summary>绑定游戏在后台使用的写入方法.</summary>
+    /// <param name="saveLine">接收单条 JSON 的方法, 每次写入时自行添加换行符.</param>
+    public GameTrainingSink(Action<string> saveLine)
+    {
+        this._saveLine = saveLine ?? throw new ArgumentNullException(nameof(saveLine));
+    }
+
+    /// <summary>由 SDK 在后台交付已授权的事件.</summary>
+    /// <param name="adEvent">与本地文件共享 EventId 的只读快照.</param>
+    public void Track(AdEvent adEvent)
+    {
+        this._saveLine(AdJsonLinesSink.Serialize(adEvent));
+    }
+}
+```
+
+在 `AdsManager.Init(config)` 前设置 `config.Tracking.TrainingSink = new GameTrainingSink(saveLine)`。`CanSend` 会在广告线程和训练工作线程上调用，使用可跨线程读取的授权状态。`Track` 在后台按序执行，接收器由游戏管理。队列最多积压 512 条，满时丢弃新条目并告警。发现授权关闭时跳过未交付的旧记录。训练接收器写入失败时继续交付后续事件。
+
+`AdEvent.SchemaVersion` 为 `3`。本地 JSONL 和训练明细共用 `EventId`，重传按此键去重。通过 `DecisionSelected.Data.DecisionId` 关联 `ls_ad_decision.decision_id`。实际 19 项模型输入取 `Data.PredictionInput.ModelInput`，采用时库存取 `Data.Adopted`。完整候选仅在明细订阅有效时采集。

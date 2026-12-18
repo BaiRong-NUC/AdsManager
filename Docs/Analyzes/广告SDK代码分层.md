@@ -33,7 +33,10 @@ flowchart TD
     Store -.启动恢复.-> Features
     Features -->|历史快照| Next[下一轮 Decision]
     Next -->|明细订阅时附带实际 19 项输入和三笔展示| Tracking
-    Tracking -->|可选明细| Local[Storage · JSONL]
+    Tracking -->|可选明细| Local[Storage · JSONL v3]
+    Tracking -->|TrainingSink 授权入队| Queue[训练明细队列]
+    Queue -->|后台复核授权| Training[宿主训练接收器]
+    Training -->|导出 v3 明细| Join[Training · 按决策 ID 关联]
     Tracking -->|默认广告出口| Mapping[FirebaseEventSink]
     Mapping -->|加载请求、加载结果、展示失败与收益| Reporter[FirebaseReporter.LogEvent]
     Mapping -->|自动映射决策与机会| Strategy[FirebaseStrategyEventSink]
@@ -41,6 +44,7 @@ flowchart TD
     Game[游戏] -->|主动业务事件| Reporter
     Reporter -->|授权通过| Firebase[Firebase Analytics]
     Firebase -->|配置导出后| BQ[BigQuery]
+    BQ -->|展开广告点位| Join
 ```
 
 **每种格式每轮最多预测一次。** 宿主提供 8 项，Flow 提供广告格式，Decision 从 `IAdStatisticsReader` 读取同格式历史并计算 10 项特征。模型输出下一次同格式展示的预期 eCPM。未注入模型时只准备基准。正常关闭后读取新的内存快照，无需查询 BigQuery 或扫描 JSONL。Utils 为各模块提供日志与调度。
@@ -101,11 +105,11 @@ sequenceDiagram
 | `Contracts` | `AdFormat` 在根命名空间，展示上下文在 `Flow.Show`，加载上下文和结果在 `Inventory.Loading`，平台接口在 `Platform.Contracts` |
 | `Statistics` 和存储接口 | 统计读取在 `Decision.Features`，存储在 `Storage.Statistics`，存档路径不变 |
 | `IAdEventSink` 和 Firebase 适配 | `Tracking` 和 `Tracking.Firebase`，移除单参数构造，默认自动注册 |
-| 原玩家、环境与候选样本 | 游戏输入改用 [AdsConfig.ModelContext](../Layers/Decision.md)，明细接收器按 [JSONL v2](../Layers/Tracking.md) 读取 |
+| 原玩家、环境与候选样本 | 游戏输入改用 [AdsConfig.ModelContext](../Layers/Decision.md)，明细接收器按 [JSONL v3](../Layers/Tracking.md) 读取。训练读取器兼容 v1 和 v2 |
 
 ## 数据与上线
 
 - [广告埋点对接](广告埋点对接.md)列出六个自动上报点位、完整 `LoadId` 关联和 Bidding 响应编码。游戏按需调用 `FirebaseReporter.LogEvent` 发送业务事件。自定义接收器替换默认直报，同一笔收益只选一个入口。
-- `ls_ad_decision` 与 `ls_ad_opportunity` 在初始化时自动绑定。国家取自 `ModelContext.Country`，完整候选库存仅供明细接收器订阅。[字段清单](广告埋点需求.md)
+- `ls_ad_decision` 与 `ls_ad_opportunity` 在初始化时自动绑定。国家取自 `ModelContext.Country`，完整候选库存仅供明细接收器订阅。独立训练接收器用 `Tracking.TrainingSink` 绑定，和默认广告出口共用动态授权。[字段清单](广告埋点需求.md) · [训练端读取](../../Training/README.md)
 - [固定数据与序列信息](PixelAntsColony-数据维度对齐.md) · [MAX 变现策略](AppLovin-MAX-广告变现策略总结.md) · [Pixel Ants Colony 收益分析](PixelAntsColony-广告收益数据分析.md)
 - [原分层文档](../Old/广告SDK代码分层.md)仅供回查历史方案。

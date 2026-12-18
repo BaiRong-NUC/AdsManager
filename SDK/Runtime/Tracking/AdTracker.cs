@@ -13,13 +13,22 @@ namespace LSFramework.Ads.Tracking
         private readonly IAdEventSink[] _sinks; // 初始化时固定的接收器列表.
         private readonly Queue<AdEvent> _pending = new Queue<AdEvent>(); // 分发期间新到达的事件, 同时保护分发状态.
         private long _sequence; // 最近一次入队的事件序号.
+        private long _dispatchedSequence; // 已开始向统计和其他接收器分发的最新事件序号.
         private long _requestNumber; // 各类业务关联标识共享的递增编号.
         private bool _dispatching; // 是否已有调用负责按序分发队列中的事件.
 
         public string SessionId { get; } = Guid.NewGuid().ToString("N"); // 当前运行的随机标识, 不包含设备或玩家信息.
         public bool Enabled => this._sinks.Length != 0; // 调用方可据此跳过字段准备和关联 ID 分配.
         internal bool NeedsSnapshots { get; } // 是否有接收器订阅决策候选明细.
-        internal long LastSequence => Interlocked.Read(ref this._sequence); // 快照生成前已有的最后一条事件.
+        internal long LastSequence => Interlocked.Read(ref this._dispatchedSequence); // 重入时仍在排队的事件尚未进入历史.
+
+        /// <summary>检查当前是否至少有一个有效明细订阅, 授权变化后下一轮即时生效.</summary>
+        /// <returns>需要遍历本轮候选时为真.</returns>
+        internal bool CanCapture()
+        {
+            return Array.Exists(this._sinks, sink => sink is IAdDecisionSnapshotSink &&
+                (!(sink is IConditionalSnapshotSink conditional) || conditional.CanCapture()));
+        }
 
         /// <summary>按注入顺序绑定接收器, 不提供接收器时关闭采集.</summary>
         /// <param name="sinks">接收器列表, 每一项都必须是有效实例.</param>
@@ -90,6 +99,8 @@ namespace LSFramework.Ads.Tracking
                         return;
                     }
                     current = this._pending.Dequeue();
+                    // 统计在外部接收器之前更新. 接收器同步发起下一次决策时, 截止到当前分发的事件.
+                    Interlocked.Exchange(ref this._dispatchedSequence, current.Sequence);
                 }
 
                 // 同一事件实例投递给所有接收器, 单个输出失败不影响后续接收器或事件.

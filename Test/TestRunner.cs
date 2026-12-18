@@ -43,6 +43,7 @@ namespace LSFramework.Ads.Tests
             Run("自动上报复用选档输入", AdLocalTrackingTest.StrategyScope);
             Run("地区代码与模型输入一致性", AdLocalTrackingTest.CountryInputs);
             Run("预测前历史与异步采用隔离", AdLocalTrackingTest.FreezePrediction);
+            Run("重入选档与待分发收益截止序号", AdLocalTrackingTest.QueuedRevenueCutoff);
             Run("候选禁用与可请求状态", AdLocalTrackingTest.DisabledCandidate);
             Run("本地决策快照反读", AdLocalTrackingTest.ReadBack);
             Run("SDK 自动上报六个广告点位", AdProtocolTest.AllowedEvents);

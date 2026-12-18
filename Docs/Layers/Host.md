@@ -15,7 +15,11 @@
 | `TryShowRewarded(placement, onReward, onClose)` | 平台 Show 调用正常返回 | 仅在 onReward 发奖 |
 | `TryShowInterstitial(placement, onClose)` | 同上 | 请求被拒时可同步调用 onClose |
 
-回到前台复核库存，失焦时 `FlushTracking()` 请求保存。退出时取消任务、释放平台订阅并关闭本地接收器。外部 `Sink` 由游戏管理。
+回到前台复核库存，失焦时 `FlushTracking()` 请求保存。退出时取消任务、释放平台订阅、关闭本地接收器并限时排空训练队列。外部 `Sink` 和 `TrainingSink` 实例由游戏管理。
+
+## 订阅训练明细
+
+初始化前把 `IAdDecisionSnapshotSink` 实例赋给 `config.Tracking.TrainingSink`。SDK 为训练明细创建独立队列，默认六个广告点位仍自动发送。开启后 `Tracking.CanSend` 也在后台调用，授权判断使用线程安全的内存状态。[接入代码](../../SDK/README.md#训练明细) · [交付流程](Runtime.md)
 
 ## 只保留一个收入入口
 
