@@ -250,6 +250,28 @@ $run = 'ecpm-demo'
 
 梯度在途时可先展示 Base，跨轮复用的 H 或 N 按 `inventory_load` 追溯。两份库存就绪且 Base 估值更高时记录 `fallback_reason=HigherBaseValue`，计算缺货率时单列。实收按实际展示机会和 `revenue_id` 归并一次。收益观察窗口、标签与模型训练见[任务 14–17](../Docs/Analyzes/插屏主动上探V1任务表.md)。
 
+## 从 SDK 公开入口离线反读
+
+安装 .NET 10 SDK 和上文的 Python 依赖。在仓库根目录执行下列命令，测试会自动构建并运行[双格式回放](../Test/AI.Test/Unity/AdSdkEventsTest.cs)，测试结束时清理临时文件。
+
+```powershell
+& $python -W error -m unittest discover -s Test/AI.Test/Tracking -p test_decision_details.py -k test_sdk_replay
+```
+
+```mermaid
+flowchart LR
+    Init[AdsManager.Init 与内置 model.bytes] -->|公开预加载与展示入口| SDK[插屏和激励]
+    Local[本地模拟平台] -.加载、展示、奖励与收入回调.-> SDK
+    SDK -->|实际映射的七个点位| Sink[FirebaseEventSink 本地接收器]
+    Sink -->|核对唯一键和 SQL 字段| Replay[模拟 GA4 参数与 BigQuery 结果]
+    Replay -->|逆序再重复投递| Join[按正式决策归并]
+    Join -->|download| File[临时 Parquet]
+    File -->|反读明细| Verify[逐键核对快照、库存、机会与实收]
+    Sink -->|原始参数| Verify
+```
+
+[回归用例](../Test/AI.Test/Tracking/test_decision_details.py)将 100 条原始记录回放两遍，反读得到 10 行决策，全部匹配快照。15 笔加载中 13 笔有结果，2 笔仍在途。41 条机会状态归为 12 次点击，涵盖全屏忙、无库存、提交后失败和正常展示。8 笔实收包含激励的真实零值。尚未正式选档时的 Base 垫播沿用已有 `show_id`、`ad_unique_id`，缺少 `decision_id` 时留在原始事件中。
+
 ## 提交前检查
 
 在仓库根目录用同一个解释器检查训练源码、现有回归、AI 训练用例和七点位回归。下面的 Pyright 采用标准模式，配合 `pandas-stubs` 检查编辑器常见的重载、联合类型及列选择问题。测试使用本地样本或模拟客户端。

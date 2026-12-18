@@ -24,7 +24,7 @@ namespace LSFramework.Ads.Flow.Show
         private Action _onReward; // 尚未交付的奖励回调.
         private Action _onClose; // 本次请求结束时通知调用方的回调.
         internal bool WasDisplayed { get; private set; } // 确认展示后即使结束时报告失败, 仍允许匹配迟到收益.
-        private bool _paid; // 是否已记录本次收益.
+        private bool _revenueReceived; // 首笔有效收益到达后即锁定, 防止重复回调替换零值或重入计收.
         private bool _rewarded; // 即使没有业务回调也只记录一次奖励.
         private readonly AdShowOpportunity _opportunity; // 本次请求的关联快照, 允许关闭后回传收益.
         private readonly AdTier? _selected; // 请求展示时的目标档位.
@@ -68,24 +68,28 @@ namespace LSFramework.Ads.Flow.Show
             {
                 return;
             }
+            // 先锁定展示, 防止确认事件的接收器重入或重复回调导致二次结算.
             WasDisplayed = true;
             this._opportunity?.Display();
             AdsLog.Info($"展示反馈, format={Format}, target={this._selected}, tier={this._actual}, id={AdUnitId}, placement={Placement}.");
         }
 
-        /// <summary>将收益归到原展示, 关闭前后均只接收一次.</summary>
+        /// <summary>锁定原会话的首笔有效收益, 仅在平台已确认展示时结算, 允许确认后迟到.</summary>
         /// <param name="usd">平台回报的单次美元收入.</param>
         /// <param name="network">胜出渠道.</param>
         /// <param name="precision">平台收入精度.</param>
         public void OnRevenuePaid(double usd, string network, string precision)
         {
-            if (this._paid || usd < 0 || double.IsNaN(usd) || double.IsInfinity(usd))
+            // 未确认就结束的会话不会再获得展示确认. 非法金额不能消耗后续有效回调的机会.
+            if (this._revenueReceived || (IsFinished && !WasDisplayed) || !(usd >= 0 && usd <= double.MaxValue))
             {
                 return;
             }
-            this._paid = true;
+
+            // 先去重再交给原机会, 由它保留回调时间并等待展示确认.
+            this._revenueReceived = true;
             this._opportunity?.Pay(usd, network, precision);
-            AdsLog.Info($"展示收益, format={Format}, target={this._selected}, tier={this._actual}, id={AdUnitId}, placement={Placement}, USD={usd}, eCPM={usd * 1000}, network={network}, precision={precision}.");
+            AdsLog.Info($"收到收益回调, format={Format}, target={this._selected}, tier={this._actual}, id={AdUnitId}, placement={Placement}, USD={usd}, eCPM={usd * 1000}, network={network}, precision={precision}.");
         }
 
         /// <summary>平台确认本次激励达成后交付一次奖励, 继续持有全屏展示权直到关闭或失败.</summary>

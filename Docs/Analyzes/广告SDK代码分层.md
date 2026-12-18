@@ -52,12 +52,12 @@ flowchart TD
 flowchart TD
     Decision[Decision] -->|决策事件| Tracking[Tracking · 关联与分发]
     Inventory[Inventory] -->|加载、重试与过期| Tracking
-    Flow[Flow] -->|展示机会、奖励与收益| Tracking
+    Flow[Flow] -->|展示机会、奖励及原会话首笔有效收入| Tracking
     Inventory -->|取得上探高档 H 加载权| Gate[Flow · AdProbeRound]
     Gate -->|登记真实发单与机会结果| Features
     Features -.登记成功或拒绝.-> Gate
     Gate -.是否允许发单.-> Inventory
-    Tracking -->|展示提交、成功、失败及收益| Features[Decision/Features · 分格式统计]
+    Tracking -->|提交、确认、关闭、失败及确认后的收益| Features[Decision/Features · 分格式统计]
     Features -->|三笔确认展示、十笔已结算价格、归属和上探额度| Store[Storage · 统计 JSON v1]
     Store -.启动时按格式读取.-> Check{首版统计存档有效？}
     Check -->|是，恢复历史| Features
@@ -71,7 +71,7 @@ flowchart TD
     Remote -->|是| Custom[自定义接收器]
     Mapping -->|同键快照数据| Encode[FirebaseSnapshotEncoder]
     Encode -.快照参数.-> Mapping
-    Mapping -->|七个广告点位，收益只计一次| Reporter[FirebaseReporter.LogEvent]
+    Mapping -->|七个点位，已确认展示按原机会计收一次| Reporter[FirebaseReporter.LogEvent]
     Game[游戏] -->|主动业务事件| Reporter
     Reporter -->|授权通过| Firebase[Firebase Analytics]
     Firebase -->|配置导出后| BQ[BigQuery]
@@ -147,5 +147,7 @@ sequenceDiagram
 ## 平台与采集接口
 
 `IAdLoader.Load` 统一接收格式、单元和 `LoadId`，库存根据平台的 `ReturnsLoadId` 校验成功与失败回调。[平台时序](../Layers/Platform.md#平台接口)
+
+MAX 适配器按会话匹配收入，`AdShowSession` 只接收首笔有效回调，`AdShowOpportunity` 等展示确认与金额都到达后分发一次 `RevenuePaid`。未确认即关闭或失败时，平台释放待匹配记录，统计清理该 `ShowId`。已确认的迟到收入沿用原对局和库存。[展示时序](../Layers/Flow.md#展示顺序)
 
 `AdTracker` 分发内部事件。本地 JSONL 按事件名保存，默认 `FirebaseEventSink` 将决策、快照、请求、加载、展示机会、失败及收益映射到七个点位。自定义 `Tracking.Sink` 接管广告出口，游戏业务事件通过 `FirebaseReporter.LogEvent` 发送。[上报流程](../Layers/Tracking.md#七个自动上报点位)

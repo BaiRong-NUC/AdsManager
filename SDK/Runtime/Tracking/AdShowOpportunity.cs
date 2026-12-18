@@ -15,6 +15,7 @@ namespace LSFramework.Ads.Tracking
         private readonly AdFormat _format; // 请求的广告格式.
         private readonly TimeSpan _requested; // 进入全屏互斥检查前的时间.
         private TimeSpan? _displayed; // 平台确认展示的时间.
+        private (double Usd, string Network, string Precision, long ReceivedUtcMs)? _pendingRevenue; // 提前到账的首笔收益和原始时间.
         private AdEventData _data; // 只保存值快照, 不持有可复用的库存引用.
         internal string ShowId => this._data.ShowId; // 正常关闭时核对最后一笔确认展示的标识.
 
@@ -106,9 +107,16 @@ namespace LSFramework.Ads.Tracking
         /// <summary>平台确认后才记录展示成功.</summary>
         internal void Display()
         {
+            // 先取走早到的收益. 展示事件接收器可能同步关闭当前会话, 已确认的收入仍须按原机会结算.
+            var pending = this._pendingRevenue;
+            this._pendingRevenue = null;
             this._displayed = this._elapsed();
             this._data.ShowWaitMs = (long)(this._displayed.Value - this._requested).TotalMilliseconds;
             this._tracker.Track(AdEventType.ShowSucceeded, this._format, this._data);
+
+            // 统计先建立确认展示序号, 各出口随后收到同一笔原始回调的结算记录.
+            if (pending is { } revenue)
+                RecordRevenue(revenue);
         }
 
         /// <summary>记录首次有效奖励.</summary>
@@ -120,12 +128,26 @@ namespace LSFramework.Ads.Tracking
         /// <param name="precision">平台精度.</param>
         internal void Pay(double usd, string network, string precision)
         {
+            // 收益可能先于确认回调. 在原机会中暂存, 避免未展示就失败的机会产生远程收入.
+            var revenue = (usd, network, precision, this._tracker.UtcNow);
+            if (!this._displayed.HasValue)
+            {
+                this._pendingRevenue = revenue;
+                return;
+            }
+            RecordRevenue(revenue);
+        }
+
+        /// <summary>确认展示与有效收入都已到达时分配一次收益标识, 沿用实际回调时间.</summary>
+        /// <param name="revenue">单次美元实收、渠道、精度和回调到达时的 UTC 毫秒.</param>
+        private void RecordRevenue((double Usd, string Network, string Precision, long ReceivedUtcMs) revenue)
+        {
             var data = this._data;
             data.RevenueId = this._tracker.NewRevenueId();
-            data.RevenueUsd = usd;
-            data.Network = network;
-            data.Precision = precision;
-            this._tracker.Track(AdEventType.RevenuePaid, this._format, data);
+            data.RevenueUsd = revenue.Usd;
+            data.Network = revenue.Network;
+            data.Precision = revenue.Precision;
+            this._tracker.TrackAt(AdEventType.RevenuePaid, this._format, data, revenue.ReceivedUtcMs);
         }
 
         /// <summary>结束一次展示, 未确认展示时不伪造展示时长.</summary>
@@ -134,6 +156,8 @@ namespace LSFramework.Ads.Tracking
         /// <param name="info">失败时平台返回的渠道与估值.</param>
         internal void End(string failure, int? code, AdPlatformInfo info)
         {
+            // 未确认就关闭或失败时丢弃暂存收入, 已确认的机会仍可在结束后接收原会话的迟到收益.
+            this._pendingRevenue = null;
             var data = this._data;
             var now = this._elapsed();
             data.ShowWaitMs ??= (long)(now - this._requested).TotalMilliseconds;

@@ -14,10 +14,18 @@ namespace LSFramework.Ads.Tracking
     /// <summary>宿主分别控制文件和外部接收器, 不在 SDK 内初始化远程服务.</summary>
     public sealed class AdTrackingOptions
     {
-#if UNITY_EDITOR || DEVELOPMENT_BUILD
-        public bool LocalFiles { get; set; } = true; // 开发环境默认记录详细事件.
+#if UNITY_5_3_OR_NEWER
+        private bool? _localFiles; // 宿主显式设置的本地明细开关, 空值沿用运行环境默认值.
+        private static bool DevelopmentBuild => UnityEngine.Application.isEditor || UnityEngine.Debug.isDebugBuild;
+
+        // Unity 运行时判断开发包. 延迟到读取配置时再访问引擎, 允许游戏在配置构造后显式关闭明细.
+        public bool LocalFiles
+        {
+            get => this._localFiles ?? DevelopmentBuild;
+            set => this._localFiles = value;
+        }
 #else
-        public bool LocalFiles { get; set; } // 正式环境由宿主明确开启.
+        public bool LocalFiles { get; set; } // 离线模拟仅在用例显式开启时写入明细.
 #endif
         public IAdEventSink Sink { get; set; } // 自定义接收器替换默认 Firebase 出口, 防止同笔收益重复上报.
         public string PolicyVersion { get; set; } // 业务提供的选档策略版本, 与单元配置和模型版本独立.
@@ -28,8 +36,9 @@ namespace LSFramework.Ads.Tracking
         public string ConfigVersion { get; set; } // 当前单元配置版本.
         public string ModelVersion { get; set; } // 自定义预测函数的版本, 内置模型自动使用文件版本.
         public bool IsTest { get; set; } // 宿主指定的测试流量.
+        internal Func<long> UtcNow { private get; set; } = () => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(); // 统计与事件共用的 UTC 毫秒时钟.
 #if UNITY_5_3_OR_NEWER
-        internal bool TestTraffic => IsTest || UnityEngine.Application.isEditor || UnityEngine.Debug.isDebugBuild;
+        internal bool TestTraffic => IsTest || DevelopmentBuild;
 #else
         internal bool TestTraffic => true;
 #endif
@@ -54,18 +63,20 @@ namespace LSFramework.Ads.Tracking
             // 先恢复统计, 后续外部接收器读取时能看到当前事件.
             local = null;
             statistics = null;
+            // 启动时固定同一时钟, 使历史截止时刻、上探登记和发单点位采用相同的时间基准.
+            var utcNow = UtcNow;
             var sinks = new List<IAdEventSink>();
             if (LocalStatistics)
             {
                 try
                 {
                     var store = StatisticsStore ?? new AdStatisticsFileStore(Path.Combine(StorageRoot(), "AdsStatistics"));
-                    statistics = new AdStatisticsSink(store);
+                    statistics = new AdStatisticsSink(store, utcNow);
                 }
                 catch (Exception exception)
                 {
                     AdsLog.Warn($"创建统计存储失败, 本次仅使用内存统计. {exception}");
-                    statistics = new AdStatisticsSink();
+                    statistics = new AdStatisticsSink(utcNow: utcNow);
                 }
                 sinks.Add(statistics);
             }
@@ -98,7 +109,7 @@ namespace LSFramework.Ads.Tracking
                 sinks.Add(new FirebaseEventSink(FirebaseReporter.LogEvent));
             }
 #endif
-            return new AdTracker(sinks.ToArray());
+            return new AdTracker(utcNow, sinks.ToArray());
         }
     }
 }

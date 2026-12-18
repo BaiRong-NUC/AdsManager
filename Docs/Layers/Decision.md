@@ -120,7 +120,7 @@ Unity 6000.6.11f1 的独立工程通过 `Resources.Load<TextAsset>` 读取包内
 
 ## Features · 广告历史
 
-`Tracking → AdStatisticsSink → IAdStatisticsReader.Read(format) → AdDecision`。激励与插屏分别统计，同格式的基准和梯度共享历史。[统计更新](../../SDK/Runtime/Decision/Features/AdStatistics.cs)按 `ShowSubmitted` 建立关联，`ShowSucceeded` 计展示。收益早到先暂存，迟到按原展示顺序插入。展示前失败丢弃关联，正常关闭保留迟到收益入口。
+`Tracking → AdStatisticsSink → IAdStatisticsReader.Read(format) → AdDecision`。激励与插屏分别统计，同格式的基准和梯度共享历史。[统计更新](../../SDK/Runtime/Decision/Features/AdStatistics.cs)按 `ShowSubmitted` 建立关联，`ShowSucceeded` 计展示。原展示机会暂存提前到账的收入，确认后结算，迟到收入按原展示顺序插入。`ShowClosed` 和 `ShowFailed` 清除未确认关联，已确认的展示仍可接收迟到收入。
 
 ```mermaid
 flowchart TD
@@ -133,7 +133,8 @@ flowchart TD
     Paid --> Prices[RecentEcpm · 最近十笔已结算价格]
     Recent --> Persist[分格式统计存档 v1]
     Prices --> Persist
-    Link -->|保留早到收益和去重键| Persist
+    Link -->|展示待结算或已持有去重键| Persist
+    End[ShowFailed 或 ShowClosed] -->|未确认时清除对应关联| Link
     Probe[实际发单及首个机会结束] -->|时间、结束序号和结果| Persist
     Persist -->|下次启动按格式读取| Check{版本、格式与窗口有效？}
     Check -->|是| Restored[恢复历史并重置本次运行展示数]

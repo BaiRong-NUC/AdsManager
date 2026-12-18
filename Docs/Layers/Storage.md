@@ -5,7 +5,7 @@
 | 数据 | Unity 持久化根目录下的相对路径 | 默认行为 |
 | --- | --- | --- |
 | [历史特征摘要](../../SDK/Runtime/Storage/Statistics/AdStatisticsFileStore.cs) | `AdsStatistics/<格式>.json` | `LocalStatistics` 默认开启，首版存档 `Version=1` 保存三次确认展示、十笔已结算价格和回调关联。可替换 `StatisticsStore`，字段见 [Decision](Decision.md) |
-| [事件明细](../../SDK/Runtime/Storage/Tracking/AdJsonLinesSink.cs) | `AdsTracking/ads-yyyy-MM-dd-<ticks>.jsonl` | `SchemaVersion=1`。`LocalFiles` 在编辑器和开发包默认开启，正式包默认关闭 |
+| [事件明细](../../SDK/Runtime/Storage/Tracking/AdJsonLinesSink.cs) | `AdsTracking/ads-yyyy-MM-dd-<ticks>.jsonl` | `SchemaVersion=1`。`LocalFiles` 优先采用游戏显式设置，默认按 `Application.isEditor` 和 `Debug.isDebugBuild` 判断，编辑器或开发包开启，正式包关闭 |
 
 ```mermaid
 flowchart LR

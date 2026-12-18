@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using LSFramework.Ads.Flow.Show;
@@ -99,28 +98,6 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
                 // 恢复测试进程原有的调度上下文, 后续用例可继续使用自己的队列.
                 AdsManager.StopSimulation();
                 SynchronizationContext.SetSynchronizationContext(original);
-            }
-        }
-
-        private sealed class GameContext : SynchronizationContext
-        {
-            private readonly Queue<Action> _pending = new(); // 等待主线程推进的回调.
-
-            /// <summary>等待主线程处理的模拟平台事件数.</summary>
-            internal int PendingCount => this._pending.Count;
-
-            /// <summary>记录一次异步投递, 等待测试推进主线程.</summary>
-            /// <param name="d">要执行的回调.</param>
-            /// <param name="state">传给回调的状态.</param>
-            public override void Post(SendOrPostCallback d, object state)
-            {
-                this._pending.Enqueue(() => d(state));
-            }
-
-            /// <summary>执行队首事件, 保留此次执行期间新增的后续事件.</summary>
-            internal void Advance()
-            {
-                this._pending.Dequeue().Invoke();
             }
         }
     }

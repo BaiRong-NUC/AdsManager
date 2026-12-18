@@ -28,6 +28,8 @@ dotnet run --project Test/Ads.Tests.csproj -c Release --no-build
 
 [测试入口](Test/TestRunner.cs)使用模拟平台和本地接收器，不请求真实广告、不上传 Analytics 事件。异常场景会主动产生告警，以断言和退出码为准。该构建不验证 Unity 条件编译下的 MAX 插件。
 
+[双格式离线验收](Docs/Analyzes/插屏主动上探V1任务表.md#138-离线验收结果)覆盖异步换轮、串行退档、库存复用、频控和收益去重。按[训练端反读步骤](Training/README.md#从-sdk-公开入口离线反读)可直接核对 SDK 输出的七个点位与 Parquet 明细。
+
 ## 文档约定
 
 `Docs/Layers/` 描述当前源码，`Docs/Analyzes/` 存放总览、对接协议、分析与方案。`Docs/Old/` 归档历史文档和原始 Word 特征表。维护规则见 [AGENTS.md](AGENTS.md)。

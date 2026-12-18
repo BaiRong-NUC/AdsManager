@@ -72,7 +72,7 @@ namespace LSFramework.Ads.Tracking.Events
         public string SessionId { get; } // 采集器所代表的运行周期.
         public string EventId { get; } // 本条事件在所有输出端共用的标识.
         public long Sequence { get; } // 运行周期内从 1 开始的事件序号.
-        public long TimestampUtc { get; } // 采集时的 UTC Unix 毫秒时间戳.
+        public long TimestampUtc { get; } // UTC Unix 毫秒, 提前到账的收益保留原始回调时间.
         public AdEventType EventType { get; } // 本次记录的生命周期事件.
         public AdFormat Format { get; } // 事件所属的广告格式.
         public AdEventData Data { get; } // 按值返回的业务字段副本.
@@ -83,7 +83,7 @@ namespace LSFramework.Ads.Tracking.Events
         /// <param name="eventType">业务事件类型.</param>
         /// <param name="format">事件所属的广告格式.</param>
         /// <param name="data">调用方在事件发生时提供的字段.</param>
-        /// <param name="timestampUtc">事件入队时的 UTC 毫秒.</param>
+        /// <param name="timestampUtc">事件发生时的 UTC 毫秒, 处理先后按序号判断.</param>
         internal AdEvent(string sessionId, long sequence, AdEventType eventType, AdFormat format, AdEventData data, long timestampUtc)
         {
             // 序号决定同毫秒事件的先后顺序, 时钟调整不改变事件身份.

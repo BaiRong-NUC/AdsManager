@@ -24,7 +24,7 @@ flowchart TD
         Flow -->|Base 独立、梯度串行| Inventory
         Inventory -->|每笔请求独立 LoadId、原决策和加载结果| Tracking
         Flow -->|ShowId、两份来源、展示、奖励与收益| Tracking
-        Tracking --> Contracts
+        Tracking -->|收益等确认展示与首笔有效金额到齐后分发| Contracts
     end
 
     Host --> Flow
@@ -42,7 +42,7 @@ flowchart TD
     Firebase --> Request["ls_ad_request"]
     Firebase --> Load["ls_ad_load"]
     Firebase --> Fail["ls_fail_display"]
-    Firebase -->|仅已归属的有效收益| Impression["ad_impression"]
+    Firebase -->|已确认且唯一归属的实收| Impression["ad_impression"]
     Request --> BQ["Firebase Analytics → BigQuery"]
     Load --> BQ
     Fail --> BQ
@@ -63,6 +63,8 @@ flowchart TD
 ```
 
 `AdLifecycleEvents` 和 `AdShowOpportunity` 将回调转换为事件，`AdTracker` 通过 `IAdEventSink` 分发。图中 `Decision/Features` 是本地订阅方，与 JSONL 各自按配置启用。两者都不直接上传文件。MAX 的 Bidding 字段含义见[平台适配层](Platform.md)。
+
+`AdShowOpportunity` 暂存早到的首笔收入，先发 `ShowSucceeded`，再按原到账时间发 `RevenuePaid`。本地事件处理顺序用 `Sequence` 核对，收入时间用 `TimestampUtc` 核对。未确认即结束时丢弃暂存值，确认过的会话保留迟到收入的关联。统计读取、上探登记和点位共用初始化时绑定的 UTC 毫秒时钟。
 
 `AdFlow` 在首轮选档前自动绑定标量摘要。内置模型版本由 `Init` 读取，在决策摘要、预测前和采用时快照、决策来源中统一使用。自定义模型版本取 `Tracking.ModelVersion`。`AdDecision` 从已有的宿主输入复制国家特征，`AdLifecycleEvents` 在正式采用时与目标一起发布。常规末价回退只在 `reference_ecpm` 记录参考价。`ShowRequested` 到 `ShowClosed` 的各次状态变化沿用同一 `ShowId`。详见[点位协议](../Analyzes/广告埋点对接.md)。
 

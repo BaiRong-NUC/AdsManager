@@ -1,7 +1,10 @@
 """模拟 BigQuery 导出结构, 离线验证 SDK 七个点位与训练决策的关联."""
 
+import json
+import subprocess
 import tempfile
 import unittest
+from collections import Counter
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -375,3 +378,169 @@ class DecisionDetailsTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 download(job, self.settings, path)
             self.assertEqual(pq.read_metadata(path).num_rows, 2)
+
+    def test_sdk_replay(self):
+        """从公开入口运行内置模型, 将本地收到的七种 Firebase 参数按 GA4 结构重放并反读 Parquet."""
+        root = Path(__file__).resolve().parents[3]
+        with tempfile.TemporaryDirectory() as directory:
+            # 使用本次检出的 C# 源码和模型构建回放, 测试入口只装配模拟平台和内存接收器.
+            source = Path(directory) / "events.json"
+            replay = subprocess.run(
+                [
+                    "dotnet",
+                    "run",
+                    "--project",
+                    "Test/Ads.Tests.csproj",
+                    "-c",
+                    "Release",
+                    "--",
+                    "--export-sdk-events",
+                    str(source),
+                ],
+                cwd=root,
+                # 保留完整的 .NET 断言输出, 由下方自带失败信息的断言检查退出状态.
+                check=False,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                encoding="utf-8",
+                errors="replace",
+                timeout=120,
+            )
+            self.assertEqual(replay.returncode, 0, replay.stdout)
+            emitted = json.loads(source.read_text(encoding="utf-8"))
+            self.assertEqual(
+                Counter(item["name"] for item in emitted),
+                {
+                    "ls_ad_decision": 10,
+                    "ls_ad_snapshot": 10,
+                    "ls_ad_request": 15,
+                    "ls_ad_load": 13,
+                    "ls_ad_opportunity": 41,
+                    "ls_fail_display": 3,
+                    "ad_impression": 8,
+                },
+            )
+
+            # 在模拟重传之前检查实际出口的唯一性与 SQL 白名单, 避免合并过程掩盖重复发送或漏选字段.
+            sql, _, _ = prepare(self.settings)
+            keys: set[tuple[str, str]] = set()
+            events = []
+            for item in emitted:
+                name, data = item["name"], item["data"]
+                key = (name, data[KEYS[name]])
+                self.assertNotIn(key, keys)
+                keys.add(key)
+                self.assertIn(f"'{name}'", sql)
+                for field in data:
+                    self.assertIn(f"'{field}'", sql)
+                events.append(event(name, **data))
+
+            # 相同时间戳下先返回逆序的终态和收入, 再重复投递整批. 通过正式下载入口写入嵌套列.
+            job = Mock()
+            job.result.return_value = Results([self.group(events[::-1] + events)])
+            path = Path(directory) / "decisions.parquet"
+            self.assertEqual(download(job, self.settings, path), (10, 10))
+            rows = pq.read_table(path).to_pylist()
+
+        self.check_sdk_points(emitted, rows)
+        self.check_sdk_probes(rows)
+
+    def check_sdk_points(self, emitted, rows):
+        """逐字段比较 SDK 原始记录与反读行, 包括缺失回调和每次展示的完整状态序列."""
+        # 按原始完整 ID 逐笔对照. 最后两笔插屏备货还在途, 不能补造失败或把机会关联重复计入请求.
+        loads = [load for row in rows for load in row["loads"]]
+        shows = [show for row in rows for show in row["opportunities"]]
+        actual = {
+            "ls_ad_decision": [row["summary"] for row in rows],
+            "ls_ad_request": [load["request"] for load in loads],
+            "ls_ad_load": [load["result"] for load in loads if load["result"] is not None],
+            "ls_ad_opportunity": [stage for show in shows for stage in show["stages"]],
+            "ls_fail_display": [show["failure"] for show in shows if show["failure"] is not None],
+            "ad_impression": [paid for show in shows for paid in show["revenues"]],
+        }
+        for name, points in actual.items():
+            expected = [item["data"] for item in emitted if item["name"] == name]
+            restored = [
+                {field: value for field, value in point.items() if value is not None} for point in points
+            ]
+            self.assertCountEqual(restored, expected, name)
+        self.assertEqual(len({row["decision_id"] for row in rows}), 10)
+        self.assertEqual(len(shows), 12)
+
+        # 所有快照都应在各自的决策行解出原始输入和库存. 确认同名摘要字段没有覆盖快照中的缺失项.
+        snapshots = {
+            item["data"]["decision_id"]: item["data"] for item in emitted if item["name"] == "ls_ad_snapshot"
+        }
+        for row in rows:
+            source = snapshots[row["decision_id"]]
+            snapshot = row["snapshot"]
+            for field in ("model_version", "snapshot_version", "through_sequence", "input_status"):
+                self.assertEqual(snapshot[field], source[field])
+            for field in MODEL_FIELDS:
+                if field not in ("country", "ad_format"):
+                    self.assertEqual(snapshot["features"][field], source.get(field), field)
+            self.assertEqual(snapshot["recent_shows"], recent_shows(source["recent_shows"]))
+            self.assertEqual(
+                (snapshot["inventory_before"], snapshot["inventory_adopted"]),
+                inventory_states(source["inventory_state"]),
+            )
+
+    def check_sdk_probes(self, rows):
+        """从两种格式的 Parquet 行复核预测、串行退档、跨轮库存和各自的收益与失败归属."""
+        # 双格式实际经过 8、6.5、5.6 三次结算. 检查 19 项输入、两份库存、P/C/S 与 H、N 的预测来源.
+        decisions = {row["decision_id"]: row for row in rows}
+        probes = {row["summary"]["ad_format"]: row for row in rows if row["summary"]["is_probe"]}
+        self.assertEqual(set(probes), {"INTER", "REWARDED"})
+        for ad_format, row in probes.items():
+            summary, snapshot = row["summary"], row["snapshot"]
+            features = snapshot["features"]
+            self.assertEqual(snapshot["model_version"], "ecpm-v1")
+            self.assertEqual(list(features), list(MODEL_FIELDS))
+            self.assertTrue(all(value is not None for value in features.values()))
+            self.assertEqual(
+                (features["country"], features["ad_format"], features["install_days"]), ("US", ad_format, 0)
+            )
+            self.assertEqual([features[f"ecpm_lag_{i}"] for i in (1, 2, 3)], [5.6, 6.5, 8.0])
+            for inventory in (snapshot["inventory_before"], snapshot["inventory_adopted"]):
+                self.assertEqual(len(inventory), 11)
+                self.assertEqual(inventory[0]["state"], "Ready")
+            self.assertAlmostEqual(summary["reference_ecpm"], 5.376059280999263)
+            self.assertEqual((summary["ecpm_lag_1"], summary["probe_ecpm"]), (5.6, 7.0))
+            high, normal = row["loads"]
+            self.assertEqual([high["request"]["actual_tier"], normal["request"]["actual_tier"]], [3, 2])
+            self.assertEqual(normal["request"]["load_reason"], "ProbeNormal")
+            self.assertEqual(high["result"]["success"], 0)
+            for load in row["loads"]:
+                self.assertEqual(load["request"]["predicted_value"], summary["reference_ecpm"])
+
+        # 插屏两档失败, 使用旧轮的 Base. 关闭后才到的 0.0052 必须属于原展示, 不能改写下一轮预测输入.
+        inter = probes["INTER"]
+        (fallback,) = inter["opportunities"]
+        self.assertEqual(inter["loads"][1]["result"]["success"], 0)
+        self.assertNotEqual(fallback["load_decision_id"], inter["decision_id"])
+        self.assertIn(fallback["inventory_load"], decisions[fallback["load_decision_id"]]["loads"])
+        self.assertEqual(fallback["inventory_load"]["request"]["actual_tier"], 1)
+        self.assertEqual(fallback["stages"][1]["fallback_reason"], "LoadFailed")
+        (paid,) = fallback["revenues"]
+        self.assertEqual((paid["value"], paid["unit_id"], paid["flag"]), (0.0052, "round-i", "daily"))
+        (pending,) = [row for row in rows if row["summary"]["last_probe_result"] == "Fallback"]
+        self.assertIsNone(pending["summary"]["ecpm_lag_1"])
+        self.assertEqual(pending["snapshot"]["features"]["ecpm_lag_1"], 5.6)
+        self.assertFalse(pending["snapshot"]["recent_shows"][0]["settled"])
+
+        # 激励忙碌点击与真正使用 N 的展示各自有独立的机会键. 零元已结算, 后续展示失败只有估值.
+        rewarded = probes["REWARDED"]
+        busy, shown = rewarded["opportunities"]
+        self.assertEqual(busy["stages"][-1]["reject_reason"], "FullScreenBusy")
+        self.assertIsNone(busy["failure"])
+        self.assertEqual(shown["stages"][1]["is_first_opportunity"], 1)
+        self.assertEqual(shown["inventory_load"], rewarded["loads"][1])
+        self.assertEqual(shown["inventory_load"]["result"]["success"], 1)
+        (zero,) = shown["revenues"]
+        self.assertEqual((zero["value"], zero["reward_type"], zero["unit_id"]), (0.0, "revive", "round-r"))
+        (recovered,) = [row for row in rows if row["summary"]["last_probe_result"] == "NormalFallback"]
+        self.assertEqual(recovered["snapshot"]["recent_shows"][0]["source"], "ProbeNormal")
+        self.assertEqual(recovered["snapshot"]["features"]["ecpm_lag_1"], 0.0)
+        (failed,) = recovered["opportunities"]
+        self.assertEqual((failed["failure"]["is_ready"], failed["failure"]["value"]), (1, 0.007))
+        self.assertEqual(failed["revenues"], [])

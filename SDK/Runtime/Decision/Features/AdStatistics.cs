@@ -83,9 +83,10 @@ namespace LSFramework.Ads.Decision.Features
             if (link == null)
                 return false;
 
-            // 关闭后保留迟到收益的关联, 展示前失败则丢弃暂存价格.
+            // 已确认展示继续等待迟到收益. 未确认即关闭或失败时清除关联, 避免无效会话挤占待结算容量.
             switch (item.EventType)
             {
+                case AdEventType.ShowClosed when link.Order == 0:
                 case AdEventType.ShowFailed when link.Order == 0:
                     return shows.Remove(link);
                 case AdEventType.ShowSucceeded when link.Order == 0:

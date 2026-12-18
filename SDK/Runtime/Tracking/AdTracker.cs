@@ -83,11 +83,11 @@ namespace LSFramework.Ads.Tracking
         public void Track(AdEventType eventType, AdFormat format, AdEventData data = default) =>
             TrackAt(eventType, format, data, null);
 
-        /// <summary>允许已先行完成发单登记的事件复用同一时间, 普通事件在入队时取时钟.</summary>
+        /// <summary>允许发单和收入沿用实际发生时间, 普通事件在入队时取时钟.</summary>
         /// <param name="eventType">当前生命周期事件.</param>
         /// <param name="format">广告格式.</param>
         /// <param name="data">当前事件的业务数据.</param>
-        /// <param name="timestampUtc">登记的发单时刻, 未指定时使用当前 UTC 毫秒.</param>
+        /// <param name="timestampUtc">发单登记或收入到达时刻, 未指定时使用当前 UTC 毫秒.</param>
         internal void TrackAt(AdEventType eventType, AdFormat format, AdEventData data, long? timestampUtc)
         {
             if (!Enabled)

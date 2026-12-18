@@ -14,8 +14,16 @@ namespace LSFramework.Ads.Tests
     internal static class TestRunner
     {
         /// <summary>依次运行启用的广告用例. 用例抛出异常时, 测试进程以失败状态退出.</summary>
-        public static void Main()
+        /// <param name="args">训练端离线联调时使用 --export-sdk-events 和一个新的临时文件路径.</param>
+        public static void Main(string[] args)
         {
+            // Python 只需要一次受控回放的原始 Firebase 参数, 普通全量回归仍在内存检查相同场景.
+            if (args is ["--export-sdk-events", var destination])
+            {
+                AdSdkEventsTest.Replay(destination);
+                return;
+            }
+
             // 先验证模拟时间和真实宿主投递, 再执行广告业务用例.
             Run("模拟计时", SchedulerTest.AdvanceManualClock);
             Run("宿主调度", SchedulerTest.DispatchOnHost);
@@ -163,6 +171,13 @@ namespace LSFramework.Ads.Tests
             Run("公开入口切换地区与重启冷却", AdProbeEntryTest.RegionAndRestart);
             Run("公开入口单激励到期与失败恢复", AdProbeEntryTest.RewardedOnly);
             Run("公开入口停用上探与手动恢复", AdProbeEntryTest.ManualRecovery);
+            Run("公开入口异步预测与垫播换轮", AdSdkEntryTest.AsyncPrediction);
+            Run("公开入口双格式串行退档与请求上限", AdSdkEntryTest.SerialFallback);
+            Run("公开入口跨轮迟到梯度与实收归属", AdSdkEntryTest.LateGradient);
+            Run("公开入口双库存估值与失效复核", AdSdkEntryTest.CompareReadyValues);
+            Run("公开入口双格式跨日重启与滚动限次", AdSdkEntryTest.RollingLimits);
+            Run("公开入口提前与迟到收益及未确认终态", AdSdkEntryTest.RevenueOrder);
+            Run("公开入口内置模型双格式七点位", () => AdSdkEventsTest.Replay());
         }
 
         /// <summary>执行一个用例, 成功后记录用例名称.</summary>

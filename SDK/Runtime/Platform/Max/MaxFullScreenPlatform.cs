@@ -148,7 +148,7 @@ namespace LSFramework.Ads.Platform.Max
                 {
                     this._session = null;
                     // 同步关闭已取走原会话时仍需等待其迟到收益, 不重复清理.
-                    ForgetFailedShow(session);
+                    ForgetUnconfirmedShow(session);
                 }
 
                 throw;
@@ -258,8 +258,8 @@ namespace LSFramework.Ads.Platform.Max
         }
 
         /// <summary>未发生展示时释放收益等待记录.</summary>
-        /// <param name="session">与失败回调匹配的原会话.</param>
-        private void ForgetFailedShow(AdShowSession session)
+        /// <param name="session">关闭、展示失败或调用异常时已解绑的原会话.</param>
+        private void ForgetUnconfirmedShow(AdShowSession session)
         {
             if (session != null && !session.WasDisplayed && !ConsumeUnmatched(session.Format, session.AdUnitId))
             {
@@ -394,8 +394,7 @@ namespace LSFramework.Ads.Platform.Max
                 return;
             }
 
-            // 先完成平台侧清理, 核心结束回调中可能立即开始另一场展示.
-            ForgetFailedShow(session);
+            // TakeSession 已经解绑原会话, 核心结束回调中可以立即开始另一场展示.
             session.OnAdDisplayFailed(error == null ? (int?)null : (int)error.Code, error?.Message,
                 MaxAdDetails.Read(info, null));
         }
@@ -426,6 +425,8 @@ namespace LSFramework.Ads.Platform.Max
             }
 
             this._session = null;
+            // 关闭和失败共用终态清理. 未确认的旧会话不能继续参与同单元下一次收入的唯一匹配.
+            ForgetUnconfirmedShow(session);
             return session;
         }
 

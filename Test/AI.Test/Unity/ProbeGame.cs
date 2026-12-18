@@ -6,6 +6,7 @@ using System.Threading;
 using LSFramework.Ads.Decision.Data;
 using LSFramework.Ads.Decision.Model;
 using LSFramework.Ads.Flow;
+using LSFramework.Ads.Flow.Show;
 using LSFramework.Ads.Storage.Statistics;
 using LSFramework.Ads.Test.Simulated;
 using LSFramework.Ads.Tests.AI.Test.Flow;
@@ -25,7 +26,9 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
         internal AdsConfig Config { get; } = new(); // 初始化前按用例配置两种格式.
         internal RecordingAdLoader Loader { get; } = new(); // 记录实际发出的加载请求.
         internal RecordingAdPresenter Presenter { get; } = new(); // 由场景按实际顺序回放平台通知.
+        internal Func<AdFormat, string, bool> IsReady { private get; set; } = (_, _) => true; // 模拟平台复核时库存是否过期.
         internal ManualScheduler Clock { get; } = new(); // 单步推进到期和维护任务.
+        internal GameContext MainThread { get; } = new(); // 主线程何时采用异步结果由用例决定.
         internal List<(string Name, IReadOnlyDictionary<string, object> Data)> Rows { get; } = new(); // 默认点位映射的本地接收结果.
         internal string Country { get; set; } = "United States"; // 动态国家特征.
         internal int Reads { get; private set; } // 检查每轮宿主只读一次.
@@ -34,12 +37,32 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
         /// <summary>模拟 Unity 主线程, 提供可跨模拟重启恢复的分格式存档.</summary>
         internal ProbeGame()
         {
-            SynchronizationContext.SetSynchronizationContext(new SynchronizationContext());
+            SynchronizationContext.SetSynchronizationContext(MainThread);
+            // 从 UTC 午夜前 15 分钟开始, 首次冷却就能跨日. 重启沿用同一安装的时间与文件.
+            var start = new DateTimeOffset(2026, 12, 14, 23, 45, 0, TimeSpan.Zero).ToUnixTimeMilliseconds();
+            Config.Tracking.UtcNow = () => start + (long)Clock.Elapsed.TotalMilliseconds;
             Config.Tracking.LocalFiles = false;
             Config.Tracking.StatisticsStore = new AdStatisticsFileStore(this._directory.FullName);
             Config.Tracking.Sink = new FirebaseEventSink((name, row) => Rows.Add((name, row)));
             Config.ModelContext = () => new AdModelContext { Country = Country, SessionSeconds = ++Reads };
         }
+
+        /// <summary>使用美国插屏预设和独立的模拟激励单元, 让两个格式能在相同分界下分别触发上探.</summary>
+        internal void ConfigureBothFormats()
+        {
+            Config.UseUsInterstitialExperiment();
+            Config.RewardedIds = ["rv-base", "rv-p5", "rv-p15", "rv-p25", "rv-p35", "rv-p45",
+                "rv-p55", "rv-p65", "rv-p75", "rv-p85", "rv-p95"];
+            Config.RewardedBoundaries = Config.InterstitialBoundaries;
+            Config.RewardedProbe.Enabled = true;
+            Config.RewardedProbe.ConfirmAscendingFloors = country => country == "US";
+        }
+
+        /// <summary>从初始化使用的配置取出指定格式的单元, 下标 0 为 Base, 1 至 10 依次为十个梯度.</summary>
+        /// <param name="format">本次核对的广告格式.</param>
+        /// <returns>按档位升序排列的单元列表.</returns>
+        internal string[] Units(AdFormat format) =>
+            format == AdFormat.INTER ? Config.InterstitialIds : Config.RewardedIds;
 
         /// <summary>按游戏实际调用顺序启动一次, 重复初始化不得重复首轮请求.</summary>
         internal void Start()
@@ -55,7 +78,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
         /// <returns>本轮 SDK 共用流程.</returns>
         private AdFlow Bind(AdFlowConfig config, AdTierModel model, AdTracker tracker)
         {
-            Flow = new AdFlow(config, Loader, Presenter, (_, _) => true, model, Clock, tracker);
+            Flow = new AdFlow(config, Loader, Presenter, IsReady, model, Clock, tracker);
             return Flow;
         }
 
@@ -76,14 +99,28 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
             Flow.OnAdLoaded(format, unit);
 
             // 申请展示后由模拟器依次确认、结算、关闭, 每次关闭才允许发起下一轮.
-            var accepted = format == AdFormat.INTER
-                ? AdsManager.TryShowInterstitial("GameWin")
-                : AdsManager.TryShowRewarded("Revive", null);
-            var session = Presenter.Requests.Last();
-            TestAssert.That(accepted && session.AdUnitId == unit, "展示未按预期选中已加载单元.");
+            var session = Show(format);
+            TestAssert.That(session.AdUnitId == unit, "展示未按预期选中已加载单元.");
             session.OnDisplayed();
             session.OnRevenuePaid(ecpm / 1000, "Test", "exact");
             session.OnAdClosed();
+        }
+
+        /// <summary>从游戏展示入口取得本次实际提交的会话, 由调用方决定平台回调时序.</summary>
+        /// <param name="format">本次点击的广告格式.</param>
+        /// <param name="reward">激励发奖通知.</param>
+        /// <param name="close">本次点击的结束通知.</param>
+        /// <param name="rewardType">本次激励的用途, 插屏忽略.</param>
+        /// <returns>新提交给本地模拟平台的唯一会话.</returns>
+        internal AdShowSession Show(AdFormat format, Action reward = null, Action close = null, string rewardType = null)
+        {
+            var count = Presenter.Requests.Count;
+            var accepted = format == AdFormat.INTER
+                ? AdsManager.TryShowInterstitial("GameWin", close)
+                : AdsManager.TryShowRewarded("Revive", reward, close, rewardType: rewardType);
+            TestAssert.That(accepted && Presenter.Requests.Count == count + 1 && Presenter.Requests.Last().Format == format,
+                $"展示未按预期提交, format={format}.");
+            return Presenter.Requests.Last();
         }
 
         /// <summary>释放模拟广告与存储, 仅删除当前测试创建的统计文件和空目录.</summary>

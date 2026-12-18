@@ -21,7 +21,9 @@
 ```mermaid
 flowchart TD
     Start[初始化、正常关闭或恢复常规需求] --> Base[独立维护 Base]
-    Start -->|最多一次预测| Price[按 P 冻结 N，预测缺失仅走常规回退]
+    Start -->|最多一次预测| Version{主线程采用时仍为当前轮？}
+    Version -->|已换轮或退出| Ignore[丢弃旧预测]
+    Version -->|是| Price[按 P 冻结 N，预测缺失仅走常规回退]
     Price --> Old{同格式已有梯度？}
     Old -->|就绪| Stock[保留原加载键供展示]
     Old -->|在途| Wait[只记录最新需求，等待原请求终态]
@@ -64,9 +66,12 @@ flowchart TD
     Reserve -->|否| Reject
     Reserve -->|是| Show[绑定展示决策与实际库存来源并调用一次 Show]
     Show -->|激励奖励| Reward[沿用原版位和奖励用途发奖一次]
-    Show -->|可归属收益| Income[按原会话计收，允许关闭后到达]
+    Show -->|首笔有效收益| Amount[保留原始金额和到账时间]
+    Show -->|确认展示| Display[记录展示序号]
+    Amount & Display -->|两项到齐| Income[按原展示及库存计收一次]
     Show -->|正常关闭| Close[释放占用并推进决策]
     Show -->|展示失败或调用异常| Fail[释放占用，常规补货或结束上探]
+    Close & Fail -->|未确认展示| Drop[清除暂存金额与待匹配记录]
     Close --> End[通知游戏结束]
     Fail --> End
     Reject --> End
@@ -78,10 +83,10 @@ flowchart TD
 | --- | --- |
 | 申请展示 | 冻结本次 `AdShowContext`，防止重入，再由 [Inventory](Inventory.md) 复核就绪状态。无库存记录 `is_ready=0`，取得库存则绑定真实 `LoadId` 供失败或迟到收益使用 |
 | 调用平台 | 先固定 `ShowId`、当前目标和实际库存来源，再调用 `Show`。同步回调也能找到原会话 |
-| 确认展示 | `ShowSucceeded` 才表示平台确认展示；`ShowSubmitted` 只表示即将调用平台 |
-| 奖励与关闭 | 首次有效奖励交给游戏。关闭不是奖励，也不证明已收到收益 |
+| 确认展示 | `ShowSubmitted` 表示即将调用平台，`ShowSucceeded` 记录平台确认展示 |
+| 奖励与关闭 | 激励会话结束前收到首次有效奖励时发奖一次。首次结束单独通知游戏一次 |
 | 展示失败 | 同一机会只提交一次。常规轮恢复当前需求，跨轮库存失败时按新目标补货。上探轮结束并恢复常规需求 |
-| 收益 | 与关闭分开处理。能定位原会话才归属，否则单列 `RevenueUnmatched` |
+| 收益 | 首笔有效收入先到时暂存，确认展示后结算。已确认后关闭或失败仍保留迟到收益入口。无法定位原会话时单列 `RevenueUnmatched` |
 
 `AdPreloadFlow` 按已采用的决策 ID 判断首次进入选库存的请求。无库存也算首次，启动中、格式停用和全屏忙在这一步之前结束。`AdReservation` 把已有复核结果交给 `AdShowOpportunity`，未检查的单元保留未知。`Finish` 只接受第一个终态，先释放库存和全屏展示权，再通知游戏。这样游戏在 `onClose` 内发起新请求时，原会话的重复回调不会释放新会话。
 
