@@ -30,6 +30,8 @@ npx --yes pyright --pythonpath $python @sources
 
 运行 `python -m Training.Ecpm.Evaluate --run-id ecpm-v1` 比较候选，按美国插屏两种验证 MAE 的等权平均选型。运行 `python -m Training.Ecpm.Train --run-id ecpm-v1 --final` 在开发集重新拟合，再用 `python -m Training.Ecpm.Evaluate --run-id ecpm-v1 --test` 检查留出结果。报告保存在 `Reports/Ecpm/<run_id>/`。
 
+有已结算历史时使用预测值，最新展示待结算、模型缺失或输出异常时回退到最近同格式实收价。无已结算历史时使用 Base，预测值留空。真实零价保留。历史展示表只能通过模拟用例验证待结算分支。[回退规则](Ecpm/Train/targets.py)
+
 ## 从 BigQuery 读取 SDK 决策
 
 在 Firebase 项目中把 Google Analytics 关联到 BigQuery，确认所选导出包含七个广告点位。SDK 默认自动发送，设备上的统计 JSON 和调试 JSONL 留在本地。使用下方[环境与凭据](#单日运行)，在仓库根目录运行命令。
