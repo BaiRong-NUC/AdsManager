@@ -52,12 +52,16 @@ flowchart LR
     Reader -->|GZip 解压| Check{ECPM v1 和结构有效？}
     Check -->|是| Local[EcpmModel · 只读参数]
     Check -->|否| Failed[模型不可用]
-    Local -->|逐树按最低位优先取叶| Score[双精度累加、缩放和偏置]
+    Local -->|输入名称和列序| Bind[EcpmPredictor · 初始化绑定]
+    Frozen[同格式 19 项冻结输入] -->|逐轮读取入选的 9 项| Bind
+    Bind -->|类别原文和单精度数值| Score[逐树取叶、双精度累加、缩放和偏置]
 ```
 
 [内置资源](../../SDK/Runtime/Decision/Model/Resources/AdsManager/model.bytes) 来自 `ecpm-v1`。Unity 由 `Resources.Load<TextAsset>("AdsManager/model")` 读取，离线构建嵌入同一份文件。读取器检查压缩长度、文件头、版本、数值、索引、树深和尾部。移动端单次解压上限为 16 MiB，用于限制损坏长度造成的内存分配。[二进制格式](../../Training/README.md#8-导出和反读验证)
 
 [对称树计算](../../SDK/Runtime/Decision/Model/EcpmModel.cs) 逐层比较类别或单精度数值。数值严格大于阈值走右支，缺失走文件记录的方向。每棵树的第一层对应叶下标最低位。所有树按训练顺序累加，最后乘以缩放并加偏置。
+
+[EcpmPredictor](../../SDK/Runtime/Decision/Model/EcpmPredictor.cs) 在初始化时按文件列名绑定读取方法。`ecpm-v1` 使用国家、格式、最近三次实收价、近 3 次和近 10 次均价、近 10 次总体标准差、已结算笔数。每次计算使用独立的栈内数值区，缺失价格按 NaN 进入对应分支。19 项候选输入仍完整保留在预测前快照。
 
 ## 固定数据 · 5 项
 

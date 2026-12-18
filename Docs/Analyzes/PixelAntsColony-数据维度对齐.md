@@ -2,7 +2,7 @@
 
 **SDK 提供 19 项候选输入。** 游戏通过 `AdsConfig.ModelContext` 提供 8 项，Flow 提供格式，SDK 从同格式历史计算 10 项。训练端从 BigQuery 按 `decision_id` 关联两个点位，`ls_ad_decision` 提供 `decision_country` 和 `ad_format`，`ls_ad_snapshot` 提供其余 17 个同名字段。调试时用本地 `DecisionSelected.Data.PredictionInput.ModelInput` 核对。[上报点位与本地存档](广告埋点对接.md) · [训练字段配置](../../Training/Config/features.yaml)
 
-[首版离线模型](../../Training/README.md#本次结果) 选用其中 9 项，包含国家、广告格式、最近三次价格、近 3 次均价、近 10 次均价及总体标准差、已结算笔数。所有地区共同拟合，同格式历史分别计算。
+[首版离线模型](../../Training/README.md#本次结果) 选用其中 9 项，包含国家、广告格式、最近三次价格、近 3 次均价、近 10 次均价及总体标准差、已结算笔数。所有地区共同拟合，同格式历史分别计算。[SDK 特征绑定](../../SDK/Runtime/Decision/Model/EcpmPredictor.cs) 按文件列序读取，类别分别使用地区代码和 `INTER` / `REWARDED`，数值缺失保留独立方向。
 
 ## 固定数据（5 项）
 
