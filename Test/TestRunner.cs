@@ -46,6 +46,11 @@ namespace LSFramework.Ads.Tests
             Run("连续失败与展示失败", AdProtocolTest.Failures);
             Run("竞价响应分片", AdProtocolTest.Encode);
 
+            // 使用本地接收器验证扩展协议, 包含国家输入、跨轮兜底和未就绪时的旧版兼容行为.
+            Run("多国选档摘要", AdProtocolTest.StrategyDecisions);
+            Run("跨轮兜底机会", AdProtocolTest.FallbackOpportunity);
+            Run("拦截和展示失败", AdProtocolTest.OpportunityFailures);
+
             // 验证本地统计与事件明细独立, 存储不可用时不丢失内存计数.
             Run("展示序列与跨日", AdStatisticsTest.LoadAndDisplay);
             Run("统计恢复与异常隔离", AdStatisticsTest.Persistence);

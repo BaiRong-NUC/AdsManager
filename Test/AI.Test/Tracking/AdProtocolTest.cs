@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using LSFramework.Ads.Decision.Data;
 using LSFramework.Ads.Tracking.Firebase;
 using LSFramework.Ads.Flow;
 using LSFramework.Ads.Tests.AI.Test.Flow;
@@ -30,6 +31,225 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
             TestAssert.That(names.Count == 8 && names.Count(name => name == "ls_ad_show") == 2 &&
                 names.ToHashSet().SetEquals(["ls_ad_request", "ls_ad_load", "ls_ad_show", "ls_fail_display", "ad_impression"]),
                 "远程事件集合或激励展示次数错误.");
+        }
+
+        /// <summary>在相同的单元配置下组合三种国家输入与两种广告格式, 校验决策协议全字段和缺失值.</summary>
+        internal static void StrategyDecisions()
+        {
+            foreach (var format in new[] { AdFormat.INTER, AdFormat.REWARDED })
+            {
+                foreach (var country in new[] { "US", "JP", null })
+                {
+                    // 最近三笔价格从 8 降至 5.6, 常规为 P5, 按判定价 7 选择 P15.
+                    var rows = new List<(string Name, IReadOnlyDictionary<string, object> Data)>();
+                    var tracker = new AdTracker(new FirebaseStrategyEventSink((name, row) => rows.Add((name, row))));
+                    var data = new AdEventData
+                    {
+                        DecisionId = tracker.NewDecisionId(),
+                        TargetTier = (AdTier)3,
+                        PredictedEcpm = 5.6,
+                        SelectionReason = "PriceDecay",
+                        DecisionSummary = new AdDecisionSummary
+                        {
+                            DecisionTimeMs = 1700000000000L,
+                            DecisionCountry = country,
+                            PolicyVersion = "v1",
+                            ConfigVersion = "units-2",
+                            IsProbe = true,
+                            ReferenceEcpm = 5.6,
+                            NormalTier = (AdTier)2,
+                            ProbeMultiplier = 1.25,
+                            ProbeEcpm = 7,
+                            ProbeTier = (AdTier)3,
+                            SecondEcpm = 6.5,
+                            ThirdEcpm = 8,
+                            WindowMs = 600000,
+                            DecayRate = 0.3,
+                            DeclineCount = 2,
+                            BaseReady = true,
+                            ProbeCount24H = 1,
+                            SecondsSinceProbe = 1900,
+                            NormalShowsSinceProbe = 3,
+                            LastProbeResult = "Fallback"
+                        }
+                    };
+
+                    // 同一轮先采用目标再收到库存结果, 只能投递一条决策. 价格、档号和布尔值分别核对类型.
+                    tracker.Track(AdEventType.DecisionSelected, format, data);
+                    tracker.Track(AdEventType.DecisionResolved, format, data);
+                    var decision = rows.Single();
+                    var row = decision.Data;
+                    TestAssert.That(decision.Name == "ls_ad_decision" && row.Count == 24
+                        && Equals(row["decision_country"], country ?? "UNKNOWN") && Equals(row["ad_format"], format.ToString())
+                        && Equals(row["decision_id"], data.DecisionId) && Equals(row["decision_time_ms"], 1700000000000L)
+                        && Equals(row["policy_version"], "v1") && Equals(row["config_version"], "units-2"),
+                        "决策事件重复、国家或版本错误.");
+                    TestAssert.That(Equals(row["selection_reason"], "PriceDecay") && Equals(row["is_probe"], 1L)
+                        && Equals(row["reference_ecpm"], 5.6) && Equals(row["probe_ecpm"], 7d)
+                        && Equals(row["normal_tier"], 2L) && Equals(row["target_tier"], 3L)
+                        && Equals(row["probe_tier"], 3L) && Equals(row["probe_multiplier"], 1.25),
+                        "常规档、候选档、采用档或两种价格混用.");
+                    TestAssert.That(Equals(row["ecpm_lag_2"], 6.5) && Equals(row["ecpm_lag_3"], 8d)
+                        && Equals(row["window_ms"], 600000L) && Equals(row["decay_rate"], 0.3)
+                        && Equals(row["decline_count"], 2L) && Equals(row["base_ready"], 1L)
+                        && Equals(row["probe_count_24h"], 1L) && Equals(row["seconds_since_probe"], 1900L)
+                        && Equals(row["normal_shows_since_probe"], 3L) && Equals(row["last_probe_result"], "Fallback"),
+                        "决策时的展示与上探历史丢失.");
+                }
+            }
+
+            // 冷启动没有可用历史, 无穷值和过长字符串也只省略对应字段, 保留合法零值.
+            var cold = new List<IReadOnlyDictionary<string, object>>();
+            var stream = new AdTracker(new FirebaseStrategyEventSink((_, row) => cold.Add(row)));
+            stream.Track(AdEventType.DecisionSelected, AdFormat.INTER, new AdEventData
+            {
+                DecisionId = stream.NewDecisionId(),
+                TargetTier = AdTier.Base,
+                SelectionReason = "NoHistory",
+                DecisionSummary = new AdDecisionSummary
+                {
+                    DecisionTimeMs = 1700000000100L,
+                    DecisionCountry = " ",
+                    ProbeCount24H = 0,
+                    ProbeEcpm = double.PositiveInfinity,
+                    LastProbeResult = new string('x', 101)
+                }
+            });
+            var first = cold.Single();
+            TestAssert.That(Equals(first["decision_country"], "UNKNOWN") && Equals(first["probe_count_24h"], 0L)
+                && Equals(first["is_probe"], 0L) && !first.ContainsKey("base_ready") && !first.ContainsKey("reference_ecpm")
+                && !first.ContainsKey("probe_ecpm") && !first.ContainsKey("last_probe_result"),
+                "未知、非法字段或首次上探前的真实零值处理错误.");
+        }
+
+        /// <summary>验证上探失败后复用上一轮基准, 按机会串联展示、迟到收益和当前决策.</summary>
+        internal static void FallbackOpportunity()
+        {
+            foreach (var format in new[] { AdFormat.INTER, AdFormat.REWARDED })
+            {
+                // 同时注册默认和扩展接收器. 基准来自旧决策, 当前目标加载失败后复用旧库存.
+                var rows = new List<(string Name, IReadOnlyDictionary<string, object> Data)>();
+                var tracker = new AdTracker(
+                    FirebaseEventSink.CreateMax((name, row) => rows.Add((name, row))),
+                    new FirebaseStrategyEventSink((name, row) => rows.Add((name, row))));
+                var previous = tracker.NewDecisionId();
+                var baseline = tracker.NewLoadId();
+                var current = tracker.NewDecisionId();
+                var failed = tracker.NewLoadId();
+                var request = new AdEventData
+                {
+                    LoadDecisionId = current,
+                    LoadId = failed,
+                    AdUnitId = "P15",
+                    ActualTier = (AdTier)3,
+                    LoadReason = AdLoadReason.Closed,
+                    PredictedEcpm = 5.6
+                };
+                tracker.Track(AdEventType.LoadRequested, format, request);
+                request.LoadDurationMs = 87;
+                tracker.Track(AdEventType.LoadFailed, format, request);
+
+                // 业务先提出请求, 然后占用旧库存. 在请求阶段还没有任何可关联的加载结果.
+                var show = new AdEventData
+                {
+                    DecisionId = current,
+                    ShowId = tracker.NewShowId(),
+                    TargetTier = (AdTier)3,
+                    Placement = "GameWin",
+                    ShowContext = new AdShowContext { LevelId = "07", UnitId = "game", Flag = "daily", RewardType = "magic" }
+                };
+                tracker.Track(AdEventType.ShowRequested, format, show);
+                show.LoadId = baseline;
+                show.LoadDecisionId = previous;
+                show.AdUnitId = "base";
+                show.IsFirstOpportunity = true;
+                show.TargetReady = false;
+                show.BaseReady = true;
+                show.ActualTier = AdTier.Base;
+                show.IsFallback = true;
+                show.FallbackReason = "LoadFailed";
+                tracker.Track(AdEventType.ShowSubmitted, format, show);
+                show.ShowWaitMs = 12;
+                tracker.Track(AdEventType.ShowSucceeded, format, show);
+                tracker.Track(AdEventType.ShowClosed, format, show);
+
+                // 收益在关闭后到达, 未匹配的另一条回调和两套接收器都不能重复计收.
+                show.RevenueUsd = 0.0052;
+                show.RevenueId = tracker.NewRevenueId();
+                tracker.Track(AdEventType.RevenuePaid, format, show);
+                tracker.Track(AdEventType.RevenueUnmatched, format, show);
+                var states = rows.Where(row => row.Name == "ls_ad_opportunity").Select(row => row.Data).ToArray();
+                TestAssert.That(states.Select(row => (string)row["show_status"]).SequenceEqual(["requested", "submitted", "displayed", "closed"])
+                    && states.Select(row => row["event_id"]).Distinct().Count() == 4
+                    && states.All(row => Equals(row["show_id"], show.ShowId) && Equals(row["decision_id"], current)
+                        && Equals(row["ad_format"], format.ToString()) && row["status_time_ms"] is long && row.Count <= 25),
+                    "展示阶段顺序、事件去重键或机会关联错误.");
+                TestAssert.That(!states[0].ContainsKey("ad_unique_id") && states.Skip(1).All(row =>
+                    Equals(row["load_decision_id"], previous) && Equals(row["ad_unique_id"], baseline)
+                    && Equals(row["actual_tier"], 1L) && Equals(row["target_tier"], 3L)
+                    && Equals(row["is_first_opportunity"], 1L) && Equals(row["target_ready"], 0L)
+                    && Equals(row["base_ready"], 1L) && Equals(row["is_fallback"], 1L)
+                    && Equals(row["fallback_reason"], "LoadFailed")) && Equals(states[2]["show_wait_ms"], 12L)
+                    && !states[3].ContainsKey("show_wait_ms"), "跨轮兜底丢失库存来源或重复记录等待时间.");
+
+                // 上探请求使用原预测价格, 最终收益则只对应实际展示的基准库存.
+                var paid = rows.Single(row => row.Name == "ad_impression").Data;
+                TestAssert.That(Equals(rows[0].Data["predicted_value"], 5.6) && Equals(rows[1].Data["load_duration_ms"], 87L)
+                    && Equals(paid["value"], 0.0052) && Equals(paid["ad_unique_id"], baseline)
+                    && Equals(paid["show_id"], show.ShowId) && Equals(paid["decision_id"], current)
+                    && Equals(paid["revenue_id"], show.RevenueId) && Equals(paid["flag"], "daily")
+                    && paid.ContainsKey("reward_type") == (format == AdFormat.REWARDED), "实际库存收入或激励用途归属错误.");
+            }
+        }
+
+        /// <summary>核对无库存、全屏忙、格式停用和提交后失败的不同上报时机.</summary>
+        internal static void OpportunityFailures()
+        {
+            foreach (var format in new[] { AdFormat.INTER, AdFormat.REWARDED })
+            {
+                // 每个拦截都有新机会, 只有无库存会额外映射到数据组失败事件.
+                var rows = new List<(string Name, IReadOnlyDictionary<string, object> Data)>();
+                var tracker = new AdTracker(
+                    FirebaseEventSink.CreateMax((name, row) => rows.Add((name, row))),
+                    new FirebaseStrategyEventSink((name, row) => rows.Add((name, row))));
+                foreach (var reason in Enum.GetValues<AdRejectReason>())
+                {
+                    var rejected = new AdEventData { ShowId = tracker.NewShowId(), Placement = "GameWin" };
+                    tracker.Track(AdEventType.ShowRequested, format, rejected);
+                    rejected.RejectReason = reason;
+                    rejected.ShowWaitMs = 0;
+                    tracker.Track(AdEventType.ShowRejected, format, rejected);
+                    var status = rows.Last().Data;
+                    TestAssert.That(Equals(status["show_status"], "rejected") && Equals(status["reject_reason"], reason.ToString())
+                        && Equals(status["show_wait_ms"], 0L) && !status.ContainsKey("decision_id")
+                        && !status.ContainsKey("ad_unique_id") && !status.ContainsKey("is_first_opportunity"),
+                        "拦截阶段伪造了库存或决策标识.");
+                }
+
+                // 先检查旧版展示请求次数, 避免下一次真实提交混入未就绪统计.
+                var legacy = rows.Where(row => row.Name == "ls_ad_show").Select(row => row.Data).ToArray();
+                TestAssert.That(legacy.Length == (format == AdFormat.REWARDED ? 1 : 0)
+                    && legacy.All(row => row.Count == 3 && Equals(row["is_ready"], 0L))
+                    && rows.Count(row => row.Name == "ls_fail_display") == 1, "旧版未就绪口径变化.");
+
+                // 实际提交后平台拒绝展示. 两个点位共用机会 ID, 只有扩展状态报告等待耗时.
+                var failed = new AdEventData
+                {
+                    ShowId = tracker.NewShowId(),
+                    Placement = "GameWin",
+                    LoadId = tracker.NewLoadId(),
+                    IsFallback = false
+                };
+                tracker.Track(AdEventType.ShowSubmitted, format, failed);
+                failed.ShowWaitMs = 23;
+                tracker.Track(AdEventType.ShowFailed, format, failed);
+                var failure = rows.Last(row => row.Name == "ls_fail_display").Data;
+                var last = rows.Last().Data;
+                TestAssert.That(Equals(failure["show_id"], last["show_id"]) && Equals(failure["is_ready"], 1L)
+                    && Equals(last["show_status"], "failed") && Equals(last["ad_unique_id"], failed.LoadId)
+                    && Equals(last["show_wait_ms"], 23L) && !last.ContainsKey("reject_reason")
+                    && !last.ContainsKey("fallback_reason"), "已提交展示失败的关联或等待时间错误.");
+            }
         }
 
         /// <summary>用内存出口验证四点位共用投递方法, 只对已归属收益计收一次.</summary>
@@ -213,13 +433,28 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
             TestAssert.That(!rows[0].ContainsKey("network_response_count") && Equals(rows[1]["network_response_count"], 0L)
                 && Equals(rows[2]["network_responses"], "02:2:120:-5001|04:1:230:|05:0::|00:9::"), "响应缺失或编码错误.");
 
-            // 超过八片时保留总数, 每片仍可独立解码.
+            // 失败字段全部出现时再填满八片, 检查加入整次加载耗时之后的参数上限.
+            data.LoadDurationMs = 250;
+            data.ConsecutiveFailures = 1;
+            data.ErrorCode = -5001;
+            data.ErrorMessage = "All attempted networks failed";
             data.Responses = Enumerable.Repeat(failed, 100).ToArray();
             tracker.Track(AdEventType.LoadFailed, AdFormat.INTER, data);
             var parts = rows[3].Where(pair => pair.Key.StartsWith("network_responses", StringComparison.Ordinal)).ToArray();
-            TestAssert.That(rows[3].Count <= 25 && Equals(rows[3]["network_response_count"], 100L)
+            TestAssert.That(rows[3].Count == 19 && Equals(rows[3]["load_duration_ms"], 250L)
+                && Equals(rows[3]["network_response_count"], 100L)
                 && Equals(rows[3]["network_response_truncated"], 1L) && parts.Length == 8 && parts.All(pair =>
-                    pair.Value is string text && text.Length <= 100 && text.Split('|').All(record => record == "02:2:120:-5001")), "响应截断错误.");
+                    pair.Value is string { Length: <= 100 } text && text.Split('|').All(record => record == "02:2:120:-5001")),
+                "失败响应的分片、耗时或截断字段错误.");
+
+            // 下一次成功加载更换 ID, 允许返回真实零估值, 验证失败字段不会混入成功事件.
+            data.LoadId = tracker.NewLoadId();
+            data.Network = "Meta";
+            data.ValueUsd = 0;
+            tracker.Track(AdEventType.LoadSucceeded, AdFormat.INTER, data);
+            TestAssert.That(rows[4].Count == 18 && Equals(rows[4]["value"], 0d) && Equals(rows[4]["load_duration_ms"], 250L)
+                && rows[4].ContainsKey("network_responses_8") && !rows[4].ContainsKey("retry_times")
+                && !rows[4].ContainsKey("message") && !rows[4].ContainsKey("code"), "成功分片携带了失败字段或丢失零估值.");
         }
     }
 }
