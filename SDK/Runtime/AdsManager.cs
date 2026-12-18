@@ -98,13 +98,8 @@ namespace LSFramework.Ads
                 return false;
             }
 #else
-            // 独立 .NET 测试进程使用可单步推进的模拟平台.
-            var platform = new SimulatedAdPlatform(context, CancellationToken.None);
-            var flow = new AdFlow(flowConfig, platform, platform, platform.IsReady, config.Model, tracker: tracker);
-
-            // 先绑定模拟平台的成功事件再发起首轮预加载, 即使同步回调也能找到本轮流程.
-            platform.AdLoaded += flow.OnAdLoaded;
-            StartFlow(flow);
+            // 离线平台及其生命周期放在 Test/Simulated, 仍复用同一个公开初始化与备货入口.
+            StartFlow(SimulatedAdPlatform.CreateFlow(context, flowConfig, config.Model, tracker));
             return true;
 #endif
         }
@@ -113,6 +108,19 @@ namespace LSFramework.Ads
         private static bool HasStarted => _platform != null;
 #else
         private static bool HasStarted => _flow != null;
+
+        /// <summary>模拟退出运行, 先取消在途需求再释放本地接收器, 供下次离线初始化恢复.</summary>
+        internal static void StopSimulation()
+        {
+            _flow?.Dispose();
+            _flow = null;
+            _statistics?.Dispose();
+            _statistics = null;
+            _local?.Dispose();
+            _local = null;
+            _gameContext = null;
+            SimulatedAdPlatform.FlowFactory = null;
+        }
 #endif
 
         /// <summary>SDK 就绪后开放业务入口, 分别启动两种格式的首轮加载.</summary>

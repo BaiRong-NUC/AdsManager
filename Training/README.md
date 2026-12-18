@@ -32,7 +32,7 @@ python Training/Dataset/decisions.py --start 20261213 --end 20261214 --through 2
 | `opportunities[]` | 展示决策下每个 `show_id` 一项。`stages` 按 `event_id` 去重排序，`failure` 是可选的展示失败，`inventory_load` 通过实际加载 ID 追溯，`load_decision_id` 保留原发单决策 |
 | `opportunities[].revenues[]` | `ad_impression` 按 `revenue_id` 去重，仅保留有效美元实收。空数组代表窗口内未观察到可归属收入，实收为零则有一条 `value=0` 记录 |
 
-本阶段输出关联明细。收益观察窗口、标签与模型训练见[任务 14–17](../Docs/Analyzes/插屏主动上探V1任务表.md)。以下命令用于历史单次展示的 `target_ecpm` 分析。
+本阶段输出关联明细。上探实发需同时满足 `summary.is_probe=1` 和同决策的 `loads[].request.actual_tier=summary.probe_tier`，用该请求的 `request_time_ms` 定位有效窗口。`ProbeRecovery` 表示恢复常规需求，保留其独立的决策键。收益观察窗口、标签与模型训练见[任务 14–17](../Docs/Analyzes/插屏主动上探V1任务表.md)。以下命令用于历史单次展示的 `target_ecpm` 分析。
 
 ## 30 天对照
 

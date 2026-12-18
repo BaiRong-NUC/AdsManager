@@ -10,7 +10,7 @@ namespace LSFramework.Ads
     /// <summary>游戏在启动时提供的分格式广告配置.</summary>
     public sealed class AdsConfig
     {
-        public AdTierModel Model { get; set; } // 启动前注入的价格预测函数, 缺省时只用基准.
+        public AdTierModel Model { get; set; } // 常规价格预测入口, 实验范围内缺省时可用刚关闭展示的实收选档.
         public Func<AdModelContext> ModelContext { get; set; } // 每次预测前读取游戏与设备数据.
         public bool LowerOnLoadFailure { get; set; } = true; // 目标加载失败后逐档回落, 基准继续退避.
         public string[] RewardedIds { get; set; } // 激励单元, 首项是基准.

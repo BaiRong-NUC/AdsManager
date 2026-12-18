@@ -43,6 +43,15 @@ AdsManager.TryShowInterstitial("GameWin");
 
 在参与首测的游戏版本中，给 `config.ModelContext` 绑定游戏现有的输入读取方法，初始化前调用 `config.UseUsInterstitialExperiment()`。该方法在 Android 装入 [Base 和十档插屏 ID、九个分界](../Docs/Analyzes/AppLovin-MAX-广告变现策略总结.md#美国插屏单元表)，并按已提供的档位顺序为 `US` 开启插屏上探。价格 `7` 落在 `[6.856, 10.1298)`，对应 P15 单元 `7d4c0e226ab22057`。
 
+```csharp
+// 在首测版本的现有初始化代码中加入预设调用. ReadAdModelContext 由游戏提供, 返回本轮真实国家等特征.
+config.ModelContext = ReadAdModelContext;
+config.UseUsInterstitialExperiment();
+AdsManager.Init(config);
+```
+
+预设按提供的 P5 至 P95 顺序确认美国梯度递增。启用前请核对 MAX 后台这十个 ID 的实际底价次序。其他地区沿用常规选档。运行中设置 `config.InterstitialProbe.Enabled = false` 后，下一次备货、回前台或展示时结束未消费的上探，已提交的会话继续结算。
+
 `InterstitialProbe.Enabled` 与 `RewardedProbe.Enabled` 默认分别关闭。自定义梯度时，给对应格式的 `ConfirmAscendingFloors` 绑定本地判断，输入为本轮规范化地区，只有该地区参加实验且这套梯度的实际底价严格递增时才返回 `true`。激励使用自己的 `RewardedIds` 和 `RewardedBoundaries`。配置缺失、地区未知或确认异常时走常规路径。
 
 上探依赖 `Tracking.LocalStatistics` 的同格式展示和结算记录。首轮常规备货。正常关闭后，若三次已结算普通展示在 30 分钟内连续下降至少 20%，用末价 × 1.25 查表，最多升一档。要求基准已就绪、两档都可新发请求、距上次发单至少 30 分钟、上轮结束后有三次普通展示，滚动 24 小时最多三次。

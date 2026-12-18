@@ -47,9 +47,12 @@ class DecisionDetailsTests(unittest.TestCase):
             event('ls_ad_decision', decision_id='run-D1', ad_format='INTER', decision_country='US'),
             event('ls_ad_request', decision_id='run-D1', ad_format='INTER', ad_unique_id='run-L1', actual_tier=1),
             event('ls_ad_load', ad_format='INTER', ad_unique_id='run-L1', success=1, value=0.06),
-            event('ls_ad_decision', **self.current, decision_country='JP', target_tier=3, ecpm_lag_2=12.),
+            event('ls_ad_decision', **self.current, decision_country='JP', target_tier=3, ecpm_lag_2=12.,
+                  selection_reason='PriceDecay', is_probe=1, reference_ecpm=5.6, normal_tier=2,
+                  probe_multiplier=1.25, probe_ecpm=7., probe_tier=3, probe_count_24h=0),
             event('ls_ad_snapshot', **self.snapshot),
-            event('ls_ad_request', **self.current, ad_unique_id='run-L2', actual_tier=3, predicted_value=5.6),
+            event('ls_ad_request', **self.current, ad_unique_id='run-L2', actual_tier=3, predicted_value=5.6,
+                  request_time_ms=1700000000100, load_reason='Closed'),
             event('ls_ad_load', ad_format='INTER', ad_unique_id='run-L2', success=0, code=204),
             event('ls_ad_opportunity', **self.current, show_id='run-S1', event_id='run-E8', show_status='rejected'),
             event('ls_fail_display', **self.current, show_id='run-S1', is_ready=0),
@@ -195,6 +198,13 @@ class DecisionDetailsTests(unittest.TestCase):
             self.assertIsNone(first['snapshot'])
             self.assertEqual(second['snapshot']['features']['ecpm_lag_1'], 0.)
             self.assertEqual(second['opportunities'][1]['revenues'][0]['value'], 0.0052)
+
+            # 实际上探以独立发单和 T0 为准. 提档判定价、原参考价及实际档位在落盘后仍能分别识别.
+            summary = second['summary']
+            request = second['loads'][0]['request']
+            self.assertEqual((summary['selection_reason'], summary['is_probe'], summary['probe_count_24h']), ('PriceDecay', 1, 0))
+            self.assertEqual((summary['normal_tier'], summary['probe_tier'], request['actual_tier']), (2, 3, 3))
+            self.assertEqual((summary['probe_ecpm'], request['predicted_value'], request['request_time_ms']), (7., 5.6, 1700000000100))
 
             # 新一批返回空结果, 上一次已验证的样本仍然可读.
             job.result.return_value = Results()

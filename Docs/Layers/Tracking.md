@@ -140,6 +140,8 @@ flowchart TD
 
 `is_probe=1` 表示已选中目标。统计实际发单时再匹配 `decision_id` 和 `actual_tier=probe_tier`。上探梯度的 `request_time_ms` 与本地 `Probe.Starts` 共用取得加载权时的 UTC 毫秒。基准的补货与重试独立于梯度额度。
 
+上探没有正常关闭时，下一轮恢复备货的发单原因为 `ProbeRecovery`。正常关闭后的备货记 `Closed`。最近一次真实上探的结束原因取 `last_probe_result`，只选中、未发单的动作不会覆盖它。
+
 ## 按阶段查事件
 
 | 来源 | 事件 | 读法 |

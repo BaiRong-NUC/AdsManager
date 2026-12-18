@@ -97,6 +97,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
             finally
             {
                 // 恢复测试进程原有的调度上下文, 后续用例可继续使用自己的队列.
+                AdsManager.StopSimulation();
                 SynchronizationContext.SetSynchronizationContext(original);
             }
         }

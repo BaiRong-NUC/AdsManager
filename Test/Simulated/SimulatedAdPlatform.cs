@@ -1,7 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Threading;
+using LSFramework.Ads.Decision.Model;
+using LSFramework.Ads.Flow;
 using LSFramework.Ads.Flow.Show;
+using LSFramework.Ads.Tracking;
 using LSFramework.Ads.Utils.Logging;
 using LSFramework.Ads.Platform.Contracts;
 
@@ -15,6 +18,26 @@ namespace LSFramework.Ads.Test.Simulated
         private readonly SynchronizationContext _context; // 可单步执行的测试队列.
         private readonly CancellationToken _exitToken; // 测试结束后停止回调.
         private readonly HashSet<(AdFormat, string)> _ready = new HashSet<(AdFormat, string)>(); // 已备货的模拟单元.
+        internal static Func<AdFlowConfig, AdTierModel, AdTracker, AdFlow> FlowFactory { get; set; } // 可选的模拟平台和调度器绑定方法.
+
+        /// <summary>复用游戏配置和真实采集器, 仅替换平台和主线程调度.</summary>
+        /// <param name="context">模拟游戏主线程.</param>
+        /// <param name="config">已解析的双格式配置.</param>
+        /// <param name="model">游戏传入的常规预测入口.</param>
+        /// <param name="tracker">本次初始化创建的接收器集合.</param>
+        /// <returns>尚未执行首次备货的实际广告流程.</returns>
+        internal static AdFlow CreateFlow(SynchronizationContext context, AdFlowConfig config, AdTierModel model, AdTracker tracker)
+        {
+            // 验证失败、迟到或定时回调时由场景注入模拟平台.
+            if (FlowFactory != null)
+                return FlowFactory(config, model, tracker);
+
+            // 默认模拟器沿用主线程单步投递, 在首次加载之前绑定成功回调.
+            var platform = new SimulatedAdPlatform(context, CancellationToken.None);
+            var flow = new AdFlow(config, platform, platform, platform.IsReady, model, tracker: tracker);
+            platform.AdLoaded += flow.OnAdLoaded;
+            return flow;
+        }
 
         /// <summary>模拟加载完成, 按发起加载时的格式和单元 ID 通知库存.</summary>
         public event Action<AdFormat, string> AdLoaded;

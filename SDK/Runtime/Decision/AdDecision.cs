@@ -50,7 +50,7 @@ namespace LSFramework.Ads.Decision
             this._checkStock = checkStock;
         }
 
-        /// <summary>首轮或正常关闭后重新取值, 不等待上轮库存结果.</summary>
+        /// <summary>启动、正常关闭或结束未消费的上探时重新取值, 不等待上轮库存结果.</summary>
         /// <param name="closedShowId">刚确认且正常关闭的展示标识, 其他入口不允许触发上探.</param>
         internal void Advance(string closedShowId = null)
         {
@@ -92,6 +92,10 @@ namespace LSFramework.Ads.Decision
             statistics = this._statistics?.Read(format);
             if (statistics != null && statistics.Format != format)
                 throw new InvalidOperationException("统计格式与请求不一致.");
+
+            // 上探结束后的恢复决策也要携带上一轮结果, 让失败或到期能够与下一轮常规请求对照.
+            if (summary != null && statistics?.Probe.LastStart != null)
+                statistics.Probe.Describe(statistics.CapturedUtcMs, summary);
 
             // 快照仅记录实际用于选档的输入, 异步等待期间不重算价格和展示序列.
             var input = new AdTierModelInput(format, context, statistics);
@@ -192,7 +196,16 @@ namespace LSFramework.Ads.Decision
 
             // 跳过推理或取值失败时仍可记录候选, 只有真正交给模型的输入才会出现在明细中.
             if (input == null && version == this._version)
+            {
                 before = this._events?.Snapshot(format);
+                // 无模型的恢复轮也能读取已登记结果, 保持实际模型输入为空.
+                if (summary != null && this._statistics is IAdProbeLedger && reason == "NoModel")
+                {
+                    var history = this._statistics.Read(format);
+                    if (history.Probe.LastStart.HasValue)
+                        history.Probe.Describe(history.CapturedUtcMs, summary);
+                }
+            }
 
             // 异步等待或明细回调期间可能已用基准完成展示或已退出, 不发布过期结果.
             if (version != this._version)

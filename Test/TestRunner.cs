@@ -133,6 +133,11 @@ namespace LSFramework.Ads.Tests
 
             // 从游戏公开入口逐步推进模拟平台, 核对未就绪点击和奖励前后的结束通知.
             Run("Unity 接入", UnityAdsManagerTest.ReviveOnMainThread);
+            Run("公开入口美国插屏冷启动上探", AdProbeEntryTest.UsColdStart);
+            Run("公开入口双格式互斥与独立开关", AdProbeEntryTest.DualFormat);
+            Run("公开入口切换地区与重启冷却", AdProbeEntryTest.RegionAndRestart);
+            Run("公开入口单激励到期与失败恢复", AdProbeEntryTest.RewardedOnly);
+            Run("公开入口停用上探与手动恢复", AdProbeEntryTest.ManualRecovery);
         }
 
         /// <summary>执行一个用例, 成功后记录用例名称.</summary>

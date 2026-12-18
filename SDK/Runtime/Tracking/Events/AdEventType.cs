@@ -31,7 +31,8 @@ namespace LSFramework.Ads.Tracking.Events
         Expired, // 库存过期后补货.
         DisplayFailed, // 展示失败后补货.
         Retry, // 加载失败后重试.
-        LowerTier // 当前预测轮次尝试更低的价格梯度.
+        LowerTier, // 当前预测轮次尝试更低的价格梯度.
+        ProbeRecovery // 未正常关闭的上探结束后恢复常规需求.
     }
 
     /// <summary>展示请求未提交平台的原因.</summary>

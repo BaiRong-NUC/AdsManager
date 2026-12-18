@@ -26,17 +26,18 @@ flowchart TD
     Commit -->|否| Normal
     Commit -->|是| Load[向平台发一次 H，登记 T0]
     Load --> Wait[等待首次进入选库存的机会]
-    Wait -->|到期或配置失效| Normal
+    Wait -->|到期或配置失效| Restore[ProbeRecovery · 恢复常规备货]
+    Restore --> Normal
     Wait -->|有效机会| Ready{H 可占用？}
     Ready -->|是| Target[绑定 H]
     Ready -->|否| Base{已有 Base 可占用？}
     Base -->|是| Fallback[绑定 Base 原始加载来源]
     Base -->|否| Empty[记录无库存，结束上探]
-    Empty --> Normal
+    Empty --> Restore
     Target --> Session[原会话独立结算]
     Fallback --> Session
     Session -->|正常关闭| Closed
-    Session -->|提交后失败| Normal
+    Session -->|提交后失败| Restore
 ```
 
 [AdProbeRound](../../SDK/Runtime/Flow/Preload/AdProbeRound.cs) 维护一个格式的一次发单及首次机会。有效期为 `[T0, T0 + 30 分钟)`。定时器、手动预加载、回前台和展示入口都会检查未消费状态。绑定机会后取消到期任务，迟到回调继续沿用原会话。配置核对使用本轮已经读取的地区。

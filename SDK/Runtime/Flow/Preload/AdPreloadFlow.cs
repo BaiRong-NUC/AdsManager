@@ -84,8 +84,9 @@ namespace LSFramework.Ads.Flow.Preload
         /// <returns>是否真实发单.</returns>
         public bool TryPreload()
         {
-            ReviewProbe();
-            return Prepare(AdLoadReason.Preload);
+            // 如果是本次手动调用发现上探失效, 由当前入口负责备货并返回真实发单结果.
+            var recovered = ReviewProbe(deferPreload: true);
+            return Prepare(recovered ? AdLoadReason.ProbeRecovery : AdLoadReason.Preload);
         }
 
         /// <summary>先保基准, 再尝试当前价格单元.</summary>
@@ -178,22 +179,27 @@ namespace LSFramework.Ads.Flow.Preload
         }
 
         /// <summary>在手动备货、回前台及选库存前检查时钟与配置, 已绑定机会继续用原来源.</summary>
-        private void ReviewProbe()
+        /// <param name="deferPreload">手动预加载入口需要自行发单并返回结果时为真.</param>
+        /// <returns>本次是否结束了未消费的上探.</returns>
+        private bool ReviewProbe(bool deferPreload = false)
         {
             var round = this._probe;
             if (round == null)
-                return;
+                return false;
             var reason = round.InvalidReason(this._events.UtcNow);
-            if (reason != null && this._probe == round)
-                ResumeNormal(reason);
+            if (reason == null || this._probe != round)
+                return false;
+            ResumeNormal(reason, deferPreload);
+            return true;
         }
 
         /// <summary>结束未正常关闭的上探, 单独恢复常规需求, 不复用上一笔关闭触发新的上探.</summary>
         /// <param name="reason">机会失败、过期或配置失效的原因.</param>
-        private void ResumeNormal(string reason)
+        /// <param name="deferPreload">是否由当前手动预加载操作接手发单.</param>
+        private void ResumeNormal(string reason, bool deferPreload = false)
         {
             FinishProbe(reason);
-            Advance(null);
+            Advance(null, AdLoadReason.ProbeRecovery, deferPreload);
         }
 
         /// <summary>清除本轮状态再调用登记入口, 避免重复结束或迟到的超时回调影响新一轮.</summary>
@@ -311,7 +317,7 @@ namespace LSFramework.Ads.Flow.Preload
             return status == AdReadiness.ReadinessError ? (bool?)null : status == AdReadiness.Ready;
         }
 
-        /// <summary>正常关闭启动下一轮, 展示失败只恢复实际消耗的单元.</summary>
+        /// <summary>正常关闭启动下一轮, 上探失败恢复常规需求, 常规失败只恢复实际消耗的单元.</summary>
         /// <param name="unit">会话刚释放的库存.</param>
         /// <param name="actual">实际占用档位.</param>
         /// <param name="closed">是否正常关闭.</param>
@@ -337,22 +343,24 @@ namespace LSFramework.Ads.Flow.Preload
                 var outcome = actual == AdTier.Base ? "Fallback" : "Displayed";
                 FinishProbe(showId == null ? "Unconfirmed" : outcome);
             }
-            Advance(showId);
+            Advance(showId, AdLoadReason.Closed);
         }
 
         /// <summary>撤销旧目标需求, 首轮恢复和正常关闭分别传入不同的触发来源.</summary>
         /// <param name="showId">本次自然关闭的已确认展示键, 其他恢复入口为空.</param>
-        private void Advance(string showId)
+        /// <param name="reason">实际触发本次备货的业务原因.</param>
+        /// <param name="deferPreload">手动入口正在等待发单时, 本方法只完成选档.</param>
+        private void Advance(string showId, AdLoadReason reason, bool deferPreload = false)
         {
             if (this._stopped)
                 return;
             // 异步等待期间先补基准, 过期的预测由决策层忽略.
-            this._ready = true;
-            this._reason = AdLoadReason.Closed;
+            this._ready = !deferPreload;
+            this._reason = reason;
             this._maintenance.SetTarget(null, null, null, null, null);
             this._decision.Advance(showId);
-            if (!Target.HasValue)
-                Prepare(AdLoadReason.Closed);
+            if (this._ready && !Target.HasValue)
+                Prepare(reason);
         }
 
         /// <summary>宿主恢复前台后复核在维护的库存.</summary>
