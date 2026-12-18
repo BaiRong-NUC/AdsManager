@@ -60,6 +60,12 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
             session.OnRevenuePaid(0.007, "Meta", "exact");
             flow.OnUnmatchedRevenue(AdFormat.INTER, "base", 0.007, "Meta", "exact");
             var paid = rows.Single(row => row.Name == "ad_impression").Data;
+            // 同一轮无库存点击和成功展示属于两次机会. 收益沿用后一次的展示标识及原决策.
+            var rejected = rows.Single(row => row.Name == "ls_fail_display").Data;
+            TestAssert.That(Equals(rejected["decision_id"], rows[0].Data["decision_id"])
+                && Equals(paid["decision_id"], rejected["decision_id"])
+                && !Equals(paid["show_id"], rejected["show_id"])
+                && paid["revenue_id"] is string, "展示失败与实际收益的决策或机会归属错误.");
             TestAssert.That(Equals(paid["value"], 0.007) && Equals(paid["currency"], "USD") && Equals(paid["ad_platform"], "AppLovin")
                 && Equals(paid["ad_unit_name"], "base") && Equals(paid["ad_format"], "INTER") && Equals(paid["ad_source"], "Meta")
                 && Equals(paid["ad_unique_id"], rows[0].Data["ad_unique_id"]) && Equals(paid["flag"], "daily")
@@ -98,6 +104,11 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
                 var requests = rows.Where(row => row.Name == "ls_ad_request").Select(row => row.Data).ToArray();
                 TestAssert.That(requests.Length == 3 && !requests[0].ContainsKey("predicted_value") &&
                     requests.Skip(1).All(row => Equals(row["predicted_value"], 7d)), "请求重复或退档预测价错误.");
+                // 高档退至下一档时, 决策仍相同, 真实加载的档位和原因必须更新.
+                TestAssert.That(requests.All(row => Equals(row["decision_id"], requests[0]["decision_id"]))
+                    && requests.All(row => row["request_time_ms"] is long and > 0 && !row.ContainsKey("parent_load_id"))
+                    && requests.Select(row => (long)row["actual_tier"]).SequenceEqual([1L, 3L, 2L])
+                    && Equals(requests[2]["load_reason"], "LowerTier"), "退档决策、发单时间或实际档位错误.");
                 foreach (var request in requests)
                 {
                     var id = (string)request["ad_unique_id"];
@@ -106,6 +117,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
                 }
                 var actual = requests[2]["ad_unique_id"];
                 TestAssert.That(rows.Count == 5 && rows[4].Name == "ls_ad_load" && Equals(rows[4].Data["ad_unique_id"], actual)
+                    && Equals(rows[4].Data["load_duration_ms"], 0L)
                     && Equals(rows[4].Data["network_responses"], "03:1:0:") && Equals(rows[4].Data["ad_source"], "Meta")
                     && Equals(rows[4].Data["value"], 0d), "成功响应、估值或归属错误.");
 
@@ -121,6 +133,8 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
                 session.OnRevenuePaid(0.01, "Meta", "exact");
                 flow.OnUnmatchedRevenue(AdFormat.REWARDED, "middle", 1, "Meta", "exact");
                 TestAssert.That(extras.Count == 2 && Equals(extras[0]["ad_unique_id"], actual) && Equals(extras[0]["flag"], flag)
+                    && Equals(extras[0]["decision_id"], requests[2]["decision_id"])
+                    && extras[0]["show_id"] is string && extras[0]["revenue_id"] is string
                     && Equals(extras[0]["reward_type"], "magic")
                     && extras[1].Count == 0 && rows.Count(row => row.Name == "ls_ad_show") == 1
                     && rows.All(row => row.Name is "ls_ad_request" or "ls_ad_load" or "ls_ad_show"), "收益重复或跨轮错配.");
@@ -147,6 +161,13 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
             flow.OnAdLoadFailed(AdFormat.INTER, "base");
             clock.AdvanceBy(TimeSpan.FromSeconds(4));
             var loads = rows.Where(row => row.Name == "ls_ad_load").ToArray();
+            // 两次退避后分别重新发单, 父键仅指向紧邻的失败请求. 等待退避的时间不算加载耗时.
+            var attempts = rows.Where(row => row.Name == "ls_ad_request").Select(row => row.Data).ToArray();
+            TestAssert.That(attempts.Length == 3 && !attempts[0].ContainsKey("parent_load_id")
+                && Equals(attempts[1]["parent_load_id"], attempts[0]["ad_unique_id"])
+                && Equals(attempts[2]["parent_load_id"], attempts[1]["ad_unique_id"])
+                && Equals(attempts[2]["load_reason"], "Retry")
+                && loads.All(row => Equals(row.Data["load_duration_ms"], 0L)), "重试来源或失败耗时错误.");
             TestAssert.That(loads.Length == 2 && Equals(loads[0].Data["message"], "no fill") && Equals(loads[0].Data["code"], 204L)
                 && Equals(loads[0].Data["retry_times"], 1L) && Equals(loads[1].Data["retry_times"], 2L)
                 && !Equals(loads[0].Data["ad_unique_id"], loads[1].Data["ad_unique_id"]), "重试关联、计数或错误脱敏失败.");

@@ -83,6 +83,10 @@ namespace LSFramework.Ads.Tracking.Firebase
                     var extra = new Dictionary<string, object>();
                     if (item.EventType == AdEventType.RevenuePaid)
                     {
+                        // 迟到收益沿用原展示的决策和实际库存, 自定义出口与 MAX 直报共用这组字段.
+                        Add(extra, "decision_id", data.DecisionId);
+                        Add(extra, "show_id", data.ShowId);
+                        Add(extra, "revenue_id", data.RevenueId);
                         Add(extra, "ad_unique_id", data.LoadId);
                         Add(extra, "flag", data.ShowContext?.Flag);
 
@@ -117,14 +121,24 @@ namespace LSFramework.Ads.Tracking.Firebase
             Add(row, "ad_unique_id", data.LoadId);
             if (item.EventType == AdEventType.LoadRequested)
             {
+                // 使用发单时的 UTC 时间和实际档位. 同轮退档沿用原预测价, 仅同档重试有父请求.
+                Add(row, "decision_id", data.LoadDecisionId ?? data.DecisionId);
+                Add(row, "request_time_ms", item.TimestampUtc);
+                Add(row, "load_reason", data.LoadReason?.ToString());
+                Add(row, "actual_tier", (int?)data.ActualTier);
+                if (data.LoadReason == AdLoadReason.Retry)
+                    Add(row, "parent_load_id", data.ParentLoadId);
                 Add(row, "predicted_value", data.PredictedEcpm);
                 Send("ls_ad_request", row);
                 return;
             }
 
-            // 成功只记录平台估值, 失败独立记录同一单元的连续失败次数.
+            // 整次耗时在渠道分片前写入, 为响应编码器保留正确的参数预算.
             var success = item.EventType == AdEventType.LoadSucceeded;
             Add(row, "success", success);
+            Add(row, "load_duration_ms", data.LoadDurationMs);
+
+            // 成功只记录平台估值, 失败独立记录同一单元的连续失败次数.
             if (success)
                 AddValue(row, data);
             else
@@ -144,6 +158,9 @@ namespace LSFramework.Ads.Tracking.Firebase
             var data = item.Data;
             var ready = item.EventType == AdEventType.ShowFailed;
             var row = new Dictionary<string, object> { ["ad_format"] = item.Format.ToString() };
+            // 无库存也有业务机会, 只在实际提交过展示时关联具体的加载 ID.
+            Add(row, "decision_id", data.DecisionId);
+            Add(row, "show_id", data.ShowId);
             Add(row, "level_id", data.ShowContext?.LevelId);
             Add(row, "unit_id", data.ShowContext?.UnitId);
             Add(row, "flag", data.ShowContext?.Flag);
