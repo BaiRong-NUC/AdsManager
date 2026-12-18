@@ -12,7 +12,7 @@ Unity 全屏广告管理器。游戏传入版位和回调，SDK 为激励广告�
 | 配很多个 ID 会全部加载吗？ | 每种格式按需准备基准和当前目标 | [Flow](Docs/Layers/Flow.md) |
 | 如何选档？ | 注入模型后按预测 eCPM 选档，默认加载失败退档。无模型只用基准 | [Decision](Docs/Layers/Decision.md) |
 | 广告没准备好怎么办？ | 不阻塞游戏等待加载；本次请求结束后由游戏恢复界面 | [Flow](Docs/Layers/Flow.md) |
-| 现在会上报哪些数据？ | 默认通过 Firebase 发送五个广告事件，接入前排除重复计收 | [Tracking](Docs/Layers/Tracking.md) |
+| 现在会上报哪些数据？ | SDK 自动上报选档、加载、展示机会、展示提交、失败和收益共七个点位 | [广告埋点流程图](Docs/Analyzes/广告埋点对接.md) |
 | 能恢复上次收益吗？ | 默认开启本地统计，按格式读取历史 | [Storage](Docs/Layers/Runtime.md) |
 
 ## 离线验证

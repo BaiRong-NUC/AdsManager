@@ -23,4 +23,4 @@
 
 默认由 [AdTrackingOptions](../../SDK/Runtime/Tracking/AdTrackingOptions.cs) 自动绑定 `FirebaseEventSink.CreateMax`，无需宏或手动注册。游戏仍须检查第三方自动采集和旧游戏回调是否覆盖同一笔收益。使用 SDK 直报时移除重复来源，不能依赖同名事件自动合并。
 
-如需动态授权，在初始化前设置 `config.Tracking.CanSend = () => firebaseReady && consentGranted`，未放行的事件不补发。若保留原游戏收入入口，则设置 `config.Tracking.Sink = new FirebaseEventSink(log, impression)` 替换默认出口。`log` 负责其余四个事件，`impression` 在原收益事件发送前合并字段。自定义出口自行检查授权。详见[埋点协议](../Analyzes/广告埋点对接.md)。
+如需动态授权，在初始化前设置 `config.Tracking.CanSend = () => firebaseReady && consentGranted`，未放行的事件不补发。默认七个点位全部由 SDK 触发。若保留原游戏收入入口，则设置 `config.Tracking.Sink = new FirebaseEventSink(log, impression)` 替换默认出口。`log` 自动接收其余六个事件，`impression` 在原收益事件发送前合并字段。自定义出口自行检查授权。详见[埋点协议](../Analyzes/广告埋点对接.md)。

@@ -22,9 +22,9 @@ flowchart TD
     Tracker --> Sink{设置了自定义 Sink？}
     Sink -->|是| Host[自定义接收器]
     Sink -->|否| Map[FirebaseEventSink]
-    Map -->|五个广告点位| Shared[FirebaseReporter.LogEvent]
-    Sink -->|未自定义且显式开启扩展| Strategy[FirebaseStrategyEventSink]
-    Strategy -->|选档与机会| Shared
+    Map -->|请求、加载、展示、失败与收益| Shared[FirebaseReporter.LogEvent]
+    Map -->|自动映射| Strategy[FirebaseStrategyEventSink]
+    Strategy -->|ls_ad_decision 与 ls_ad_opportunity| Shared
     Game[游戏主动埋点] --> Shared
     Shared --> Reporter[UnityFirebaseReporter 检查授权并直报]
     Host -.可选转发.-> Firebase[Firebase Analytics]
@@ -32,7 +32,7 @@ flowchart TD
     Firebase -->|已关联导出时| BQ[BigQuery]
 ```
 
-默认使用 [FirebaseEventSink](../../SDK/Runtime/Tracking/Firebase/FirebaseEventSink.cs) 和[响应编码器](../../SDK/Runtime/Tracking/Firebase/NetworkResponseEncoder.cs)。自定义 `FirebaseEventSink(log, impression)` 时，`log` 接收加载请求、加载结果、展示请求和展示失败，`impression` 接收收益事实及待合并字段。单参数构造已移除。
+默认使用 [FirebaseEventSink](../../SDK/Runtime/Tracking/Firebase/FirebaseEventSink.cs) 和[响应编码器](../../SDK/Runtime/Tracking/Firebase/NetworkResponseEncoder.cs)。自定义 `FirebaseEventSink(log, impression)` 时，`log` 自动接收决策、加载请求、加载结果、展示机会、展示请求和展示失败六类事件，`impression` 接收收益事实及待合并字段。
 
 `FirebaseEventSink.CreateMax(log)` 将已归属的 MAX 收益也交给 `log`。同一笔收益只选一个出口，见 [Host 配置](Host.md)。
 

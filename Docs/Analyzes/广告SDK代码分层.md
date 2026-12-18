@@ -33,9 +33,10 @@ flowchart TD
     Store -.启动恢复.-> Features
     Features -->|历史快照| Next[下一轮 Decision]
     Tracking -->|可选明细| Local[Storage · JSONL]
-    Tracking -->|默认五个广告点位| Reporter[FirebaseReporter.LogEvent]
-    Tracking -->|可选决策摘要与展示机会| Strategy[FirebaseStrategyEventSink]
-    Strategy -->|两个扩展事件| Reporter
+    Tracking -->|默认广告出口| Mapping[FirebaseEventSink]
+    Mapping -->|请求、加载、提交、失败与收益| Reporter[FirebaseReporter.LogEvent]
+    Mapping -->|自动映射决策与机会| Strategy[FirebaseStrategyEventSink]
+    Strategy -->|ls_ad_decision 与 ls_ad_opportunity| Reporter
     Game[游戏] -->|主动业务事件| Reporter
     Reporter -->|授权通过| Firebase[Firebase Analytics]
     Firebase -->|配置导出后| BQ[BigQuery]
@@ -103,7 +104,7 @@ sequenceDiagram
 
 ## 数据与上线
 
-- [广告埋点对接](广告埋点对接.md)列出五个点位、完整 `LoadId` 关联和 Bidding 响应编码。自定义接收器替换默认直报，同一笔收益只选一个入口。默认 Firebase 不发送决策快照。
-- `Tracking.EnableStrategyEvents` 显式开启 `ls_ad_decision` 与 `ls_ad_opportunity`。两种广告共用该协议，国家取自 `ModelContext.Country`。只有明细接收器订阅候选库存。[扩展字段](广告埋点需求.md)
+- [广告埋点对接](广告埋点对接.md)列出七个自动上报点位、完整 `LoadId` 关联和 Bidding 响应编码。自定义接收器替换默认直报，同一笔收益只选一个入口。
+- `ls_ad_decision` 与 `ls_ad_opportunity` 在初始化时自动绑定。国家取自 `ModelContext.Country`，完整候选库存仅供明细接收器订阅。[字段清单](广告埋点需求.md)
 - [固定数据与序列信息](PixelAntsColony-数据维度对齐.md) · [MAX 变现策略](AppLovin-MAX-广告变现策略总结.md) · [Pixel Ants Colony 收益分析](PixelAntsColony-广告收益数据分析.md)
 - [原分层文档](../Old/广告SDK代码分层.md)仅供回查历史方案。
