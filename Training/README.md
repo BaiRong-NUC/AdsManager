@@ -1,6 +1,6 @@
 # Pixel Ants Colony · 训练样本与特征分析
 
-每条样本代表一次 Android 插屏或激励的有效美元展示。样本生成与离线特征实验分开运行，均不修改游戏、SDK 或 BigQuery 源表。字段对应 [Word 特征表](../Docs/Analyzes/PixelAntsColony-训练特征值.docx) 和 [SDK 输入](../Docs/Layers/Decision.md)。
+历史价格样本按一次 Android 插屏或激励的有效美元展示生成。新版 SDK 的决策明细按 `DecisionId` 关联。[训练与推理特征对照](../Docs/Analyzes/PixelAntsColony-数据维度对齐.md) · [上报点位与本地数据](../Docs/Analyzes/广告埋点对接.md)
 
 ## SDK 决策明细与广告点位
 

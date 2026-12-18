@@ -2,7 +2,7 @@
 
 Unity 全屏广告管理器。游戏传入版位和回调，SDK 为激励广告与插屏广告分别备货，展示时优先使用目标档，没有可用目标时尝试基准档。两个格式共用一个全屏展示权。
 
-**从这里开始**：[架构总览与分层目录](Docs/Analyzes/广告SDK代码分层.md) · [Unity 接入](Docs/Layers/Host.md) · [数据维度对齐](Docs/Analyzes/PixelAntsColony-数据维度对齐.md) · [数据组埋点协议](Docs/Analyzes/广告埋点对接.md)
+[上报点位与本地数据](Docs/Analyzes/广告埋点对接.md) · [文档导航与代码分层](Docs/Analyzes/广告SDK代码分层.md) · [Unity 接入](Docs/Layers/Host.md) · [训练与推理特征](Docs/Analyzes/PixelAntsColony-数据维度对齐.md) · [上探任务表](Docs/Analyzes/插屏主动上探V1任务表.md)
 
 ## 现在能做什么
 
@@ -29,4 +29,4 @@ dotnet run --project Test/Ads.Tests.csproj -c Release --no-build
 
 ## 文档约定
 
-`Docs/Layers/` 描述当前源码，`Docs/Analyzes/` 放总览、对接协议、分析与方案。`Docs/Old/` 保存 `cabd5d1` 的旧版 README 和四份文档，保留历史路径与当时的判断，不作为当前接入说明。维护规则见 [AGENTS.md](AGENTS.md)。
+`Docs/Layers/` 描述当前源码，`Docs/Analyzes/` 存放总览、对接协议、分析与方案。`Docs/Old/` 归档历史文档和原始 Word 特征表。维护规则见 [AGENTS.md](AGENTS.md)。

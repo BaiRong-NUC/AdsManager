@@ -1,10 +1,18 @@
 # 广告 SDK 代码分层
 
-**Unity 包位于 [SDK](../../SDK/README.md)，运行时代码编入一个 `AdsManager` 程序集。** 游戏通过 `AdsManager.Init(config)` 接入。决策、流程、库存、采集各自维护业务逻辑，平台和存储处理外部依赖。模拟平台只参与离线测试。
+游戏通过 `AdsManager.Init(config)` 接入。Unity 包位于 [SDK](../../SDK/README.md)，运行时代码编入 `AdsManager` 程序集。
+
+| 要查什么 | 文档 |
+| --- | --- |
+| 六个上报点位、手机存档、训练明细及关联 ID | [广告埋点对接与本地数据](广告埋点对接.md) |
+| 19 项输入分别由谁提供、如何计算 | [训练与推理特征对照](PixelAntsColony-数据维度对齐.md) |
+| 常规选档、美国插屏上探、失败退档及训练标签 | [MAX 变现策略与上探 V1](AppLovin-MAX-广告变现策略总结.md) |
+| 当前进度、下一项开发任务、验收用例 | [SDK 改造任务表](插屏主动上探V1任务表.md) |
+| 历史收益、价格变化和模型误差 | [收益与特征分析](PixelAntsColony-30天广告特征分析.md) |
 
 ## 整体架构
 
-箭头从发送方指向接收方。实线传递请求或数据，虚线返回结果或回调。第一张图看广告怎么运行，第二张图看历史如何进入下一轮决策。图中的 AdsManager 负责组装依赖，游戏传入的回调由 Flow 在会话结束或发奖时调用。
+实线表示请求或数据流向，虚线表示结果或回调。
 
 ```mermaid
 flowchart TD
@@ -110,9 +118,4 @@ sequenceDiagram
 | `IAdEventSink` 和 Firebase 适配 | `Tracking` 和 `Tracking.Firebase`，移除单参数构造，默认自动注册 |
 | 原玩家、环境与候选样本 | 游戏输入改用 [AdsConfig.ModelContext](../Layers/Decision.md)，本地与训练接收器共用 [JSONL v1](../Layers/Tracking.md)。训练端分别读取 `PredictionInput` 和 `Adopted` |
 
-## 数据与上线
-
-- [广告埋点对接](广告埋点对接.md)列出六个自动上报点位、完整 `LoadId` 关联和 Bidding 响应编码。游戏按需调用 `FirebaseReporter.LogEvent` 发送业务事件。自定义接收器替换默认直报，同一笔收益只选一个入口。
-- `ls_ad_decision` 与 `ls_ad_opportunity` 在初始化时自动绑定。国家取自 `ModelContext.Country`，完整候选库存仅供明细接收器订阅。独立训练接收器用 `Tracking.TrainingSink` 绑定，和默认广告出口共用动态授权。[字段清单](广告埋点需求.md) · [训练端读取](../../Training/README.md)
-- [固定数据与序列信息](PixelAntsColony-数据维度对齐.md) · [MAX 变现策略](AppLovin-MAX-广告变现策略总结.md) · [Pixel Ants Colony 收益分析](PixelAntsColony-广告收益数据分析.md)
-- [原分层文档](../Old/广告SDK代码分层.md)仅供回查历史方案。
+[原分层文档](../Old/广告SDK代码分层.md)仅供回查历史方案。
