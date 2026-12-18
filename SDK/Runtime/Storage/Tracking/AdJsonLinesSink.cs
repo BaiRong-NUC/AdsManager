@@ -13,7 +13,7 @@ using LSFramework.Ads.Tracking;
 
 namespace LSFramework.Ads.Storage.Tracking
 {
-    /// <summary>单写线程按事件发生日追加 JSONL, 主线程只入队和唤醒.</summary>
+    /// <summary>单写线程按运行周期和事件发生日写入 JSONL, 主线程只入队和唤醒.</summary>
     public sealed class AdJsonLinesSink : IAdDecisionSnapshotSink, IDisposable
     {
         private const int BatchSize = 20; // 达到此条数提前刷新.
@@ -22,6 +22,7 @@ namespace LSFramework.Ads.Storage.Tracking
         private readonly Queue<AdEvent> _pending = new Queue<AdEvent>(); // 仅在锁内操作的待写队列.
         private readonly string _directory; // 仅管理本目录的自有文件.
         private readonly Thread _writer; // 唯一序列化和写文件的线程.
+        private string _volumeName; // 仅后台线程访问, 首次写入新建分卷, 后续批次复用本次运行的文件.
         private bool _closing; // 退出时拒绝新事件并排空队列.
         private bool _flush; // 切入后台时请求尽快落盘.
         private int _dropped; // 队列溢出或写入异常丢弃的数量.
@@ -162,7 +163,10 @@ namespace LSFramework.Ads.Storage.Tracking
         {
             var directory = Directory.CreateDirectory(this._directory);
             var prefix = "ads-" + day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + "-";
-            var file = directory.GetFiles(prefix + "*.jsonl").Where(Owns).OrderBy(item => item.Name, StringComparer.Ordinal).LastOrDefault();
+            // 仅追加到本次运行创建的同日分卷, 避免把其他运行留下的记录混入本批明细.
+            var file = this._volumeName?.StartsWith(prefix, StringComparison.Ordinal) == true
+                ? new FileInfo(Path.Combine(this._directory, this._volumeName))
+                : null;
             var serializer = new DataContractJsonSerializer(typeof(Row));
             using var buffer = new MemoryStream();
             using var lines = new MemoryStream();
@@ -184,6 +188,7 @@ namespace LSFramework.Ads.Storage.Tracking
             }
             if (lines.Length > 0)
                 WriteVolume(file, lines);
+            this._volumeName = file?.Name;
 
             // 只保留最近三个 UTC 自然日, 并按最早分卷优先回收空间.
             var files = directory.GetFiles("ads-*.jsonl").Where(Owns).OrderBy(item => item.Name, StringComparer.Ordinal).ToArray();
@@ -198,7 +203,7 @@ namespace LSFramework.Ads.Storage.Tracking
             }
         }
 
-        /// <summary>同批同卷只打开一次文件, 发现异常退出的残行时先隔离.</summary>
+        /// <summary>同批同卷只打开一次文件, 发现上次写入中断的残行时先隔离.</summary>
         /// <param name="file">当前分卷.</param>
         /// <param name="lines">完整事件行的 UTF-8 缓冲.</param>
         private static void WriteVolume(FileInfo file, MemoryStream lines)

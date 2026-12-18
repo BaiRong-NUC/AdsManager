@@ -221,10 +221,12 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
             var directory = Directory.CreateTempSubdirectory("AdsTracking-");
             try
             {
-                // 放入已过期的自有文件和其他业务文件, 只允许清理前者.
+                // 同一目录放入已过期分卷、当天其他运行的分卷和业务文件, 只有过期分卷应该被回收.
                 var old = Path.Combine(directory.FullName, "ads-2000-01-01-0000000000000000001.jsonl");
+                var previous = Path.Combine(directory.FullName, $"ads-{DateTime.UtcNow:yyyy-MM-dd}-0000000000000000001.jsonl");
                 var other = Path.Combine(directory.FullName, "other.jsonl");
                 File.WriteAllText(old, "old");
+                File.WriteAllText(previous, "previous");
                 File.WriteAllText(other, "keep");
                 using var history = new AdStatisticsSink();
                 var config = new AdFlowConfig(new[] { "base", "target" })
@@ -252,26 +254,35 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
                 }
 
                 // 用独立 JSON 解析器验证实际文件, 不从内存事件推断写入成功.
-                TestAssert.That(local.Dropped == 0 && !File.Exists(old) && File.Exists(other), "分卷清理或落盘失败.");
-                var path = directory.GetFiles("ads-*.jsonl").Single().FullName;
+                TestAssert.That(local.Dropped == 0 && !File.Exists(old) && File.ReadAllText(previous) == "previous"
+                    && File.Exists(other), "分卷清理、运行隔离或落盘失败.");
+                var path = directory.GetFiles("ads-*.jsonl").Single(file => file.FullName != previous).FullName;
                 var lines = File.ReadAllLines(path);
                 TestAssert.That(lines.SequenceEqual(training.Events.Select(AdJsonLinesSink.Serialize)),
                     "本地 JSONL 和训练事件的序列化字段或去重键不一致.");
                 var rows = lines.Select(line => JsonSerializer.Deserialize<JsonElement>(line)).ToArray();
                 TestAssert.That(rows.Select(row => row.GetProperty("Sequence").GetInt32()).SequenceEqual(Enumerable.Range(1, rows.Length)),
                     "本地事件顺序不连续.");
-                // 反读实际宿主字段, 确认零值与非法值分开, 未附加旧版玩家画像.
-                var input = rows[0].GetProperty("Data").GetProperty("PredictionInput");
+
+                // 校验每条事件的首版协议. 正式选档的两份候选快照分别读取, 模型输入只取预测前时点.
+                TestAssert.That(AdEvent.SchemaVersion == 1 && rows.All(row => row.GetProperty("SchemaVersion").GetInt32() == AdEvent.SchemaVersion),
+                    "本地 JSONL 与训练出口必须统一写入整数 SchemaVersion=1.");
+                var decision = rows[0].GetProperty("Data");
+                var input = decision.GetProperty("PredictionInput");
+                var adopted = decision.GetProperty("Adopted");
+                TestAssert.That(adopted.GetProperty("Candidates").GetArrayLength() == 2
+                    && adopted.GetProperty("ModelInput").ValueKind == JsonValueKind.Null, "采用时快照缺失或混入预测前输入.");
+
+                // 反读实际宿主字段, 确认真实零值与非法值分开.
                 var context = input.GetProperty("Context");
                 var features = input.GetProperty("ModelInput");
                 TestAssert.That(features.EnumerateObject().Count() == 19 && features.GetProperty("Country").GetString() == "UNKNOWN"
                     && features.GetProperty("Format").GetInt32() == (int)AdFormat.REWARDED
                     && features.GetProperty("SessionSeconds").GetInt64() == 0 && features.GetProperty("HistoryAdCount").GetInt64() == 0,
                     "落盘的模型输入缺字段或初始计数错误.");
-                TestAssert.That(AdEvent.SchemaVersion == 3 && rows.All(row => row.GetProperty("SchemaVersion").GetInt32() == AdEvent.SchemaVersion)
-                    && context.EnumerateObject().Count() == 8 && context.GetProperty("SessionSeconds").GetInt64() == 0
+                TestAssert.That(context.EnumerateObject().Count() == 8 && context.GetProperty("SessionSeconds").GetInt64() == 0
                     && context.GetProperty("ActiveDays7D").ValueKind == JsonValueKind.Null
-                    && context.GetProperty("InstallDays").ValueKind == JsonValueKind.Null, "决策上下文或版本错误.");
+                    && context.GetProperty("InstallDays").ValueKind == JsonValueKind.Null, "决策上下文字段错误.");
                 var tiers = input.GetProperty("Candidates");
                 TestAssert.That(tiers[0].GetProperty("FloorUsd").ValueKind == JsonValueKind.Null
                     && Math.Abs(tiers[1].GetProperty("FloorUsd").GetDouble() - 12.5) < 1e-9, "候选底价丢失.");
@@ -282,7 +293,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
                 // 第二轮只能看到首轮已结算的那一笔. 通过实际写出的决策键关联展示和发单两份来源.
                 var later = rows.Last(row => row.GetProperty("EventType").GetString() == "DecisionSelected").GetProperty("Data");
                 var recent = later.GetProperty("PredictionInput").GetProperty("RecentShows");
-                var decisionId = rows[0].GetProperty("Data").GetProperty("DecisionId").GetString();
+                var decisionId = decision.GetProperty("DecisionId").GetString();
                 TestAssert.That(recent.GetArrayLength() == 1 && recent[0].GetProperty("ShowId").GetString() == paid.GetProperty("ShowId").GetString()
                     && paid.GetProperty("DecisionOrigin").GetProperty("Id").GetString() == decisionId
                     && paid.GetProperty("LoadOrigin").GetProperty("Id").GetString() == decisionId, "跨事件来源关联缺失.");

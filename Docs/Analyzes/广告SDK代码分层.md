@@ -35,10 +35,11 @@ flowchart TD
     Check -->|否，从空历史开始| Features
     Features -->|历史快照| Next[下一轮 Decision]
     Next -->|明细订阅时附带实际 19 项输入和三笔展示| Tracking
-    Tracking -->|可选明细| Local[Storage · JSONL v3]
+    Tracking -->|可选明细| Local[Storage · JSONL v1]
     Tracking -->|TrainingSink 授权入队| Queue[训练明细队列]
     Queue -->|后台复核授权| Training[宿主训练接收器]
-    Training -->|导出 v3 明细| Join[Training · 按决策 ID 关联]
+    Training -->|导出 v1 明细| Join[Training · 按决策 ID 关联]
+    Local -->|本地核对 v1 分卷| Join
     Tracking -->|默认广告出口| Mapping[FirebaseEventSink]
     Mapping -->|加载请求、加载结果、展示失败与收益| Reporter[FirebaseReporter.LogEvent]
     Mapping -->|自动映射决策与机会| Strategy[FirebaseStrategyEventSink]
@@ -107,7 +108,7 @@ sequenceDiagram
 | `Contracts` | `AdFormat` 在根命名空间，展示上下文在 `Flow.Show`，加载上下文和结果在 `Inventory.Loading`，平台接口在 `Platform.Contracts` |
 | `Statistics` 和存储接口 | 统计读取在 `Decision.Features`，存储在 `Storage.Statistics`，首版格式见[本地统计存档 v1](../Layers/Decision.md) |
 | `IAdEventSink` 和 Firebase 适配 | `Tracking` 和 `Tracking.Firebase`，移除单参数构造，默认自动注册 |
-| 原玩家、环境与候选样本 | 游戏输入改用 [AdsConfig.ModelContext](../Layers/Decision.md)，明细接收器按 [JSONL v3](../Layers/Tracking.md) 读取。训练读取器兼容 v1 和 v2 |
+| 原玩家、环境与候选样本 | 游戏输入改用 [AdsConfig.ModelContext](../Layers/Decision.md)，本地与训练接收器共用 [JSONL v1](../Layers/Tracking.md)。训练端分别读取 `PredictionInput` 和 `Adopted` |
 
 ## 数据与上线
 

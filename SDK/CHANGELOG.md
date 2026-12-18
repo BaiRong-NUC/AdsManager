@@ -8,7 +8,7 @@
 - 默认自动上报六个广告点位，新增 `ls_ad_decision` 和 `ls_ad_opportunity`，四个广告事件补充决策、加载、展示与收益关联。`FirebaseEventSink` 已内置策略事件映射，原先额外注册 `FirebaseStrategyEventSink` 的宿主应移除重复注册。MAX 初始化期间的有效展示请求会记录 `SdkNotReady` 拦截。
 - 移除 `FirebaseEventSink` 对 `ls_ad_show` 的自动上报。需要延续这项业务统计的游戏可按自己的触发条件调用 `FirebaseReporter.LogEvent`。[接入示例](README.md#数据出口)
 - 游戏环境与玩家输入从 `Tracking.Samples` 迁到 `AdsConfig.ModelContext`。仅保留推理所需的 8 项宿主字段，底价、版本和测试标记移至 `Tracking`。
-- JSONL v3 和新增的 `Tracking.TrainingSink` 共用明细协议。训练接收器实现 `IAdDecisionSnapshotSink`，后台按授权交付。`AdJsonLinesSink.Serialize` 可在接收端编码相同记录。v2 起仅在 `DecisionSelected` 保留 `PredictionInput` 和 `Adopted`。`InventoryReserved` 合并到 `ShowSubmitted`，其余事件编号不变。
+- 本地 JSONL 和 `Tracking.TrainingSink` 共用首版明细协议 `SchemaVersion=1`。每次启动首次写入新建分卷。训练接收器实现 `IAdDecisionSnapshotSink`，后台按授权交付，调用 `AdJsonLinesSink.Serialize` 编码相同记录。`DecisionSelected` 分别保存 `PredictionInput` 和 `Adopted`，`ShowSubmitted` 记录已占用的库存。
 - `AdTier.Base` 仍为 1。原 `Middle`、`High` 改用 `(AdTier)2`、`(AdTier)3`，更多梯度依次递增。
 
 ## 1.0.0

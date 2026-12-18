@@ -101,4 +101,6 @@ public sealed class GameTrainingSink : IAdDecisionSnapshotSink
 
 在 `AdsManager.Init(config)` 前设置 `config.Tracking.TrainingSink = new GameTrainingSink(saveLine)`。`CanSend` 会在广告线程和训练工作线程上调用，使用可跨线程读取的授权状态。`Track` 在后台按序执行，接收器由游戏管理。队列最多积压 512 条，满时丢弃新条目并告警。发现授权关闭时跳过未交付的旧记录。训练接收器写入失败时继续交付后续事件。
 
-`AdEvent.SchemaVersion` 为 `3`。本地 JSONL 和训练明细共用 `EventId`，重传按此键去重。通过 `DecisionSelected.Data.DecisionId` 关联 `ls_ad_decision.decision_id`。实际 19 项模型输入取 `Data.PredictionInput.ModelInput`，采用时库存取 `Data.Adopted`。完整候选仅在明细订阅有效时采集。
+本地 JSONL 和训练接收器共用首版协议 `AdEvent.SchemaVersion = 1`。开启 `LocalFiles` 后，每次启动首次写入新建分卷，同次运行按 UTC 日期和容量轮转。两个出口共用 `EventId`，重传按此键去重。
+
+`DecisionSelected` 通过 `Data.DecisionId` 关联 `ls_ad_decision.decision_id`。`Data.PredictionInput` 保存预测前快照，`Data.Adopted` 保存采用时快照。两个字段均写入，未采样时值为 `null`。实际 19 项模型输入取 `Data.PredictionInput.ModelInput`，跳过推理时留空。

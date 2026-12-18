@@ -7,19 +7,19 @@ Storage 写本地文件，Tracking/Firebase 将协议事件交给 Unity Firebase
 | 数据 | Unity 持久化根目录下的相对路径 | 默认行为 |
 | --- | --- | --- |
 | [历史特征摘要](../../SDK/Runtime/Storage/Statistics/AdStatisticsFileStore.cs) | `AdsStatistics/<格式>.json` | `LocalStatistics` 默认开启，首版存档 `Version=1` 保存三次确认展示、十笔已结算价格和回调关联。可替换 `StatisticsStore`，字段见 [Decision](Decision.md) |
-| [事件明细](../../SDK/Runtime/Storage/Tracking/AdJsonLinesSink.cs) | `AdsTracking/ads-yyyy-MM-dd-<ticks>.jsonl` | v3。`LocalFiles` 在编辑器和开发包默认开启，正式包默认关闭 |
-| [训练接收器](../../SDK/Runtime/Tracking/AdTrainingDispatcher.cs) | 独立内存队列 | `TrainingSink` 由宿主按需绑定，复用 `CanSend`，后台逐条交付 v3 明细 |
+| [事件明细](../../SDK/Runtime/Storage/Tracking/AdJsonLinesSink.cs) | `AdsTracking/ads-yyyy-MM-dd-<ticks>.jsonl` | `SchemaVersion=1`。`LocalFiles` 在编辑器和开发包默认开启，正式包默认关闭 |
+| [训练接收器](../../SDK/Runtime/Tracking/AdTrainingDispatcher.cs) | 独立内存队列 | `TrainingSink` 由宿主按需绑定，复用 `CanSend`，后台逐条交付 v1 明细 |
 | [外部分析](../../SDK/Runtime/Tracking/Firebase/FirebaseEventSink.cs) | 无自动上传目录 | 默认自动投递，游戏负责授权与 Firebase 初始化 |
 
-根目录是 `Application.persistentDataPath`。摘要恢复失败时可从空统计继续；JSONL 后台队列容量 512 条，达到 20 条可提前刷新，自有分卷合计上限 5 MiB。排查缺失时核对 `Dropped`。本地明细不会自动补传到 Firebase。
+根目录是 `Application.persistentDataPath`。摘要恢复失败时可从空统计继续。JSONL 每次启动首次写入新建分卷，后续批次按 UTC 日期和容量轮转。后台队列容量 512 条，达到 20 条可提前刷新，自有分卷合计上限 5 MiB。排查缺失时核对 `Dropped`。本地明细留在设备。
 
 ## 远程输出的真实边界
 
 ```mermaid
 flowchart TD
-    Tracker[AdTracker] -->|LocalFiles| Local[本地 JSONL v3]
+    Tracker[AdTracker] -->|LocalFiles| Local[本地 JSONL v1]
     Tracker -->|TrainingSink 且 CanSend 通过| Queue[训练队列 · 最多 512 条]
-    Queue -->|后台核对授权和入队批次| Training[IAdDecisionSnapshotSink.Track]
+    Queue -->|后台核对授权和入队批次| Training[IAdDecisionSnapshotSink.Track · v1 明细]
     Tracker -->|LocalStatistics| Stats[分格式统计]
     Stats -->|合并写入| Store[本地统计 JSON v1]
     Store -.启动时校验并恢复.-> Stats

@@ -4,7 +4,9 @@
 
 ## SDK 决策明细与广告点位
 
-[decision_details.py](Dataset/decision_details.py) 接收本地分卷或授权训练接收器导出的 JSONL。把已展开的广告点位放在 `points.jsonl`，每行一个 JSON 对象，保留 `decision_id`、`load_decision_id`、`ad_format` 和所需的原始参数。以下示例从仓库根目录读取 `Training/Data/Details` 中的文件。
+[decision_details.py](Dataset/decision_details.py) 读取 SDK 本地分卷或授权训练接收器导出的首版 JSONL。每行 `SchemaVersion` 必须为整数 `1`。`DecisionSelected` 的 `Data` 必须包含 `PredictionInput` 和 `Adopted` 两个键，未采样时值为 `null`。版本或结构不匹配时，读取器报告对应文件和行号。
+
+把已展开的广告点位放在 `points.jsonl`，每行一个 JSON 对象，保留 `decision_id`、`load_decision_id`、`ad_format` 和所需的原始参数。以下示例从仓库根目录读取 `Training/Data/Details` 中的文件。
 
 ```python
 import json
@@ -29,11 +31,11 @@ with (folder / 'points.jsonl').open(encoding='utf-8-sig') as stream:
 | 字段 | 训练端含义 |
 | --- | --- |
 | `decision_detail`、`load_detail` | 当前决策和库存发单决策。ID 未采集或明细缺失时返回 `None`，跨轮时两份可以不同 |
-| `features` | 实际推理时的 19 项输入，名称和顺序与 [features.yaml](Config/features.yaml) 一致。缺历史价格为空，真实 0 保留，跳过推理或旧记录没有 `ModelInput` 时整组为 `None` |
-| `prediction_input`、`adopted` | 预测前和正式采用时的上下文。v1 在正式采用事件上读取 `Sample`，v2/v3 使用 `Adopted`。候选与展示历史按各自截止序号读取 |
+| `features` | 取 `Data.PredictionInput.ModelInput` 的 19 项输入，名称和顺序与 [features.yaml](Config/features.yaml) 一致。缺历史价格为空，真实 0 保留，跳过推理或未采集预测前快照时整组为 `None` |
+| `prediction_input`、`adopted` | 分别读取 `Data.PredictionInput` 和 `Data.Adopted`。两次观察各有自己的 `ThroughSequence`，采用时的库存可能已变化 |
 | `summary` | 决策摘要。客户端地区为 `DecisionCountry`，平台导出的 `geo.country` 另存为点位的 `geo_country` |
 
-`read_events` 对相同 ID、内容一致的重传只保留第一条。遇到残行、未知版本或同键冲突时报告文件和行号。`decision_index` 校验决策唯一性、截止序号、特征字段和广告格式。`link_points` 保留传入点位的粒度，按机会汇总时另用 `show_id`，收入按 `revenue_id` 去重。[采集协议和时序](../Docs/Analyzes/广告埋点对接.md)
+`read_events` 对相同 `EventId`、内容一致的重传只保留第一条。遇到残行或同键冲突时报告文件和行号。`decision_index` 校验决策唯一性、截止序号、特征字段和广告格式。`link_points` 保留传入点位的粒度，按机会汇总时另用 `show_id`，收入按 `revenue_id` 去重。[采集协议和时序](../Docs/Analyzes/广告埋点对接.md)
 
 ## 30 天对照
 
