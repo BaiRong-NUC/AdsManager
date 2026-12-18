@@ -31,8 +31,11 @@ flowchart TD
     Flow -->|复核 Base、检查 N 和 H| Inventory
     Inventory -.复核结果.-> Flow
     Flow -.允许或跳过.-> Decision
-    Inventory -->|每轮最多两笔梯度、独立 Base 与就绪查询| Platform[Platform · MAX Bidding]
-    Platform -.加载结果与就绪状态.-> Inventory
+    Inventory -->|格式、单元和唯一 LoadId| Platform[Platform · MAX Bidding]
+    Platform -.加载结果和平台信息.-> Flow
+    Flow -->|转交加载回调，核验原请求| Inventory
+    Inventory -->|就绪查询| Platform
+    Platform -.就绪状态.-> Inventory
     Flow -->|提交展示会话| Platform
     Platform -.展示、奖励、关闭与收益.-> Flow
 ```
@@ -55,12 +58,12 @@ flowchart TD
     Next -->|复用实际 19 项输入和三次展示| Tracking
     Flow -->|预测前与采用时的库存| Tracking
     Tracking -->|可选调试明细| Local[Storage · JSONL v1]
-    Tracking -->|默认广告出口| Mapping[FirebaseEventSink]
-    Mapping -->|加载请求、加载结果、展示失败与收益| Reporter[FirebaseReporter.LogEvent]
-    Mapping -->|自动映射策略点位| Strategy[FirebaseStrategyEventSink]
-    Strategy -->|ls_ad_decision 与 ls_ad_opportunity| Reporter
-    Strategy -->|同键快照| Encode[FirebaseSnapshotEncoder]
-    Encode -->|ls_ad_snapshot| Reporter
+    Tracking --> Remote{配置 Tracking.Sink？}
+    Remote -->|否| Mapping[FirebaseEventSink]
+    Remote -->|是| Custom[自定义接收器]
+    Mapping -->|同键快照数据| Encode[FirebaseSnapshotEncoder]
+    Encode -.快照参数.-> Mapping
+    Mapping -->|七个广告点位，收益只计一次| Reporter[FirebaseReporter.LogEvent]
     Game[游戏] -->|主动业务事件| Reporter
     Reporter -->|授权通过| Firebase[Firebase Analytics]
     Firebase -->|配置导出后| BQ[BigQuery]
@@ -128,19 +131,8 @@ sequenceDiagram
 
 梯度在途时用 Base。换轮后库存模块保留原请求，成功复用原库存，失败后再执行最新需求。两份库存均就绪时，Flow 按有效的单次美元估值从高到低复核，估值缺失或相等时优先梯度。每次机会只提交一份库存。[展示流程图](../Layers/Flow.md#展示顺序)
 
-## 旧代码迁移
+## 平台与采集接口
 
-命名空间以 `LSFramework.Ads` 为根，按 `SDK/Runtime` 下的目录排列。移除原分散程序集引用，游戏程序集引用 `AdsManager`。
+`IAdLoader.Load` 统一接收格式、单元和 `LoadId`，库存根据平台的 `ReturnsLoadId` 校验成功与失败回调。[平台时序](../Layers/Platform.md#平台接口)
 
-| 原引用 | 现在使用 |
-| --- | --- |
-| `Routing.AdUnitRoute` | `Decision.Configuration.AdUnitConfig` |
-| `AdPreloadRouter`、`CreateShowReservation` | 创建 `Flow.Preload.AdPreloadFlow(loader, units, isReady, model, scheduler, config)`，同一实例传给 `AdShowFlow.TryShow` |
-| `Decision.AdTierModel` | `Decision.Model.AdTierModel` |
-| `UnityAdsManager.Configure` + `Init()` | `AdsManager.Init(config)`，每局更新 `UpdateGameContext` |
-| `Contracts` | `AdFormat` 在根命名空间，展示上下文在 `Flow.Show`，加载上下文和结果在 `Inventory.Loading`，平台接口在 `Platform.Contracts` |
-| `Statistics` 和存储接口 | 统计读取在 `Decision.Features`，存储在 `Storage.Statistics`，首版格式见[本地统计存档 v1](../Layers/Decision.md) |
-| `IAdEventSink` 和 Firebase 适配 | `Tracking` 和 `Tracking.Firebase`，移除单参数构造，默认自动注册 |
-| 原玩家、环境与候选样本 | 游戏输入改用 [AdsConfig.ModelContext](../Layers/Decision.md)。[训练端](../../Training/Dataset/decisions.py) 读取同键决策和快照，按两段库存区分预测前与采用时。[JSONL v1](../Layers/Tracking.md) 供本地核对 |
-
-[原分层文档](../Old/广告SDK代码分层.md)仅供回查历史方案。
+`AdTracker` 分发内部事件。本地 JSONL 按事件名保存，默认 `FirebaseEventSink` 将决策、快照、请求、加载、展示机会、失败及收益映射到七个点位。自定义 `Tracking.Sink` 接管广告出口，游戏业务事件通过 `FirebaseReporter.LogEvent` 发送。[上报流程](../Layers/Tracking.md#七个自动上报点位)

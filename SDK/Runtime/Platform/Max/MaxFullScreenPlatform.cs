@@ -17,6 +17,7 @@ namespace LSFramework.Ads.Platform.Max
         private readonly List<RevenueBinding> _awaitingRevenue = new(); // 等待收益回调的原展示记录, 包括已关闭会话.
         private const int MaxPendingPerUnit = 32; // 单个广告单元最多保留的待归因会话数.
         private readonly Dictionary<(AdFormat, string), int> _unmatched = new(); // 超出保留上限后各单元仍待排空的收益事件数.
+        public bool ReturnsLoadId => false; // MAX 加载回调只提供单元和平台信息, SDK 的请求键由库存持有.
 
         private sealed class RevenueBinding
         {
@@ -73,7 +74,8 @@ namespace LSFramework.Ads.Platform.Max
         /// <summary>按格式请求对应的全屏广告单元.</summary>
         /// <param name="format">本轮请求的广告格式.</param>
         /// <param name="adUnitId">本轮实际请求的单元 ID.</param>
-        public void Load(AdFormat format, string adUnitId)
+        /// <param name="loadId">本次请求的 SDK 标识, 仅用于定位发单异常.</param>
+        public void Load(AdFormat format, string adUnitId, string loadId)
         {
             // 单元配置错误时由预加载流程记录异常并释放在途状态.
             if (format == AdFormat.INTER)
@@ -84,7 +86,7 @@ namespace LSFramework.Ads.Platform.Max
 
             if (format != AdFormat.REWARDED)
             {
-                throw new NotSupportedException($"MAX 全屏适配器无法加载 {format}.");
+                throw new NotSupportedException($"MAX 全屏适配器无法加载 {format}, loadId={loadId}.");
             }
 
             MaxSdk.LoadRewardedAd(adUnitId);
@@ -303,16 +305,6 @@ namespace LSFramework.Ads.Platform.Max
             ReportLoadFailure(AdFormat.REWARDED, id, error);
         }
 
-        /// <summary>MAX 明确报告无效单元时停止本次运行的请求, 其他错误交给核心退避.</summary>
-        /// <param name="error">平台的结构化加载错误.</param>
-        /// <returns>本次失败是否允许继续请求该单元.</returns>
-        private static bool CanRetryLoad(MaxSdkBase.ErrorInfo error)
-        {
-            // 使用 MAX 的 InvalidAdUnitId 数值, 兼容尚未声明该枚举成员的插件版本.
-            const int invalidAdUnitId = -5603;
-            return error == null || (int)error.Code != invalidAdUnitId;
-        }
-
         /// <summary>由核心向本次激励会话交付一次奖励.</summary>
         /// <param name="id">发放奖励的单元 ID.</param>
         /// <param name="reward">MAX 返回的奖励信息.</param>
@@ -365,7 +357,8 @@ namespace LSFramework.Ads.Platform.Max
         private void ReportLoadFailure(AdFormat format, string id, MaxSdkBase.ErrorInfo error)
         {
             AdsLog.Warn($"MAX 加载失败, format={format}, adUnitId={id}, code={error?.Code}.");
-            this._flow.OnAdLoadFailed(format, id, error?.Message, CanRetryLoad(error),
+            // 只有 MAX 明确拒绝该单元才禁用它, 缺少错误详情时继续执行正常的失败策略.
+            this._flow.OnAdLoadFailed(format, id, error?.Message, error?.Code != MaxSdkBase.ErrorCode.InvalidAdUnitId,
                 error == null ? (int?)null : (int)error.Code, info: MaxAdDetails.Read(null, error?.WaterfallInfo));
         }
 

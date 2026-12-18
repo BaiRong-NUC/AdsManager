@@ -48,8 +48,7 @@ namespace LSFramework.Ads.Tracking
 
             // 同时启用调试和远程点位时只采样一次, 各出口自行选择所需字段.
             NeedsCandidateDetails = Array.Exists(this._sinks, sink => sink is IAdDecisionSnapshotSink);
-            NeedsSnapshots = NeedsCandidateDetails || Array.Exists(this._sinks, sink =>
-                sink is ICompactSnapshotSink compact && compact.NeedsSnapshot);
+            NeedsSnapshots = NeedsCandidateDetails || Array.Exists(this._sinks, sink => sink is ICompactSnapshotSink);
         }
 
         /// <summary>正式采用新目标时分配决策标识.</summary>

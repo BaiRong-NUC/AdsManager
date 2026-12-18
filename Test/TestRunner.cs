@@ -37,6 +37,7 @@ namespace LSFramework.Ads.Tests
             Run("异步决策采集", AdLoadTrackingTest.DelayedDecision);
             Run("可选采集", AdLoadTrackingTest.OptionalTracking);
             Run("跨请求迟到回调", AdLoadIsolationTest.LateCallbacks);
+            Run("MAX 同名单元回调归属", AdLoadIsolationTest.MaxCallbacks);
             Run("展示机会与迟到收益", AdOpportunityTest.AttributeRevenue);
             Run("跨国家库存与迟到激励收益", AdOpportunityTest.CrossCountryRevenue);
             Run("兜底原因与平台复核次数", AdOpportunityTest.FallbackChecks);
@@ -48,6 +49,7 @@ namespace LSFramework.Ads.Tests
             Run("候选禁用与可请求状态", AdLocalTrackingTest.DisabledCandidate);
             Run("本地决策快照反读", AdLocalTrackingTest.ReadBack);
             Run("SDK 自动上报七个广告点位", AdProtocolTest.AllowedEvents);
+            Run("发单决策与版本来源", AdProtocolTest.EventSources);
             Run("双格式快照完整字段与库存编码", AdLocalTrackingTest.CompactSnapshot);
             Run("快照缺失状态和发送隔离", AdLocalTrackingTest.SnapshotFailures);
             Run("跨实例加载与收益关联", AdProtocolTest.Attribute);

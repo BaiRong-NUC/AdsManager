@@ -21,7 +21,7 @@ namespace LSFramework.Ads.Tracking.Firebase
             var row = new Dictionary<string, object>(24);
             Add(row, "decision_id", data.DecisionId);
             Add(row, "snapshot_version", 1L);
-            Add(row, "model_version", data.DecisionSummary?.ModelVersion ?? before?.ModelVersion ?? "UNKNOWN");
+            Add(row, "model_version", data.DecisionSummary?.ModelVersion ?? "UNKNOWN");
             Add(row, "through_sequence", before?.ThroughSequence);
             Add(row, "input_status", InputStatus(before, data.SelectionReason));
             Add(row, "inventory_state", Inventory(before?.Candidates, data.Adopted?.Candidates));

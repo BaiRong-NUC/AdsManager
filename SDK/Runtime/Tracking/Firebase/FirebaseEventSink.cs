@@ -7,123 +7,75 @@ using LSFramework.Ads.Utils.Logging;
 namespace LSFramework.Ads.Tracking.Firebase
 {
     /// <summary>自动上报选档、快照、加载请求、加载结果、展示机会、展示失败和收益. 游戏业务事件由宿主主动发送.</summary>
-    public sealed class FirebaseEventSink : ICompactSnapshotSink
+    public sealed partial class FirebaseEventSink : ICompactSnapshotSink
     {
         private readonly Action<string, IReadOnlyDictionary<string, object>> _log; // 统一事件输出.
-        private readonly Action<AdEvent, IReadOnlyDictionary<string, object>> _impression; // 唯一的收益处理入口.
-        private readonly FirebaseStrategyEventSink _strategy; // 随广告出口自动绑定的决策、快照与展示机会映射.
-        bool ICompactSnapshotSink.NeedsSnapshot => this._strategy != null; // 关闭策略点位时跳过库存采样.
 
-        /// <summary>由 SDK 统一发送 MAX 广告事件, 同一笔收益不再由游戏重复发送.</summary>
-        /// <param name="log">已检查授权的事件出口, 可绑定 Unity Firebase 或游戏已有方法.</param>
-        /// <returns>同时负责新增事件和 MAX 展示收益的接收器.</returns>
-        public static FirebaseEventSink CreateMax(Action<string, IReadOnlyDictionary<string, object>> log)
-        {
-            return CreateMax(log, true);
-        }
-
-        /// <summary>按宿主的兼容设置创建 MAX 自动上报出口.</summary>
-        /// <param name="log">统一授权后的事件发送方法.</param>
-        /// <param name="enableStrategyEvents">是否附加决策、快照与展示机会的标量上报.</param>
-        /// <returns>负责广告事件和已归属收益的接收器.</returns>
-        public static FirebaseEventSink CreateMax(
-            Action<string, IReadOnlyDictionary<string, object>> log,
-            bool enableStrategyEvents)
-        {
-            return new FirebaseEventSink(log, (item, extra) =>
-            {
-                // 未匹配的通知可能是重复回调, 保留内部记录, 不自动计入收入.
-                var data = item.Data;
-                if (item.EventType != AdEventType.RevenuePaid || !(data.RevenueUsd >= 0 && data.RevenueUsd <= double.MaxValue))
-                    return;
-
-                // Firebase 标准金额为单次美元收益, 与加载估值和预测 eCPM 分离.
-                var row = new Dictionary<string, object>
-                {
-                    ["ad_platform"] = "AppLovin",
-                    ["ad_format"] = item.Format.ToString(),
-                    ["currency"] = "USD",
-                    ["value"] = data.RevenueUsd.Value
-                };
-                Add(row, "ad_unit_name", data.AdUnitId);
-                Add(row, "ad_source", data.Network);
-                Add(row, "placement", data.Placement);
-                Add(row, "level_id", data.ShowContext?.LevelId);
-                Add(row, "unit_id", data.ShowContext?.UnitId);
-                foreach (var pair in extra)
-                    row.Add(pair.Key, pair.Value);
-                log("ad_impression", row);
-            }, enableStrategyEvents);
-        }
-
-        /// <summary>启用数据组协议, 游戏只在原收益入口合并新增字段.</summary>
-        /// <param name="log">选档、快照、加载请求、加载结果、展示机会和展示失败事件的授权转发入口.</param>
-        /// <param name="impression">接收收益事实和待合并字段, 包括无法归属的收益.</param>
-        public FirebaseEventSink(Action<string, IReadOnlyDictionary<string, object>> log,
-            Action<AdEvent, IReadOnlyDictionary<string, object>> impression)
-            : this(log, impression, true)
-        {
-        }
-
-        /// <summary>为 SDK 直报和游戏自有计收入口绑定同一套广告点位.</summary>
-        /// <param name="log">每次调用都会检查授权的事件出口.</param>
-        /// <param name="impression">唯一的展示收益接收方法.</param>
-        /// <param name="enableStrategyEvents">已有单独策略出口的宿主可关闭内置映射, 避免重复发送.</param>
-        public FirebaseEventSink(
-            Action<string, IReadOnlyDictionary<string, object>> log,
-            Action<AdEvent, IReadOnlyDictionary<string, object>> impression,
-            bool enableStrategyEvents)
+        /// <summary>为七个广告点位绑定同一个发送入口, 包括已归属的 MAX 收益.</summary>
+        /// <param name="log">每次投递时检查授权的发送方法, 测试时绑定本地接收器.</param>
+        public FirebaseEventSink(Action<string, IReadOnlyDictionary<string, object>> log)
         {
             this._log = log ?? throw new ArgumentNullException(nameof(log));
-            this._impression = impression ?? throw new ArgumentNullException(nameof(impression));
-
-            // 复用同一个安全发送方法, 单个点位发送异常不会中断其他点位和广告流程.
-            if (enableStrategyEvents)
-                this._strategy = new FirebaseStrategyEventSink(Send);
         }
 
         /// <summary>按广告生命周期映射 SDK 点位, 展示提交由展示机会的状态记录.</summary>
         /// <param name="item">已绑定实际库存及展示上下文的事件.</param>
         public void Track(AdEvent item)
         {
-            var data = item.Data;
+            // 一次正式选档生成同键的决策和快照. 只有真实加载和可归属的收益产生对应远程记录.
             switch (item.EventType)
             {
+                case AdEventType.DecisionSelected:
+                    TrackDecision(item);
+                    break;
                 case AdEventType.LoadRequested:
                 case AdEventType.LoadSucceeded:
                 case AdEventType.LoadFailed:
                     TrackLoad(item);
                     break;
-                case AdEventType.ShowRejected when data.RejectReason == AdRejectReason.NoInventory:
-                case AdEventType.ShowFailed:
-                    // 插屏和激励共用失败口径, 按是否已经提交展示区分就绪状态.
-                    TrackFailure(item);
-                    break;
                 case AdEventType.RevenuePaid:
-                case AdEventType.RevenueUnmatched:
-                    // 不在此调用 LogEvent, 无法归属时也保留原收益事实.
-                    var extra = new Dictionary<string, object>();
-                    if (item.EventType == AdEventType.RevenuePaid)
-                    {
-                        // 迟到收益沿用原展示的决策和实际库存, 自定义出口与 MAX 直报共用这组字段.
-                        Add(extra, "decision_id", data.DecisionId);
-                        Add(extra, "load_decision_id", data.LoadDecisionId);
-                        Add(extra, "show_id", data.ShowId);
-                        Add(extra, "revenue_id", data.RevenueId);
-                        Add(extra, "ad_unique_id", data.LoadId);
-                        Add(extra, "flag", data.ShowContext?.Flag);
-
-                        // 同一版位可对应多种奖励, 迟到收益只能使用原展示快照.
-                        var rewardType = data.ShowContext?.RewardType;
-                        if (item.Format == AdFormat.REWARDED && !string.IsNullOrWhiteSpace(rewardType))
-                            Add(extra, "reward_type", rewardType);
-                    }
-                    this._impression(item, extra);
+                    TrackRevenue(item);
+                    break;
+                default:
+                    // 只有六种展示状态会映射为机会. 库存维护、发奖和未归属收益只在内部记录.
+                    TrackOpportunity(item);
                     break;
             }
+        }
 
-            // 选档和展示机会由策略接收器统一映射, 包括提交、无库存拦截和平台失败.
-            this._strategy?.Track(item);
+        /// <summary>一次已归属的 MAX 收益对应一条 ad_impression, 金额使用实际回调的单次美元值.</summary>
+        /// <param name="item">包含原展示与库存来源的收益事件.</param>
+        private void TrackRevenue(AdEvent item)
+        {
+            var data = item.Data;
+            if (!(data.RevenueUsd >= 0 && data.RevenueUsd <= double.MaxValue))
+                return;
+
+            // 迟到收益只读原展示的上下文和真实加载键, 避免使用下一轮的单元或版位.
+            var row = new Dictionary<string, object>
+            {
+                ["ad_platform"] = "AppLovin",
+                ["ad_format"] = item.Format.ToString(),
+                ["currency"] = "USD",
+                ["value"] = data.RevenueUsd.Value
+            };
+            Add(row, "ad_unit_name", data.AdUnitId);
+            Add(row, "ad_source", data.Network);
+            Add(row, "placement", data.Placement);
+            Add(row, "level_id", data.ShowContext?.LevelId);
+            Add(row, "unit_id", data.ShowContext?.UnitId);
+            Add(row, "decision_id", data.DecisionId);
+            Add(row, "load_decision_id", data.LoadDecisionId);
+            Add(row, "show_id", data.ShowId);
+            Add(row, "revenue_id", data.RevenueId);
+            Add(row, "ad_unique_id", data.LoadId);
+            Add(row, "flag", data.ShowContext?.Flag);
+
+            // 同一版位可对应多种激励用途, 插屏收益跳过这项参数.
+            var rewardType = data.ShowContext?.RewardType;
+            if (item.Format == AdFormat.REWARDED && !string.IsNullOrWhiteSpace(rewardType))
+                Add(row, "reward_type", rewardType);
+            Send("ad_impression", row);
         }
 
         /// <summary>每次实际发单和对应的首次终态各发送一条, 共享完整加载标识.</summary>
@@ -137,7 +89,7 @@ namespace LSFramework.Ads.Tracking.Firebase
             if (item.EventType == AdEventType.LoadRequested)
             {
                 // 使用发单时的 UTC 时间和实际档位. 同轮退档沿用原预测价, 仅同档重试有父请求.
-                Add(row, "decision_id", data.LoadDecisionId ?? data.DecisionId);
+                Add(row, "decision_id", data.LoadDecisionId);
                 Add(row, "request_time_ms", item.TimestampUtc);
                 Add(row, "load_reason", data.LoadReason?.ToString());
                 Add(row, "actual_tier", (int?)data.ActualTier);

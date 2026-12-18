@@ -26,7 +26,7 @@ namespace LSFramework.Ads.Decision.Features
             if (store != null)
                 this._persistence = new AdStatisticsPersistence(store, Capture);
 
-            // 使用明确的格式列表, 暂不订阅旧版开屏事件.
+            // 插屏与激励分别恢复自己的价格历史和上探额度.
             foreach (var format in new[] { AdFormat.INTER, AdFormat.REWARDED })
             {
                 var stored = this._persistence?.Restore(format) ?? new AdStatisticsSnapshot { Format = format };

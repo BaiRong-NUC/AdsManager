@@ -8,6 +8,7 @@ using LSFramework.Ads.Storage.Tracking;
 using LSFramework.Ads.Flow;
 using LSFramework.Ads.Tests.AI.Test.Flow;
 using LSFramework.Ads.Tests.AI.Test.Preload;
+using LSFramework.Ads.Tests.AI.Test.Scheduling;
 using LSFramework.Ads.Tests.Support;
 using LSFramework.Ads.Tracking;
 using LSFramework.Ads.Tracking.Events;
@@ -36,7 +37,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
                 }
             };
             var decisions = new List<IReadOnlyDictionary<string, object>>();
-            var sink = FirebaseEventSink.CreateMax((name, row) =>
+            var sink = new FirebaseEventSink((name, row) =>
             {
                 if (name == "ls_ad_decision")
                     decisions.Add(row);
@@ -70,7 +71,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
                 // 同一格式连续确认并结算三次, 最新一次是真实零元, 使用独立的来源码检查窗口排序.
                 using var history = new AdStatisticsSink();
                 var rows = new Dictionary<string, IReadOnlyDictionary<string, object>>();
-                var tracker = new AdTracker(history, FirebaseEventSink.CreateMax((name, row) => rows[name] = row));
+                var tracker = new AdTracker(history, new FirebaseEventSink((name, row) => rows[name] = row));
                 foreach (var price in new[] { 2, 1, 0 })
                 {
                     var data = new AdEventData { ShowId = tracker.NewShowId(), ShowSource = (AdShowSource)(price + 1) };
@@ -129,7 +130,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
             // 用本地出口模拟决策摘要发送抛错, 快照和后续加载仍应送达.
             var snapshots = new List<IReadOnlyDictionary<string, object>>();
             var requests = 0;
-            var tracker = new AdTracker(FirebaseEventSink.CreateMax((name, row) =>
+            var tracker = new AdTracker(new FirebaseEventSink((name, row) =>
             {
                 if (name == "ls_ad_decision")
                     throw new InvalidOperationException("模拟决策发送异常.");
@@ -208,7 +209,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
             using var history = new AdStatisticsSink();
             var events = new RecordingAdEventSink();
             IReadOnlyDictionary<string, object> snapshot = null;
-            var tracker = new AdTracker(history, events, FirebaseEventSink.CreateMax((name, row) =>
+            var tracker = new AdTracker(history, events, new FirebaseEventSink((name, row) =>
             {
                 if (name == "ls_ad_snapshot")
                     snapshot = row;
@@ -319,7 +320,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
                     Diagnostics = new AdTrackingOptions { FloorUsd = (_, _) => ++floors }
                 };
                 using var history = new AdStatisticsSink();
-                var firebase = FirebaseEventSink.CreateMax((_, _) => { });
+                var firebase = new FirebaseEventSink((_, _) => { });
                 var tracker = detailed ? new AdTracker(history, firebase, new RecordingAdEventSink()) : new AdTracker(history, firebase);
                 using var flow = new AdFlow(config, new RecordingAdLoader(), new RecordingAdPresenter(), (_, _) => true,
                     TestPrices.First, tracker: tracker);
@@ -353,20 +354,23 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
                     ModelContext = () => new AdModelContext { SessionSeconds = 0, ActiveDays7D = 8, InstallDays = -1 }
                 };
 
-                // 先产生完整的展示机会, 退出时不足 20 行也必须写完.
+                // 让基准在前台复核时过期, 随后展示有效梯度. 退出时不足 20 行也必须写完.
+                using var clock = new ManualScheduler();
                 var presenter = new RecordingAdPresenter();
                 var local = new AdJsonLinesSink(directory.FullName);
                 var snapshots = new List<IReadOnlyDictionary<string, object>>();
-                var firebase = FirebaseEventSink.CreateMax((name, row) =>
+                var firebase = new FirebaseEventSink((name, row) =>
                 {
                     if (name == "ls_ad_snapshot")
                         snapshots.Add(row);
                 });
                 using (local)
-                using (var flow = new AdFlow(config, new RecordingAdLoader(), presenter, (_, _) => true,
-                    TestPrices.First, tracker: new AdTracker(history, local, firebase)))
+                using (var flow = new AdFlow(config, new RecordingAdLoader(), presenter, (_, id) => id == "target",
+                    TestPrices.First, clock, new AdTracker(history, local, firebase)))
                 {
                     flow.PreloadOnSdkReady();
+                    flow.OnAdLoaded(AdFormat.REWARDED, "base");
+                    flow.OnForeground();
                     flow.OnAdLoaded(AdFormat.REWARDED, "target");
                     flow.TryShowRewarded("测试版位", null);
                     var session = presenter.Requests.Single();
@@ -383,6 +387,13 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
                 var rows = lines.Select(line => JsonSerializer.Deserialize<JsonElement>(line)).ToArray();
                 TestAssert.That(rows.Select(row => row.GetProperty("Sequence").GetInt32()).SequenceEqual(Enumerable.Range(1, rows.Length)),
                     "本地事件顺序不连续.");
+
+                // 事件类型写入名称, 编号重新排列后库存失效与展示请求仍能独立识别.
+                var expired = rows.Single(row => row.GetProperty("EventType").GetString() == nameof(AdEventType.InventoryExpired));
+                var requested = rows.Single(row => row.GetProperty("EventType").GetString() == nameof(AdEventType.ShowRequested));
+                TestAssert.That(expired.GetProperty("Data").GetProperty("AdUnitId").GetString() == "base" &&
+                    expired.GetProperty("Sequence").GetInt64() < requested.GetProperty("Sequence").GetInt64(),
+                    "库存失效与后续展示机会的名称、单元或顺序错误.");
 
                 // 校验每条事件的首版协议. 正式选档的两份候选快照分别读取, 模型输入只取预测前时点.
                 TestAssert.That(AdEvent.SchemaVersion == 1 && rows.All(row => row.GetProperty("SchemaVersion").GetInt32() == AdEvent.SchemaVersion),

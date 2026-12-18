@@ -10,7 +10,7 @@ namespace LSFramework.Ads.Tracking.Events
         LoadFailed, // 平台加载失败或调用抛错.
         LoadRetryScheduled, // 成功登记重试任务.
         LoadRetryCancelled, // 取消尚未执行的重试.
-        InventoryExpired = 9, // 保持历史事件编号, 8 已停用.
+        InventoryExpired, // 平台复核确认已缓存的广告失效.
         ShowRequested, // 收到业务展示请求.
         ShowRejected, // 提交平台前请求被拦截.
         ShowSubmitted, // 即将调用平台展示接口.

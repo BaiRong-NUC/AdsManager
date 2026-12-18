@@ -258,7 +258,7 @@ namespace LSFramework.Ads
             _local = null;
         }
 
-        /// <summary>每次进入 Play Mode 重置宿主, 兼容关闭 Domain Reload 的编辑器设置.</summary>
+        /// <summary>进入 Play Mode 或退出应用时释放静态订阅, 防止关闭 Domain Reload 后重复接收回调.</summary>
         [UnityEngine.RuntimeInitializeOnLoadMethod(UnityEngine.RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void ResetForPlayMode()
         {

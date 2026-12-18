@@ -6,7 +6,7 @@
 
 ## 七个自动上报点位
 
-SDK 初始化时自动连接七个广告点位。展示提交由 `ls_ad_opportunity` 的 `submitted` 状态记录。游戏业务点位按需走[公共上报入口](../../SDK/README.md#数据出口)。游戏保留原收益入口时可通过自定义接收器合并字段。两条收益路径互斥，见 [接入配置](../../SDK/README.md#数据出口)和[埋点协议](../Analyzes/广告埋点对接.md)。
+SDK 初始化时由一个 `FirebaseEventSink` 自动发送七个广告点位。展示提交由 `ls_ad_opportunity` 的 `submitted` 状态记录。游戏业务点位按需走[公共上报入口](../../SDK/README.md#数据出口)。自定义 `Tracking.Sink` 接管整个广告出口。[埋点协议](../Analyzes/广告埋点对接.md)
 
 ```mermaid
 flowchart TD
@@ -33,19 +33,16 @@ flowchart TD
     Contracts --> Local["本地 JSONL v1<br/>决策含预测输入与采用时状态"]
     Contracts -->|展示与收益| Features["Decision/Features<br/>本地推理历史"]
     Features -->|同格式历史快照| Next[下一轮 Decision]
-    Contracts --> Firebase["FirebaseEventSink<br/>数据组埋点映射"]
-    Firebase -->|自动映射| Strategy["FirebaseStrategyEventSink<br/>选档、快照与机会"]
-    Strategy --> Choice["ls_ad_decision"]
-    Strategy -->|FirebaseSnapshotEncoder| Snapshot["ls_ad_snapshot"]
-    Strategy --> Opportunity["ls_ad_opportunity"]
-    Firebase -->|收益二选一| Revenue{"谁负责计收？"}
+    Contracts --> Select{配置 Tracking.Sink？}
+    Select -->|是| Custom[自定义接收器]
+    Select -->|否| Firebase["FirebaseEventSink<br/>统一映射七个广告点位"]
+    Firebase --> Choice["ls_ad_decision"]
+    Firebase -->|FirebaseSnapshotEncoder| Snapshot["ls_ad_snapshot"]
+    Firebase --> Opportunity["ls_ad_opportunity"]
     Firebase --> Request["ls_ad_request"]
     Firebase --> Load["ls_ad_load"]
     Firebase --> Fail["ls_fail_display"]
-    Revenue -->|已有入口| Existing[游戏发送前合并字段]
-    Revenue -->|默认 CreateMax| Direct[仅直报已归属收益]
-    Existing --> Impression["ad_impression"]
-    Direct --> Impression
+    Firebase -->|仅已归属的有效收益| Impression["ad_impression"]
     Request --> BQ["Firebase Analytics → BigQuery"]
     Load --> BQ
     Fail --> BQ
@@ -60,8 +57,8 @@ flowchart TD
     classDef event fill:#fff3e0,stroke:#fb8c00,color:#604020
     classDef cloud fill:#f3e5f5,stroke:#9575cd,color:#493669
     class Decision,Flow,Inventory,Tracking,Contracts core
-    class Game,Host,MAX,Local,Features,Training data
-    class Firebase,Revenue,Request,Load,Fail,Impression,Strategy,Choice,Snapshot,Opportunity event
+    class Game,Host,MAX,Local,Features,Training,Custom data
+    class Firebase,Request,Load,Fail,Impression,Choice,Snapshot,Opportunity event
     class BQ cloud
 ```
 
@@ -71,9 +68,7 @@ flowchart TD
 
 ## Firebase 出口
 
-默认使用 [FirebaseEventSink](../../SDK/Runtime/Tracking/Firebase/FirebaseEventSink.cs)、[快照编码器](../../SDK/Runtime/Tracking/Firebase/FirebaseSnapshotEncoder.cs) 和[响应编码器](../../SDK/Runtime/Tracking/Firebase/NetworkResponseEncoder.cs)。自定义 `FirebaseEventSink(log, impression)` 时，`log` 自动接收决策、快照、加载请求、加载结果、展示机会和展示失败六类事件，`impression` 接收收益事实及待合并字段。
-
-`FirebaseEventSink.CreateMax(log)` 将已归属的 MAX 收益也交给 `log`。同一笔收益只选一个出口，见 [接入配置](../../SDK/README.md#数据出口)。
+`new FirebaseEventSink(log)` 将七个点位交给同一个发送方法。主文件处理[请求、加载、失败和收益](../../SDK/Runtime/Tracking/Firebase/FirebaseEventSink.cs)，同一类的[策略文件](../../SDK/Runtime/Tracking/Firebase/FirebaseEventSink.Strategy.cs)处理决策、快照和展示机会。快照与渠道响应分别由[快照编码器](../../SDK/Runtime/Tracking/Firebase/FirebaseSnapshotEncoder.cs)和[响应编码器](../../SDK/Runtime/Tracking/Firebase/NetworkResponseEncoder.cs)生成。每条事件独立处理发送异常。
 
 [UnityFirebaseReporter.LogEvent](../../SDK/Runtime/Tracking/Firebase/UnityFirebaseReporter.cs) 是可复用的 Unity 发送方法。在 Unity 主线程调用，每次发送前检查游戏提供的就绪和授权条件。条件不满足时丢弃，不缓存补传。`null` 参数值省略，布尔值转 1/0，整数转 `long`，浮点转 `double`。参数超过 25 个、名称超长、字符串超过 100 字符、类型不支持或数值非有限时跳过整条事件并告警。此出口只控制经它发送的事件，不控制 Firebase 自动采集。
 
@@ -86,7 +81,7 @@ flowchart TD
 | 字段 | 读取约定 |
 | --- | --- |
 | `SchemaVersion`、`SessionId`、`EventId`、`Sequence`、`TimestampUtc` | 逐行校验 `SchemaVersion=1`，按完整 `EventId` 去重。`Sequence` 只在同一运行周期内排序，时间为 UTC 毫秒 |
-| `EventType`、`Format` | 事件名和格式为字符串。`Data` 内部枚举按数值序列化，例如 `ModelInput.Format` 的 `0` 为 `INTER`，`1` 为 `REWARDED` |
+| `EventType`、`Format` | JSONL 顶层使用名称字符串。`AdEventType` 在代码中从 1 连续编号，`InventoryExpired` 为 8，`ShowRequested` 为 9。`Data` 内部枚举按数值序列化，例如 `ModelInput.Format` 的 `0` 为 `INTER`，`1` 为 `REWARDED` |
 | `Data` | [生命周期数据](../../SDK/Runtime/Tracking/Events/AdEvent.cs)。`DecisionSelected` 提供选档摘要和两个采样时点，后续事件通过 ID 关联。未知或未发生的事实保留空值 |
 | `RecentShows[].Source`、`ShowSource` | `0` 未知、`1` 普通基准、`2` 常规梯度、`3` 上探高档、`4` 上探基准兜底、`5` 复用上探梯度、`6` 上探失败后原常规档。已结算用 `RevenueUsd` 非空判断，`RevenueUtcMs` 是收入到达时间 |
 
@@ -131,7 +126,7 @@ flowchart TD
 | `DecisionOrigin`、`LoadOrigin` | 两个时点各自的 `Id`、`Country`、`ConfigVersion`、`PolicyVersion`、`ModelVersion`、`IsProbe` | 在决策和发单时冻结。加载来源在占用后进入展示链，奖励、关闭、失败及迟到收入沿用同一份值 |
 | `LoadId` | 一次真实加载及其库存 | 每次发单新建；自动重试用 `ParentLoadId` 指向上次失败 |
 | `ShowId` | 一次进入采集流程的业务展示机会 | 每次请求新建，即使无库存也能记录 |
-| `RevenueId` | 一次收益记录 | 不能假定与游戏既有收益事件共享 |
+| `RevenueId` | 一次收益记录 | 由 SDK 分配，训练端按此键去重 |
 | `SessionId`、`Sequence`、`EventId` | 运行周期、周期内顺序、单条事件 | 同毫秒按序号区分，同一条事件分发到多个接收器时 ID 不变 |
 
 同轮最多两笔梯度请求。常规退一档用 `LowerTier`，上探 H 失败后回到 N 用 `ProbeNormal`。两者沿用 `DecisionId`、原始 `TargetTier` 和 `PredictedEcpm`，按实际档位写 `ActualTier`，分配新 `LoadId`。只有同档 `Retry` 使用 `ParentLoadId`。独立基准加载的预测价留空。原目标的 `DecisionResolved` 仍记录失败。

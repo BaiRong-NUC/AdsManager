@@ -78,7 +78,6 @@ namespace LSFramework.Ads.Inventory.Loading
             }
 
             // 只为实际取得加载资格的请求登记策略和来源, 且先于平台可能同步返回的结果.
-            var requestLoader = this._loader as IAdRequestLoader;
             var loadId = Events?.NewLoadId() ?? Guid.NewGuid().ToString("N");
             var source = new AdLoadContext(unit.Format, unit.AdUnitId, plan, loadId, this._elapsed());
             unit.LoadContext = source;
@@ -88,10 +87,7 @@ namespace LSFramework.Ads.Inventory.Loading
             // 调用平台前单元已进入 Loading, 即使适配器在 Load 内同步回调, 也能找到这次在途请求.
             try
             {
-                if (requestLoader != null)
-                    requestLoader.Load(unit.Format, unit.AdUnitId, loadId);
-                else
-                    this._loader.Load(unit.Format, unit.AdUnitId);
+                this._loader.Load(unit.Format, unit.AdUnitId, loadId);
             }
             catch (Exception exception)
             {
@@ -125,20 +121,12 @@ namespace LSFramework.Ads.Inventory.Loading
             }
         }
 
-        /// <summary>将成功回调交给已登记的单元, 由库存判断是否仍在等待加载结果.</summary>
-        /// <param name="format">平台回传的广告格式.</param>
-        /// <param name="adUnitId">平台回传的广告单元 ID.</param>
-        public void OnAdLoaded(AdFormat format, string adUnitId)
-        {
-            OnAdLoaded(format, adUnitId, null);
-        }
-
         /// <summary>校验回调所属请求, 成功时固定库存就绪时刻.</summary>
         /// <param name="format">广告格式.</param>
         /// <param name="adUnitId">广告单元.</param>
-        /// <param name="loadId">发单时的请求标识, 旧平台传空.</param>
+        /// <param name="loadId">平台回传的原始加载标识, MAX 回调缺少该字段时为空.</param>
         /// <param name="info">本次加载的渠道、估值及响应.</param>
-        public void OnAdLoaded(AdFormat format, string adUnitId, string loadId, AdPlatformInfo info = default)
+        public void OnAdLoaded(AdFormat format, string adUnitId, string loadId = null, AdPlatformInfo info = default)
         {
             if (!TryGetLoadingUnit(format, adUnitId, loadId, nameof(OnAdLoaded), out var unit))
                 return;
@@ -219,7 +207,7 @@ namespace LSFramework.Ads.Inventory.Loading
             }
 
             // 能回传 ID 的平台禁止降级匹配, 防止旧请求误清理同一单元的新请求.
-            if ((this._loader is IAdRequestLoader || loadId != null) && unit.LoadContext.LoadId != loadId)
+            if ((this._loader.ReturnsLoadId || loadId != null) && unit.LoadContext.LoadId != loadId)
             {
                 AdsLog.Warn($"忽略 {callbackName}, format={format}, id={adUnitId}, 请求标识不匹配, 保留当前加载.");
                 return false;

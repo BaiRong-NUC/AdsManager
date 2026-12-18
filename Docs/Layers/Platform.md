@@ -7,7 +7,7 @@
 | 平台通知 | 当前交给核心的内容 | 对接限制 |
 | --- | --- | --- |
 | 加载成功 | 格式、单元 ID、渠道、估值和响应 | [MaxAdDetails](../../SDK/Runtime/Platform/Max/MaxAdDetails.cs) 只提取可用字段 |
-| 加载失败 | 格式、单元、失败原因、可重试性、错误码 | `-5603` 按无效单元处理。当前采集的是错误分类，不是完整错误原文 |
+| 加载失败 | 格式、单元、失败原因、可重试性、错误码 | MAX 8.7.1 的 `MaxSdkBase.ErrorCode.InvalidAdUnitId`（`-5603`）会禁用该单元。远程只记录脱敏错误分类 |
 | 确认展示 | 原会话确认展示，记录可用的素材和渠道线索 | `Show` 正常返回不能代替本回调 |
 | 展示失败 | 取回原会话，传递错误码、错误说明、渠道和估值 | 使用失败回调当时可见的信息 |
 | 奖励、关闭 | 转交匹配的激励或插屏会话 | 关闭不代替奖励，解绑后才通知游戏 |
@@ -15,7 +15,26 @@
 
 ## 平台接口
 
-[Platform/Contracts](../../SDK/Runtime/Platform/Contracts/) 中的 `IAdLoader` 接收格式与单元，`IAdRequestLoader` 另接收 `loadId` 并在结果中原样传回。`IAdPresenter` 接收已绑定的 `AdShowSession`。`AdPlatformInfo` 传递允许的回调字段，`AdShowContext` 由游戏提供对局与奖励信息。
+[IAdLoader](../../SDK/Runtime/Platform/Contracts/IAdLoader.cs) 统一使用 `Load(format, adUnitId, loadId)`。每笔真实请求取得独立标识。`ReturnsLoadId` 描述平台回调能力，成功和失败使用同一校验规则。`IAdPresenter` 接收已绑定的 `AdShowSession`。`OnAdDisplayFailed` 接收可空错误码、说明和平台信息。
+
+```mermaid
+sequenceDiagram
+    participant I as Inventory
+    participant P as IAdLoader
+    participant F as AdFlow
+    I->>P: Load(format, adUnitId, loadId)
+    alt ReturnsLoadId 为真
+        P-->>F: 成功或失败，带发单时的 loadId
+    else MAX 回调
+        P-->>F: 成功或失败，带格式、单元和平台信息
+    end
+    F->>I: 转交回调与可用标识
+    alt 格式、单元、在途状态或标识校验失败
+        I->>I: 忽略本次回调，保留在途请求
+    else 校验通过
+        I->>I: 按原 LoadId 结算一次
+    end
+```
 
 ## MAX Bidding 的加载字段
 
@@ -33,7 +52,7 @@
 
 ## 迟到回调
 
-MAX 当前实现 `IAdLoader`，不回传 SDK 自建的 `LoadId`。核心以格式、单元和在途状态核验。同一单元重试后，不能保证分辨旧加载的迟到结果。把最近的 ID 填给所有旧回调并不能解决这个问题。
+`ReturnsLoadId=true` 时，缺少标识或标识不匹配的回调都会被忽略。MAX 的 `ReturnsLoadId=false`，实际回调只提供单元和平台信息，适配器按对应订阅补充格式。库存核对格式、单元和在途状态，显式传入的标识也必须匹配。同一单元重试后，MAX 缺少可区分前后两笔请求的标识，无法可靠识别前一笔的迟到结果。
 
 展示关闭后仍可能收到收益。适配器按格式、单元及可用的版位、素材、渠道筛选等待记录，每个单元最多保留 32 条待归属会话。没有唯一匹配时不强行绑定。数据组需要的 `ad_unique_id` 也必须服从此规则。
 

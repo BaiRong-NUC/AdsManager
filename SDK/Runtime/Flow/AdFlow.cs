@@ -160,20 +160,12 @@ namespace LSFramework.Ads.Flow
                 this._preloader.Events?.Unmatched(format, unit, usd, network, precision);
         }
 
-        /// <summary>将平台加载成功事件交给原单元的库存, 使已就绪的广告可供展示.</summary>
-        /// <param name="format">平台回传的广告格式.</param>
-        /// <param name="adUnitId">平台回传的广告单元 ID.</param>
-        public void OnAdLoaded(AdFormat format, string adUnitId)
-        {
-            OnAdLoaded(format, adUnitId, null);
-        }
-
-        /// <summary>将带原始请求标识的成功回调交给库存校验.</summary>
+        /// <summary>将加载成功回调交给库存, 核验格式、单元和平台可回传的请求标识.</summary>
         /// <param name="format">广告格式.</param>
         /// <param name="adUnitId">广告单元.</param>
-        /// <param name="loadId">发单时的标识, 旧平台传空.</param>
+        /// <param name="loadId">平台回传的原始加载标识, MAX 回调缺少该字段时为空.</param>
         /// <param name="info">本次回调的渠道信息.</param>
-        public void OnAdLoaded(AdFormat format, string adUnitId, string loadId, AdPlatformInfo info = default)
+        public void OnAdLoaded(AdFormat format, string adUnitId, string loadId = null, AdPlatformInfo info = default)
         {
             if (!this._disposed)
                 this._preloader.OnAdLoaded(format, adUnitId, loadId, info);

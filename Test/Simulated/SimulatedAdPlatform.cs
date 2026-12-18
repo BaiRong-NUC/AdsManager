@@ -18,6 +18,7 @@ namespace LSFramework.Ads.Test.Simulated
         private readonly SynchronizationContext _context; // 可单步执行的测试队列.
         private readonly CancellationToken _exitToken; // 测试结束后停止回调.
         private readonly HashSet<(AdFormat, string)> _ready = new HashSet<(AdFormat, string)>(); // 已备货的模拟单元.
+        public bool ReturnsLoadId => true; // 每次投递都捕获发单时的标识, 供库存校验迟到回调.
         internal static Func<AdFlowConfig, AdTierModel, AdTracker, AdFlow> FlowFactory { get; set; } // 可选的模拟平台和调度器绑定方法.
 
         /// <summary>复用游戏配置和真实采集器, 仅替换平台和主线程调度.</summary>
@@ -35,12 +36,12 @@ namespace LSFramework.Ads.Test.Simulated
             // 默认模拟器沿用主线程单步投递, 在首次加载之前绑定成功回调.
             var platform = new SimulatedAdPlatform(context, CancellationToken.None);
             var flow = new AdFlow(config, platform, platform, platform.IsReady, model, tracker: tracker);
-            platform.AdLoaded += flow.OnAdLoaded;
+            platform.AdLoaded += (format, id, loadId) => flow.OnAdLoaded(format, id, loadId);
             return flow;
         }
 
-        /// <summary>模拟加载完成, 按发起加载时的格式和单元 ID 通知库存.</summary>
-        public event Action<AdFormat, string> AdLoaded;
+        /// <summary>模拟加载完成, 按发单时的格式、单元与请求标识通知库存.</summary>
+        public event Action<AdFormat, string, string> AdLoaded;
 
         /// <summary>绑定当前游戏运行期间的回调队列.</summary>
         /// <param name="context">Unity 主线程的同步上下文.</param>
@@ -54,14 +55,15 @@ namespace LSFramework.Ads.Test.Simulated
         /// <summary>异步完成一次模拟加载, 让同帧点击能观察到在途状态.</summary>
         /// <param name="format">本次加载的广告格式.</param>
         /// <param name="adUnitId">本次加载的单元 ID.</param>
-        public void Load(AdFormat format, string adUnitId)
+        /// <param name="loadId">异步回调需要原样传回的请求标识.</param>
+        public void Load(AdFormat format, string adUnitId, string loadId)
         {
             // 平台先持有广告再通知核心, 后续展示可以独立复核就绪状态.
             Post(() =>
             {
                 this._ready.Add((format, adUnitId));
                 AdsLog.Info($"模拟广告已就绪, format={format}, adUnitId={adUnitId}.");
-                this.AdLoaded?.Invoke(format, adUnitId);
+                this.AdLoaded?.Invoke(format, adUnitId, loadId);
             });
         }
 

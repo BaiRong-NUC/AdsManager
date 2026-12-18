@@ -9,11 +9,11 @@ stateDiagram-v2
     [*] --> Idle
     Idle --> Loading: Base 独立发单，梯度需无在途且本轮未满两笔
     Loading --> Idle: 发单前登记被拒，归还加载权
-    Loading --> Loading: 跨轮或手动预加载，等待原回调
+    Loading --> Loading: 跨轮、重复备货或回调校验失败，等待原结果
     Loading --> Ready: 成功，保存原 LoadId 和可用估值
     Loading --> Idle: 明确失败或加载抛错，通知流程
     Ready --> Reserved: 复核通过并占用原 LoadId
-    Ready --> Idle: 确认失效
+    Ready --> Idle: 平台确认失效，记录 InventoryExpired
     Reserved --> Idle: 正常关闭或展示失败
 ```
 
@@ -21,7 +21,7 @@ stateDiagram-v2
 
 `AdLoadPlan` 和 `AdLoadContext` 固定发单时的 `AdDecisionOrigin`。异步预测期间，基准可携带地区和版本，决策 ID 留空。成功后 `AdLoadContext.ValueUsd` 保存非负有限的单次美元估值，供 Flow 比较两份就绪库存。`AdReadiness` 返回在途、加载失败、明确过期、查询异常或可用状态。平台复核异常时保留原库存。
 
-`OnAdLoaded` 与 `OnAdLoadFailed` 先核对单元、在途状态和平台支持的请求 ID，再通过 [AdLoadResult](../../SDK/Runtime/Inventory/Loading/AdLoadResult.cs) 交付一次终态、耗时、错误码和重试许可。
+`AdPreloader` 调用 `IAdLoader.Load(format, adUnitId, loadId)`。`OnAdLoaded` 与 `OnAdLoadFailed` 核对格式、单元、在途状态与 `ReturnsLoadId` 声明的标识要求，通过 [AdLoadResult](../../SDK/Runtime/Inventory/Loading/AdLoadResult.cs) 交付一次终态、耗时、错误码和重试许可。[平台回调时序](Platform.md#平台接口)
 
 ## 谁负责再次加载
 

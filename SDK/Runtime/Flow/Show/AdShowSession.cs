@@ -120,18 +120,11 @@ namespace LSFramework.Ads.Flow.Show
             Finish(AdShowEndReason.Closed);
         }
 
-        /// <summary>平台报告无法展示时记录失败并释放本次占用.</summary>
-        public void OnAdDisplayFailed()
-        {
-            // 兼容未提供错误详情的平台入口.
-            OnAdDisplayFailed(null, null);
-        }
-
         /// <summary>接收平台提供的通用错误信息, 仅首次失败触发恢复.</summary>
         /// <param name="errorCode">平台错误码, 未提供时为空.</param>
         /// <param name="errorMessage">平台错误说明, 未提供时为空.</param>
         /// <param name="info">平台展示失败时提供的渠道与估值.</param>
-        public void OnAdDisplayFailed(int? errorCode, string errorMessage, AdPlatformInfo info = default)
+        public void OnAdDisplayFailed(int? errorCode = null, string errorMessage = null, AdPlatformInfo info = default)
         {
             if (IsFinished)
                 return;

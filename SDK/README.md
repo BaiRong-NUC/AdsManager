@@ -37,7 +37,7 @@ AdsManager.TryShowInterstitial("GameWin");
 
 ## 接入预测
 
-在 `Init` 前设置 `config.Model` 和价格分界。用 `config.ModelContext` 返回 `LSFramework.Ads.Decision.Data.AdModelContext`，每次推理只读一次。固定字段为 `Country`、`DeviceBrand`、`OsVersion`、`Language`，序列字段为 `InstallDays`、`ActiveDays7D`、`SessionSeconds`、`TodayPlayTime`。格式与同格式广告历史由 SDK 补齐。旧接口迁移见[更新记录](CHANGELOG.md)。
+在 `Init` 前设置 `config.Model` 和价格分界。用 `config.ModelContext` 返回 `LSFramework.Ads.Decision.Data.AdModelContext`，每次推理只读一次。固定字段为 `Country`、`DeviceBrand`、`OsVersion`、`Language`，序列字段为 `InstallDays`、`ActiveDays7D`、`SessionSeconds`、`TodayPlayTime`。格式与同格式广告历史由 SDK 补齐。[19 项特征说明](../Docs/Analyzes/PixelAntsColony-数据维度对齐.md)
 
 ## 美国插屏实验
 
@@ -106,15 +106,15 @@ if (AdsManager.TryShowInterstitial(placement))
 
 公共入口复用 `Tracking.CanSend`，业务参数由游戏传入。未初始化、退出后或未授权时丢弃事件。自定义 `Tracking.Sink` 只替换广告出口，游戏主动调用的 `FirebaseReporter.LogEvent` 仍直接走公共入口。
 
-`ModelContext.Country` 可传二字码、三字码、英文名或简体中文名。模型与 `decision_country` 共用规范化地区代码，例如 `United States`、`USA` 和 `美国` 都转为 `US`。跳过推理或未知时填 `UNKNOWN`。策略与配置版本可通过 `Tracking.PolicyVersion`、`Tracking.ConfigVersion` 传入。默认接入只需正常初始化和调用展示接口。已有独立策略上报的项目可以在初始化前设置 `Tracking.EnableStrategyEvents = false` 避免重复投递。
+`ModelContext.Country` 可传二字码、三字码、英文名或简体中文名。模型与 `decision_country` 共用规范化地区代码，例如 `United States`、`USA` 和 `美国` 都转为 `US`。跳过推理或未知时填 `UNKNOWN`。策略与配置版本可通过 `Tracking.PolicyVersion`、`Tracking.ConfigVersion` 传入。
 
 动态授权可在初始化前设置 `config.Tracking.CanSend = () => firebaseReady && consentGranted`，拒绝时丢弃当前事件。SDK 不修改 Firebase 全局采集配置。配置 `Tracking.Sink` 会替换整个默认远程出口，授权检查由自定义接收器负责。本地历史与明细分别由 `LocalStatistics` 和 `LocalFiles` 控制。
 
-如需沿用游戏已有的收益入口，设置 `config.Tracking.Sink = new FirebaseEventSink(log, impression)`。`log` 接收其余六个点位，`impression` 在原收益入口合并关联字段。自定义出口自行检查授权，确保每笔收入只上报一次。
+如需自定义发送方法并使用 SDK 的七点位映射，在初始化前设置 `config.Tracking.Sink = new FirebaseEventSink(log)`。`log` 接收事件名和参数字典，包括已归属的 `ad_impression`。也可以直接实现 `IAdEventSink` 消费内部事件。自定义出口负责授权和收益去重。[事件分发流程](../Docs/Layers/Tracking.md)
 
 ## 决策快照与本地调试
 
-默认上报的 `ls_ad_snapshot` 使用 `snapshot_version=1`，由 SDK 从同一次选档生成。`Tracking.ModelVersion` 标识模型版本。`Tracking.EnableStrategyEvents=false` 同时关闭决策、快照和展示机会，保留加载请求、加载结果、展示失败和收益。
+`ls_ad_snapshot` 使用 `snapshot_version=1`，与 `ls_ad_decision` 在同一次选档生成。`model_version` 取选档开始时的 `Tracking.ModelVersion`，缺省为 `UNKNOWN`。
 
 在 Firebase 项目中启用 Analytics 到 BigQuery 的导出。[训练端](../Training/README.md) 通过相同 `decision_id` 关联决策和快照，恢复当时的 19 项模型输入、同格式近期展示和两段库存。[七个点位的逐项参数](../Docs/Analyzes/广告埋点对接.md)
 

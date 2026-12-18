@@ -1,51 +1,11 @@
-using System;
 using System.Collections.Generic;
 using LSFramework.Ads.Tracking.Events;
 using LSFramework.Ads.Utils.Logging;
-using static LSFramework.Ads.Tracking.Firebase.FirebaseEventSink;
 
 namespace LSFramework.Ads.Tracking.Firebase
 {
-    /// <summary>将正式选档的摘要、紧凑快照与业务展示机会映射为独立点位.</summary>
-    public sealed class FirebaseStrategyEventSink : ICompactSnapshotSink
+    public sealed partial class FirebaseEventSink
     {
-        private readonly Action<string, IReadOnlyDictionary<string, object>> _log; // 每次调用检查授权的事件出口.
-
-        bool ICompactSnapshotSink.NeedsSnapshot => true; // 单独绑定策略接收器也需要预测前和采用时两份状态.
-
-        /// <summary>绑定三个策略点位共用的事件出口.</summary>
-        /// <param name="log">Unity 使用 FirebaseReporter.LogEvent, 离线验证使用本地接收器.</param>
-        public FirebaseStrategyEventSink(Action<string, IReadOnlyDictionary<string, object>> log)
-        {
-            this._log = log ?? throw new ArgumentNullException(nameof(log));
-        }
-
-        /// <summary>只在正式选档或业务展示状态变化时上报, 其他内部事件由各自的接收器处理.</summary>
-        /// <param name="item">由采集器固定时间和关联标识的事件.</param>
-        public void Track(AdEvent item)
-        {
-            // DecisionResolved 是库存反馈, 同轮退档和重试都沿用已采用的决策.
-            if (item.EventType == AdEventType.DecisionSelected)
-            {
-                TrackDecision(item);
-                return;
-            }
-
-            // 同一机会在各个阶段共享 ShowId, 每次真实状态变化有独立的 EventId.
-            var status = item.EventType switch
-            {
-                AdEventType.ShowRequested => "requested",
-                AdEventType.ShowRejected => "rejected",
-                AdEventType.ShowSubmitted => "submitted",
-                AdEventType.ShowSucceeded => "displayed",
-                AdEventType.ShowFailed => "failed",
-                AdEventType.ShowClosed => "closed",
-                _ => null
-            };
-            if (status != null)
-                TrackOpportunity(item, status);
-        }
-
         /// <summary>把采用时的目标和选档前已知的标量映射到同一条决策记录.</summary>
         /// <param name="item">正式采用原始目标的事件.</param>
         private void TrackDecision(AdEvent item)
@@ -89,23 +49,41 @@ namespace LSFramework.Ads.Tracking.Firebase
             Add(row, "seconds_since_probe", summary?.SecondsSinceProbe);
             Add(row, "normal_shows_since_probe", summary?.NormalShowsSinceProbe);
             Add(row, "last_probe_result", summary?.LastProbeResult);
-            this._log("ls_ad_decision", row);
+            Send("ls_ad_decision", row);
 
             // 两个点位沿用同一个完整决策标识. 后续库存反馈、退档和重试不会再次发送.
-            this._log("ls_ad_snapshot", FirebaseSnapshotEncoder.Encode(data));
+            Send("ls_ad_snapshot", FirebaseSnapshotEncoder.Encode(data));
         }
 
         /// <summary>按业务机会的当前状态附加已知字段, 保留原决策和实际库存两条来源.</summary>
         /// <param name="item">请求、拒绝、提交、展示确认、失败或关闭事件.</param>
-        /// <param name="status">与内部事件对应的协议状态.</param>
-        private void TrackOpportunity(AdEvent item, string status)
+        private void TrackOpportunity(AdEvent item)
         {
+            // 同一机会在各阶段共享 ShowId, 仅实际发生的状态变化才上报.
+            var status = item.EventType switch
+            {
+                AdEventType.ShowRequested => "requested",
+                AdEventType.ShowRejected => "rejected",
+                AdEventType.ShowSubmitted => "submitted",
+                AdEventType.ShowSucceeded => "displayed",
+                AdEventType.ShowFailed => "failed",
+                AdEventType.ShowClosed => "closed",
+                _ => null
+            };
+            if (status == null)
+                return;
+
             var data = item.Data;
             if (string.IsNullOrWhiteSpace(data.ShowId))
             {
                 AdsLog.Warn($"展示机会缺少标识, eventId={item.EventId}, 跳过展示机会上报.");
                 return;
             }
+
+            // 无库存与提交后失败各自先报失败详情, 再以相同机会键记录状态.
+            var noInventory = item.EventType == AdEventType.ShowRejected && data.RejectReason == AdRejectReason.NoInventory;
+            if (noInventory || item.EventType == AdEventType.ShowFailed)
+                TrackFailure(item);
 
             // 尚无决策的机会也记录. 业务版位和对局信息始终取请求时的副本.
             var row = new Dictionary<string, object>(21);
@@ -124,7 +102,7 @@ namespace LSFramework.Ads.Tracking.Firebase
             // 全屏忙和格式停用在选库存之前结束, 无库存则已经检查过可用性.
             var rejected = item.EventType == AdEventType.ShowRejected;
             var submitted = !rejected && item.EventType != AdEventType.ShowRequested;
-            if (submitted || (rejected && data.RejectReason == AdRejectReason.NoInventory))
+            if (submitted || noInventory)
             {
                 if (data.DecisionId != null)
                     Add(row, "is_first_opportunity", data.IsFirstOpportunity);
@@ -149,7 +127,7 @@ namespace LSFramework.Ads.Tracking.Firebase
             if (rejected || item.EventType == AdEventType.ShowSucceeded ||
                 (item.EventType == AdEventType.ShowFailed && !data.ShowDurationMs.HasValue))
                 Add(row, "show_wait_ms", data.ShowWaitMs);
-            this._log("ls_ad_opportunity", row);
+            Send("ls_ad_opportunity", row);
         }
     }
 }

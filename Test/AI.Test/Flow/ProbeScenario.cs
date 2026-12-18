@@ -45,7 +45,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Flow
         {
             Format = format;
             Stats = new AdStatisticsSink(utcNow: UtcNow);
-            var tracker = new AdTracker(UtcNow, Stats, Events, FirebaseEventSink.CreateMax((name, row) => Rows.Add((name, row))));
+            var tracker = new AdTracker(UtcNow, Stats, Events, new FirebaseEventSink((name, row) => Rows.Add((name, row))));
             AdProbePolicyTest.Record(tracker, Format, 8, 6.5);
 
             // 两个格式都使用可识别的模拟单元名, 以 P10 为第一条分界.

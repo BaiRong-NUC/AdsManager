@@ -119,8 +119,8 @@ flowchart TD
 
 正常关闭后若满足上探条件，直接用末价 C 计算目标 H。其余情况优先使用已有模型。实验范围内缺模型时，刚关闭且已结算的展示提供常规参考价；首次启动及待结算时只用基准。分界无效、模型抛错、返回空、负数或非有限值时只用基准。零是有效预测。
 
-## 旧版迁移
+## 宿主输入与档号
 
-将 `Tracking.Samples.Environment` 与 `Player` 合并为 `config.ModelContext = () => new AdModelContext { ... }`，命名空间为 `LSFramework.Ads.Decision.Data`。每次推理调用一次。宿主读取抛错时本轮回退基准。关卡、对局和奖励类型仍由 `UpdateGameContext` 单独传入。
+宿主通过 `config.ModelContext` 返回 `LSFramework.Ads.Decision.Data.AdModelContext`。每次推理调用一次，读取抛错时本轮回退基准。关卡、对局和奖励类型通过 `UpdateGameContext` 或展示请求传入。
 
-`AdTier.Base` 为 1，原 `Middle` 和 `High` 的数值仍为 2、3。业务按 `(int)tier` 读取编号，首个价格梯度为 2，十个梯度对应 2 至 11。分界决定模型价格映射，平台底价仅供诊断。
+`AdTier.Base` 为 1。业务按 `(int)tier` 读取编号，首个价格梯度为 2，十个梯度对应 2 至 11。价格分界用于查档，`Tracking.FloorUsd` 提供本地诊断信息。

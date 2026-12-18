@@ -6,10 +6,7 @@ namespace LSFramework.Ads.Tracking
     public interface IAdDecisionSnapshotSink : IAdEventSink { }
 
     /// <summary>只订阅模型输入和两次库存状态的出口, 无需查询每档底价.</summary>
-    internal interface ICompactSnapshotSink : IAdEventSink
-    {
-        bool NeedsSnapshot { get; } // 初始化时由出口的策略开关决定.
-    }
+    internal interface ICompactSnapshotSink : IAdEventSink { }
 
     /// <summary>广告事件输出接口, 由宿主注入具体接收器.</summary>
     public interface IAdEventSink

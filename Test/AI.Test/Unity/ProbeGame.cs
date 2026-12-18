@@ -37,7 +37,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
             SynchronizationContext.SetSynchronizationContext(new SynchronizationContext());
             Config.Tracking.LocalFiles = false;
             Config.Tracking.StatisticsStore = new AdStatisticsFileStore(this._directory.FullName);
-            Config.Tracking.Sink = FirebaseEventSink.CreateMax((name, row) => Rows.Add((name, row)));
+            Config.Tracking.Sink = new FirebaseEventSink((name, row) => Rows.Add((name, row)));
             Config.ModelContext = () => new AdModelContext { Country = Country, SessionSeconds = ++Reads };
         }
 

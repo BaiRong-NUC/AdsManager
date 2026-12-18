@@ -18,42 +18,59 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
 {
     internal static class AdProtocolTest
     {
-        /// <summary>验证默认出口只投递七个广告点位, 关闭策略上报后只投递四个基础点位.</summary>
+        /// <summary>核对生命周期事件连续编号, 遍历全部事件验证 SDK 只投递七个广告点位.</summary>
         internal static void AllowedEvents()
         {
-            // 分别创建默认出口和关闭策略上报的出口, 为两者提供相同的激励生命周期事件.
+            // 全部事件从 1 顺序排列, 库存失效紧跟取消重试, 后面的展示和收益事件同样连续.
+            var types = Enum.GetValues<AdEventType>();
+            TestAssert.That(types[7] == AdEventType.InventoryExpired &&
+                types.Select(type => (int)type).SequenceEqual(Enumerable.Range(1, types.Length)), "生命周期事件编号跳号或重复.");
+
+            // 对每个内部事件投递一次, 检查完整的单一 Firebase 出口.
             var names = new List<string>();
-            var basicNames = new List<string>();
-            var tracker = new AdTracker(FirebaseEventSink.CreateMax((name, _) => names.Add(name)));
-            var basicTracker = new AdTracker(FirebaseEventSink.CreateMax((name, _) => basicNames.Add(name), false));
+            var tracker = new AdTracker(new FirebaseEventSink((name, _) => names.Add(name)));
             var data = new AdEventData
             {
                 DecisionId = tracker.NewDecisionId(),
                 ShowId = tracker.NewShowId(),
+                LoadId = tracker.NewLoadId(),
+                RevenueId = tracker.NewRevenueId(),
                 RevenueUsd = 0,
                 RejectReason = AdRejectReason.NoInventory
             };
-            foreach (var type in Enum.GetValues<AdEventType>())
-            {
+            foreach (var type in types)
                 tracker.Track(type, AdFormat.REWARDED, data);
-                basicTracker.Track(type, AdFormat.REWARDED, data);
-            }
 
-            // 加载成功和失败各一次, 无库存和提交后失败各一次. 仅已归属的收益可以计收.
-            TestAssert.That(basicNames.ToHashSet().SetEquals(["ls_ad_request", "ls_ad_load", "ls_fail_display", "ad_impression"])
-                && basicNames.Count(name => name == "ls_ad_request") == 1
-                && basicNames.Count(name => name == "ls_ad_load") == 2
-                && basicNames.Count(name => name == "ls_fail_display") == 2
-                && basicNames.Count(name => name == "ad_impression") == 1,
-                "基础出口漏报、重复上报或混入了游戏业务事件.");
+            // 正式选档生成同键快照. 两类失败各有一条机会状态, 库存过期和未归属收益只留在内部.
+            TestAssert.That(names.SequenceEqual([
+                "ls_ad_decision", "ls_ad_snapshot", "ls_ad_request", "ls_ad_load", "ls_ad_load",
+                "ls_ad_opportunity", "ls_fail_display", "ls_ad_opportunity", "ls_ad_opportunity",
+                "ls_ad_opportunity", "ls_fail_display", "ls_ad_opportunity", "ls_ad_opportunity", "ad_impression"
+            ]), "七个自动点位顺序、发送范围或次数错误.");
+        }
 
-            // 全生命周期中只有正式选档产生快照, 游戏自行决定是否记录业务点击.
-            TestAssert.That(new AdTrackingOptions().EnableStrategyEvents
-                && names.Count(name => name == "ls_ad_decision") == 1
-                && names.Count(name => name == "ls_ad_snapshot") == 1
-                && names.Count(name => name == "ls_ad_opportunity") == 6
-                && names.Where(name => name is not ("ls_ad_decision" or "ls_ad_snapshot" or "ls_ad_opportunity")).SequenceEqual(basicNames),
-                "默认出口应只增加选档、快照和展示机会三个点位.");
+        /// <summary>各字段只使用声明的来源, 缺失时避免从其他轮次或不同采样时点补值.</summary>
+        internal static void EventSources()
+        {
+            // 模拟异步预测结束前已发出的基准. 即使采集数据中存在当前决策, 加载来源未知仍应省略发单决策键.
+            var rows = new List<(string Name, IReadOnlyDictionary<string, object> Data)>();
+            var tracker = new AdTracker(new FirebaseEventSink((name, row) => rows.Add((name, row))));
+            var data = new AdEventData
+            {
+                DecisionId = tracker.NewDecisionId(),
+                LoadId = tracker.NewLoadId(),
+                ActualTier = AdTier.Base,
+                AdUnitId = "base"
+            };
+            tracker.Track(AdEventType.LoadRequested, AdFormat.INTER, data);
+            TestAssert.That(!rows.Single().Data.ContainsKey("decision_id"), "使用当前决策补写了缺失的发单来源.");
+
+            // 决策开始时没有配置模型版本, 读取输入期间配置发生变化. 快照必须使用决策开始时的版本.
+            data.DecisionSummary = new AdDecisionSummary();
+            data.PredictionInput = new AdDecisionSnapshot { ModelVersion = "later" };
+            tracker.Track(AdEventType.DecisionSelected, AdFormat.INTER, data);
+            var snapshot = rows.Single(row => row.Name == "ls_ad_snapshot").Data;
+            TestAssert.That(Equals(snapshot["model_version"], "UNKNOWN"), "模型版本被后续配置覆盖.");
         }
 
         /// <summary>在相同的单元配置下组合三种国家输入与两种广告格式, 校验决策协议全字段和缺失值.</summary>
@@ -65,7 +82,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
                 {
                     // 最近三笔价格从 8 降至 5.6, 常规为 P5, 按判定价 7 选择 P15.
                     var rows = new List<(string Name, IReadOnlyDictionary<string, object> Data)>();
-                    var tracker = new AdTracker(FirebaseEventSink.CreateMax((name, row) => rows.Add((name, row))));
+                    var tracker = new AdTracker(new FirebaseEventSink((name, row) => rows.Add((name, row))));
                     var data = new AdEventData
                     {
                         DecisionId = tracker.NewDecisionId(),
@@ -126,7 +143,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
 
             // 冷启动没有可用历史, 无穷值和过长字符串也只省略对应字段, 保留合法零值.
             var cold = new List<IReadOnlyDictionary<string, object>>();
-            var stream = new AdTracker(FirebaseEventSink.CreateMax((name, row) =>
+            var stream = new AdTracker(new FirebaseEventSink((name, row) =>
             {
                 if (name == "ls_ad_decision")
                     cold.Add(row);
@@ -159,7 +176,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
             {
                 // 使用默认出口. 基准来自旧决策, 当前目标加载失败后复用旧库存.
                 var rows = new List<(string Name, IReadOnlyDictionary<string, object> Data)>();
-                var tracker = new AdTracker(FirebaseEventSink.CreateMax((name, row) => rows.Add((name, row))));
+                var tracker = new AdTracker(new FirebaseEventSink((name, row) => rows.Add((name, row))));
                 var previous = tracker.NewDecisionId();
                 var baseline = tracker.NewLoadId();
                 var current = tracker.NewDecisionId();
@@ -237,7 +254,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
             {
                 // 每个拦截都有新机会, 只有无库存会额外映射到数据组失败事件.
                 var rows = new List<(string Name, IReadOnlyDictionary<string, object> Data)>();
-                var tracker = new AdTracker(FirebaseEventSink.CreateMax((name, row) => rows.Add((name, row))));
+                var tracker = new AdTracker(new FirebaseEventSink((name, row) => rows.Add((name, row))));
                 foreach (var reason in Enum.GetValues<AdRejectReason>())
                 {
                     var rejected = new AdEventData { ShowId = tracker.NewShowId(), Placement = "GameWin" };
@@ -286,7 +303,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
         {
             // 先触发无库存, 再成功加载并展示同一条插屏.
             var rows = new List<(string Name, IReadOnlyDictionary<string, object> Data)>();
-            var sink = FirebaseEventSink.CreateMax((name, data) => rows.Add((name, data)));
+            var sink = new FirebaseEventSink((name, data) => rows.Add((name, data)));
             var presenter = new RecordingAdPresenter();
             using var clock = new ManualScheduler();
             using var flow = new AdFlow(new AdFlowConfig(interstitialIds: ["base"]), new RecordingAdLoader(),
@@ -348,11 +365,9 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
             var ids = new HashSet<string>();
             foreach (var flag in new[] { "normal", "daily" })
             {
-                // 相同广告单元及发单顺序, 仅实例不同. 只记录交给游戏的两类参数.
+                // 相同广告单元及发单顺序, 仅运行实例不同. 用同一出口核对实际展示和迟到收入.
                 var rows = new List<(string Name, IReadOnlyDictionary<string, object> Data)>();
-                var extras = new List<IReadOnlyDictionary<string, object>>();
-                var tracker = new AdTracker(new FirebaseEventSink((name, row) => rows.Add((name, row)),
-                    (_, extra) => extras.Add(extra)));
+                var tracker = new AdTracker(new FirebaseEventSink((name, row) => rows.Add((name, row))));
                 using var clock = new ManualScheduler();
                 var presenter = new RecordingAdPresenter();
                 var config = new AdFlowConfig(["base", "middle", "high"], rewardedBoundaries: [2]) { LowerOnLoadFailure = true };
@@ -401,13 +416,14 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
                 session.OnRevenuePaid(0.01, "Meta", "exact");
                 session.OnRevenuePaid(0.01, "Meta", "exact");
                 flow.OnUnmatchedRevenue(AdFormat.REWARDED, "middle", 1, "Meta", "exact");
-                TestAssert.That(extras.Count == 2 && Equals(extras[0]["ad_unique_id"], actual) && Equals(extras[0]["flag"], flag)
-                    && Equals(extras[0]["decision_id"], requests[2]["decision_id"])
-                    && extras[0]["show_id"] is string && extras[0]["revenue_id"] is string
-                    && Equals(extras[0]["reward_type"], "magic")
-                    && extras[1].Count == 0 && rows.All(row => row.Name != "ls_ad_show")
-                    && rows.Count(row => row.Name == "ls_ad_opportunity") == 6
-                    && rows.All(row => row.Name != "ad_impression"), "收益重复或跨轮错配.");
+                var paid = rows.Single(row => row.Name == "ad_impression").Data;
+                var submitted = rows.Single(row => row.Name == "ls_ad_opportunity" && Equals(row.Data["show_status"], "submitted")).Data;
+                TestAssert.That(Equals(paid["ad_unique_id"], actual) && Equals(paid["flag"], flag)
+                    && Equals(paid["decision_id"], requests[2]["decision_id"]) && Equals(paid["load_decision_id"], requests[2]["decision_id"])
+                    && Equals(paid["show_id"], submitted["show_id"]) && paid["revenue_id"] is string
+                    && Equals(paid["reward_type"], "magic") && Equals(paid["value"], 0.01d)
+                    && rows.All(row => row.Name != "ls_ad_show") && rows.Count(row => row.Name == "ls_ad_opportunity") == 6,
+                    "收益重复或跨轮错配.");
             }
         }
 
@@ -415,7 +431,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
         internal static void Failures()
         {
             var rows = new List<(string Name, IReadOnlyDictionary<string, object> Data)>();
-            var sink = new FirebaseEventSink((name, row) => rows.Add((name, row)), (_, _) => { });
+            var sink = new FirebaseEventSink((name, row) => rows.Add((name, row)));
             using var clock = new ManualScheduler();
             var presenter = new RecordingAdPresenter();
             using var flow = new AdFlow(new AdFlowConfig(interstitialIds: ["base"]), new RecordingAdLoader(),
@@ -470,7 +486,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
         internal static void Encode()
         {
             var rows = new List<IReadOnlyDictionary<string, object>>();
-            var tracker = new AdTracker(new FirebaseEventSink((_, row) => rows.Add(row), (_, _) => { }));
+            var tracker = new AdTracker(new FirebaseEventSink((_, row) => rows.Add(row)));
             var failed = new AdNetworkResponse { Network = "Google Bidding", State = AdResponseState.Failed, LatencyMs = 120, ErrorCode = -5001 };
             var data = new AdEventData { AdUnitId = "test", LoadId = tracker.NewLoadId() };
 

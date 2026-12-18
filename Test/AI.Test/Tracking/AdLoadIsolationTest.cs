@@ -2,11 +2,11 @@ using System;
 using System.Linq;
 using LSFramework.Ads.Flow;
 using LSFramework.Ads.Tests.AI.Test.Flow;
+using LSFramework.Ads.Tests.AI.Test.Preload;
 using LSFramework.Ads.Tests.AI.Test.Scheduling;
 using LSFramework.Ads.Tests.Support;
 using LSFramework.Ads.Tracking;
 using LSFramework.Ads.Tracking.Events;
-using LSFramework.Ads.Platform.Contracts;
 
 namespace LSFramework.Ads.Tests.AI.Test.Tracking
 {
@@ -24,13 +24,13 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
             foreach (var tracker in new[] { new AdTracker(), new AdTracker(broken, sink) })
             {
                 using var clock = new ManualScheduler();
-                var loader = new RequestLoader();
+                var loader = new RecordingAdLoader { ReturnsLoadId = true };
                 using var flow = new AdFlow(new AdFlowConfig(new[] { Unit }), loader,
                     new RecordingAdPresenter(), (_, _) => true, scheduler: clock, tracker: tracker);
 
                 // 首次失败后等待真实重试发出, 检查错误分类和目标结果均能到达正常接收器.
                 flow.PreloadOnSdkReady();
-                var first = loader.LastId;
+                var first = loader.LastLoadId;
                 flow.OnAdLoadFailed(Format, Unit, "模拟原始错误", errorCode: 204, loadId: first);
                 if (tracker.Enabled)
                 {
@@ -39,7 +39,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
                         sink.Events.Any(item => item.EventType == AdEventType.DecisionResolved), "错误详情泄露或接收器影响后续分发.");
                 }
                 clock.AdvanceBy(TimeSpan.FromSeconds(2));
-                var retry = loader.LastId;
+                var retry = loader.LastLoadId;
                 TestAssert.That(first != null && retry != null && first != retry, "重试未分配独立标识.");
 
                 // 旧成功、旧失败和无标识回调均不能占用或清除新的在途请求.
@@ -56,15 +56,33 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
             }
         }
 
-        private sealed class RequestLoader : IAdRequestLoader
+        /// <summary>MAX 无法回传加载键时仍按格式和单元隔离库存, 显式错误的标识必须拒绝.</summary>
+        internal static void MaxCallbacks()
         {
-            internal string LastId { get; private set; } // 最近发单标识.
+            // 两种格式同时请求同名单元. 每次发单交给加载器的标识都应与请求事件一致.
+            var loader = new RecordingAdLoader();
+            var sink = new RecordingAdEventSink();
+            var config = new AdFlowConfig([Unit], [Unit]);
+            using var flow = new AdFlow(config, loader, new RecordingAdPresenter(), (_, _) => true, tracker: new AdTracker(sink));
+            flow.PreloadOnSdkReady();
+            var loads = sink.Events.Where(item => item.EventType == AdEventType.LoadRequested).ToArray();
+            var rewarded = loads.Single(item => item.Format == Format).Data.LoadId;
+            var interstitial = loads.Single(item => item.Format == AdFormat.INTER).Data.LoadId;
+            TestAssert.That(rewarded != interstitial && loader.LastLoadId == loads.Last().Data.LoadId, "发单键缺失或跨格式重复.");
 
-            /// <inheritdoc/>
-            public void Load(AdFormat format, string adUnitId, string loadId) => LastId = loadId;
+            // 先交换两次请求的标识, 再通过 MAX 实际能提供的字段投递终态. 错误回调不得提前释放在途状态.
+            flow.OnAdLoaded(Format, Unit, interstitial);
+            flow.OnAdLoadFailed(AdFormat.INTER, Unit, loadId: rewarded);
+            TestAssert.That(sink.Events.All(item => item.EventType is not (AdEventType.LoadSucceeded or AdEventType.LoadFailed)),
+                "错误标识提前结算了其他格式的库存.");
+            flow.OnAdLoaded(AdFormat.INTER, Unit);
+            flow.OnAdLoadFailed(Format, Unit, canRetry: false, errorCode: -5603);
 
-            /// <inheritdoc/>
-            public void Load(AdFormat format, string adUnitId) => throw new InvalidOperationException("未提供标识.");
+            // 只允许插屏展示. 激励的无效单元应停止发单, 两份终态沿用各自的原始加载键.
+            TestAssert.That(sink.Events.Single(item => item.EventType == AdEventType.LoadSucceeded).Data.LoadId == interstitial &&
+                sink.Events.Single(item => item.EventType == AdEventType.LoadFailed).Data.LoadId == rewarded &&
+                !flow.TryPreloadRewarded() && !flow.TryShowRewarded("revive", null) && flow.TryShowInterstitial("win"),
+                "MAX 无标识回调错误归属、重复请求或展示了错误库存.");
         }
     }
 }
