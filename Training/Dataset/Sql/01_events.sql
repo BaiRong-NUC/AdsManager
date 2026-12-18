@@ -28,7 +28,7 @@ parsed AS (
   SELECT * EXCEPT(params), params.session_id, params.ad_format, params.ad_unit,
     event_name='ls_test_device' OR (event_name='ad_impression' AND params.debug_key) AS test_event,
     event_name IN ('level_start','level_end') OR IFNULL(params.engaged,0)>0 AS active,
-    IF(event_name='level_end' AND event_date=@target AND params.play_ms BETWEEN 0 AND 1e15,
+    IF(event_name='level_end' AND event_date>=@first AND params.play_ms BETWEEN 0 AND 1e15,
        params.round_id, NULL) AS round_id,
     params.play_ms,
     IF(params.currency='USD' AND params.usd>=0 AND NOT IS_INF(params.usd*1000), params.usd*1000, NULL) AS price
@@ -38,9 +38,10 @@ events AS (
   SELECT *, TO_HEX(SHA256(TO_JSON_STRING(STRUCT(user_key,event_timestamp,event_bundle_sequence_id,
     batch_event_index,ad_format,ad_unit,price)))) AS sample_id
   FROM parsed
+  -- HISTORY_SOURCE
   WHERE test_event OR active OR event_name='session_start'
      OR (event_name='ad_impression' AND ad_format IN UNNEST(@formats))
   QUALIFY COUNTIF(test_event) OVER (PARTITION BY user_key)=0
-    AND COUNTIF(event_date=@target AND event_name='ad_impression' AND ad_format IN UNNEST(@formats)
+    AND COUNTIF(event_date>=@first AND event_name='ad_impression' AND ad_format IN UNNEST(@formats)
       AND price IS NOT NULL) OVER (PARTITION BY user_key)>0
 ),

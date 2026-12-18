@@ -38,13 +38,13 @@ def prepare(settings):
     values = {'start': (target - timedelta(days=days)).strftime('%Y%m%d'),
               'week': (target - timedelta(days=6)).strftime('%Y%m%d'),
               'target': settings['target_date'], 'platform': settings['platform'],
-              'salt': secrets.token_hex(32)}
+              'salt': secrets.token_hex(32), 'first': settings['target_date']}
     params = [bq.ScalarQueryParameter(key, 'STRING', value) for key, value in values.items()]
     params.append(bq.ArrayQueryParameter('formats', 'STRING', settings['formats']))
     return sql, params
 
 
-def download(job, directory, settings, sql):
+def download(job, directory, settings, sql, client=None):
     """分页下载脱敏结果, 完整落盘后才发布文件和生成清单."""
     rows = job.result(page_size=10000)
     if not rows.total_rows:
@@ -53,8 +53,21 @@ def download(job, directory, settings, sql):
     schema = pa.schema([(field.name, types[field.field_type]) for field in rows.schema])
     temporary = directory / 'samples.parquet.part'
     with pq.ParquetWriter(temporary, schema, compression='zstd') as writer:
-        for page in rows.pages:
-            writer.write_table(pa.Table.from_pylist([dict(row) for row in page], schema=schema))
+        if 'first_date' in settings:
+            # 多日结果使用匿名表的并行列式读取, 不重新提交 SQL.
+            from google.cloud.bigquery_storage_v1 import BigQueryReadClient
+            with BigQueryReadClient() as reader:
+                batches = client.list_rows(job.destination).to_arrow_iterable(
+                    bqstorage_client=reader, max_stream_count=8)
+                count = 0
+                for batch in batches:
+                    writer.write_table(pa.Table.from_batches([batch]).cast(schema))
+                    count += batch.num_rows
+                    if count // 250000 != (count - batch.num_rows) // 250000:
+                        print(f'已下载 {count:,} 行', flush=True)
+        else:
+            for page in rows.pages:
+                writer.write_table(pa.Table.from_pylist([dict(row) for row in page], schema=schema))
 
     # 对照服务端行数, 失败时可用原任务编号重新下载而不重新计费.
     if pq.read_metadata(temporary).num_rows != rows.total_rows:

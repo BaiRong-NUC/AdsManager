@@ -3,7 +3,7 @@ ordered AS (
   SELECT *,
     ROW_NUMBER() OVER (PARTITION BY user_key,event_date,active ORDER BY event_timestamp,event_bundle_sequence_id,batch_event_index) AS day_rank,
     ROW_NUMBER() OVER (PARTITION BY event_name,sample_id ORDER BY session_id,app_version) AS duplicate_rank,
-    LAG(play_ms) OVER (PARTITION BY user_key,round_id ORDER BY event_timestamp,event_bundle_sequence_id,batch_event_index,play_ms) AS prior_play
+    LAG(play_ms) OVER (PARTITION BY user_key,event_date,round_id ORDER BY event_timestamp,event_bundle_sequence_id,batch_event_index,play_ms) AS prior_play
   FROM events
 ),
 fixed AS (
