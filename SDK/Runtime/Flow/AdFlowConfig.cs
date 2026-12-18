@@ -24,19 +24,22 @@ namespace LSFramework.Ads.Flow
         /// <param name="interstitialIds">插屏单元, 下标 0 为基准. 空数组或 null 停用.</param>
         /// <param name="rewardedBoundaries">激励价格分界, 基准不参与.</param>
         /// <param name="interstitialBoundaries">插屏价格分界, 基准不参与.</param>
+        /// <param name="rewardedProbe">激励的独立上探配置, 省略时关闭.</param>
+        /// <param name="interstitialProbe">插屏的独立上探配置, 省略时关闭.</param>
         public AdFlowConfig(
             string[] rewardedIds = null,
-            string[] interstitialIds = null, double[] rewardedBoundaries = null, double[] interstitialBoundaries = null)
+            string[] interstitialIds = null, double[] rewardedBoundaries = null, double[] interstitialBoundaries = null,
+            AdProbeConfig rewardedProbe = null, AdProbeConfig interstitialProbe = null)
         {
             // 各格式独立启用, 仅校验有单元的数组.
             if (rewardedIds?.Length > 0)
             {
-                Rewarded = new AdUnitConfig(AdFormat.REWARDED, rewardedIds, rewardedBoundaries);
+                Rewarded = new AdUnitConfig(AdFormat.REWARDED, rewardedIds, rewardedBoundaries, rewardedProbe);
             }
 
             if (interstitialIds?.Length > 0)
             {
-                Interstitial = new AdUnitConfig(AdFormat.INTER, interstitialIds, interstitialBoundaries);
+                Interstitial = new AdUnitConfig(AdFormat.INTER, interstitialIds, interstitialBoundaries, interstitialProbe);
             }
         }
     }

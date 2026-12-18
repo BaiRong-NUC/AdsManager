@@ -39,6 +39,12 @@ AdsManager.TryShowInterstitial("GameWin");
 
 在 `Init` 前设置 `config.Model` 和价格分界。用 `config.ModelContext` 返回 `LSFramework.Ads.Decision.Data.AdModelContext`，每次推理只读一次。固定字段为 `Country`、`DeviceBrand`、`OsVersion`、`Language`，序列字段为 `InstallDays`、`ActiveDays7D`、`SessionSeconds`、`TodayPlayTime`。格式与同格式广告历史由 SDK 补齐。旧接口迁移见[更新记录](CHANGELOG.md)。
 
+## 美国插屏实验
+
+在参与首测的游戏版本中，给 `config.ModelContext` 绑定游戏现有的输入读取方法，初始化前调用 `config.UseUsInterstitialExperiment()`。该方法在 Android 装入 [Base 和十档插屏 ID、九个分界](../Docs/Analyzes/AppLovin-MAX-广告变现策略总结.md#美国插屏单元表)，并按已提供的档位顺序为 `US` 开启插屏上探。价格 `7` 落在 `[6.856, 10.1298)`，对应 P15 单元 `7d4c0e226ab22057`。
+
+`InterstitialProbe.Enabled` 与 `RewardedProbe.Enabled` 默认分别关闭。自定义梯度时，给对应格式的 `ConfirmAscendingFloors` 绑定本地判断，输入为本轮规范化地区，只有该地区参加实验且这套梯度的实际底价严格递增时才返回 `true`。激励使用自己的 `RewardedIds` 和 `RewardedBoundaries`。配置缺失、地区未知或确认异常时走常规路径。
+
 ## 数据出口
 
 展示提交、提交后失败及已归属收益分别保留本次展示的 `decision_id` 和库存来源的 `load_decision_id`。发单时还在等待模型返回的基准没有来源决策 ID。展示机会还记录本轮是否首次选库存、实际复核结果和基准兜底原因。奖励、关闭和收益各按自己的回调记录。

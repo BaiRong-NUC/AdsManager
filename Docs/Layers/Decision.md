@@ -19,6 +19,10 @@ flowchart TD
     Stats -->|同一时点的最近三次展示| Before
     Model -->|美元每千次展示| Select[AdDecision 选档]
     Bands[当前格式的价格分界] --> Select
+    Country --> Eligibility{该格式开启且该地区梯度递增？}
+    Bands -->|至少两个有效梯度| Eligibility
+    Eligibility -->|是，允许评估上探| Select
+    Eligibility -->|否，常规选档| Select
     Select -->|目标档| Units[AdUnitConfig 映射单元]
     Units -->|当前单元 ID| Flow[Flow 备货]
     Select -->|预测价与档位| Flow
@@ -91,6 +95,8 @@ flowchart TD
 国家切换沿用同格式历史。`Source` 区分普通基准 `Base`、常规梯度 `Normal`、上探 `Probe`、上探基准兜底 `ProbeFallback`、复用旧上探库存 `ReusedProbe` 和来源未知 `Unknown`。[记录定义](../../SDK/Runtime/Decision/Data/AdShowRecord.cs)
 
 ## 输出与回退
+
+`AdsConfig.InterstitialProbe` 与 `RewardedProbe` 分别经 `AdFlowConfig` 进入对应的 `AdUnitConfig`。同时满足开关开启、至少两个有效梯度、地区已知、游戏确认梯度实际底价严格递增时，`CanProbe` 才放行。底价确认使用当前地区的本地配置，`Tracking.FloorUsd` 仍仅用于调试。[首测接入](../../SDK/README.md#美国插屏实验)
 
 每种格式在备货流程创建和正常关闭后各选档一次。预测期间基准可先加载和展示。加载结果、重试、迟到收益及展示失败都不会单独触发预测。换轮或退出后旧结果失效。
 

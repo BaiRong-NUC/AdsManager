@@ -2,6 +2,8 @@
 
 ## 未发布
 
+- 插屏与激励新增独立 `AdProbeConfig`。`AdsConfig.UseUsInterstitialExperiment()` 提供美国 Android 插屏的基准、十个梯度及九个分界。常规预测与上探共用 `AdUnitConfig` 查档。
+
 - 展示和库存分别冻结决策、地区和版本。展示机会记录首次选择、就绪状态及兜底原因，已占用后的失败与收益附带 `load_decision_id`。MAX 已确认展示后再报失败时继续匹配迟到收益。
 - `AdTierModelInput.Country` 统一为大写地区代码或 `UNKNOWN`。使用地区名称训练的模型需对齐类别。决策明细增加 `PredictionInput.ModelInput`、`RecentShows` 和候选可请求状态。
 - 本地统计存档首版为 v1。插屏和激励分别保存最近三次确认展示、最近十笔已结算价格、累计计数与收益关联，启动时按格式校验和恢复。

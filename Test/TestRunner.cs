@@ -93,6 +93,8 @@ namespace LSFramework.Ads.Tests
             Run("退档和基准兜底归因", AdPreloadFlowTest.LowerAfterFailure);
             Run("迟到预测与退出", AdPreloadFlowTest.StaleResults);
             Run("十梯度价格分界", AdPreloadFlowTest.Bands);
+            Run("美国插屏单元映射", AdProbeConfigTest.UsInterstitial);
+            Run("上探开关与底价确认", AdProbeConfigTest.Eligibility);
             Run("异常回退基准", AdPreloadFlowTest.InvalidPrediction);
             Run("特征与历史恢复", AdPreloadFlowTest.RestoreLocalHistory);
 

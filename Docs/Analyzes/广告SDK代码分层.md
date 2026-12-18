@@ -19,7 +19,9 @@ flowchart TD
     Game[游戏] -->|配置、对局、版位| Host[AdsManager]
     Host -->|预加载、展示请求| Flow[Flow · 备货与展示]
     Flow -.奖励与结束回调.-> Game
-    Host -->|模型、宿主数据、价格分界和单元表| Decision[Decision · 选档]
+    Host -->|按格式传入开关、单元表和价格分界| Config[AdFlowConfig / AdUnitConfig]
+    Config -->|有效梯度与底价顺序确认| Decision[Decision · 选档]
+    Host -->|模型、宿主输入与动态地区| Decision
     Features[Decision/Features] -->|同格式历史| Decision
     Flow -->|格式、选档或退档请求| Decision
     Decision -.预测价、目标档与当前单元.-> Flow
