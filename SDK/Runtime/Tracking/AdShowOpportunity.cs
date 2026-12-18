@@ -59,6 +59,7 @@ namespace LSFramework.Ads.Tracking
             this._data.LoadId = source?.LoadId;
             this._data.AdUnitId = unit;
             this._data.ActualTier = actual;
+            this._data.ShowSource = actual == AdTier.Base ? AdShowSource.Base : AdShowSource.Normal;
             if (this._data.TargetTier.HasValue)
                 this._data.IsFallback = actual == AdTier.Base && this._data.TargetTier != actual;
 

@@ -1,6 +1,6 @@
-using System;
 using System.Collections.Generic;
 using System.Runtime.Serialization;
+using LSFramework.Ads.Decision.Data;
 using LSFramework.Ads.Tracking.Events;
 
 namespace LSFramework.Ads.Decision.Features
@@ -12,7 +12,10 @@ namespace LSFramework.Ads.Decision.Features
         [DataMember] internal string Id; // 展示机会标识.
         [DataMember] internal long Order; // 确认展示时分配的序号, 零表示尚未展示.
         [DataMember] internal string RevenueId; // 收益去重键.
-        [DataMember(EmitDefaultValue = false)] internal double Ecpm; // 仅暂存早到的价格, 收益标识用于区分零和未知.
+        [DataMember(EmitDefaultValue = false)] internal double? RevenueUsd; // 仅暂存早于展示确认的原始收入.
+        [DataMember(EmitDefaultValue = false)] internal long? RevenueUtcMs; // 暂存早到收益的时间.
+        [DataMember(EmitDefaultValue = false)] internal AdShowSource Source; // 提交展示时绑定的动作.
+        [DataMember(EmitDefaultValue = false)] internal double Ecpm { get; set; } // v2 早到收益的价格, 迁移后清空.
 
         /// <summary>冻结关联, 避免后台写入时收到新回调.</summary>
         /// <returns>独立副本.</returns>
@@ -68,8 +71,13 @@ namespace LSFramework.Ads.Decision.Features
             if (item.EventType == AdEventType.ShowSubmitted && link == null)
             {
                 if (shows.Count >= 128)
-                    shows.RemoveAt(Math.Max(0, shows.FindIndex(value => value.Order > 0 && value.RevenueId != null)));
-                shows.Add(new ShowLink { Id = data.ShowId });
+                {
+                    // 保护最近三笔的去重键和待结算入口, 其余关联优先淘汰已经结算的记录.
+                    var oldest = this._state.Displayed - AdStatisticsSnapshot.ShowWindow;
+                    var index = shows.FindIndex(value => value.Order > 0 && value.Order <= oldest && value.RevenueId != null);
+                    shows.RemoveAt(index >= 0 ? index : shows.FindIndex(value => value.Order == 0 || value.Order <= oldest));
+                }
+                shows.Add(new ShowLink { Id = data.ShowId, Source = data.ShowSource ?? AdShowSource.Unknown });
                 return true;
             }
             if (link == null)
@@ -86,31 +94,61 @@ namespace LSFramework.Ads.Decision.Features
                     this._state.SessionDisplayed++;
                     this._state.TodayDisplayed++;
                     this._state.LastShowUtcMs = item.TimestampUtc;
+                    // 确认即占位, 即使收益尚未到达也不能跳过本次展示选取更早的价格.
+                    var recent = this._state.Confirmed;
+                    recent.Insert(0, new AdShowRecord
+                    {
+                        ShowId = link.Id,
+                        Order = link.Order,
+                        DisplayedUtcMs = item.TimestampUtc,
+                        Source = link.Source
+                    });
+                    if (recent.Count > AdStatisticsSnapshot.ShowWindow)
+                        recent.RemoveAt(AdStatisticsSnapshot.ShowWindow);
                     break;
                 case AdEventType.RevenuePaid when link.RevenueId == null:
-                    var price = data.RevenueUsd * 1000;
-                    if (!(price >= 0 && price <= double.MaxValue) || string.IsNullOrEmpty(data.RevenueId) ||
+                    if (!(data.Ecpm >= 0 && data.Ecpm <= double.MaxValue) || string.IsNullOrEmpty(data.RevenueId) ||
                         shows.Exists(value => value.RevenueId == data.RevenueId))
                         return false;
                     link.RevenueId = data.RevenueId;
-                    link.Ecpm = price.Value;
+                    link.RevenueUsd = data.RevenueUsd;
+                    link.RevenueUtcMs = item.TimestampUtc;
                     break;
                 default:
                     return false;
             }
 
             // 两个回调中后到的一方完成结算, 以展示顺序为准.
-            if (link.Order > 0 && link.RevenueId != null)
-            {
-                this._state.Paid++;
-                var prices = this._state.Prices;
-                var index = prices.FindIndex(entry => entry.Key < link.Order);
-                prices.Insert(index < 0 ? prices.Count : index, new KeyValuePair<long, double>(link.Order, link.Ecpm));
-                link.Ecpm = 0;
-                if (prices.Count > 10)
-                    prices.RemoveAt(10);
-            }
+            if (link.Order > 0 && link.RevenueUsd is { } revenueUsd)
+                Settle(link, revenueUsd);
             return true;
+        }
+
+        /// <summary>按原序号补齐仍在三笔窗口内的展示, 独立更新已结算价格序列.</summary>
+        /// <param name="link">展示和收益均已确认且尚未计收的关联.</param>
+        /// <param name="revenueUsd">已验证的单次实际美元收益, 包括零.</param>
+        private void Settle(ShowLink link, double revenueUsd)
+        {
+            // 窗口外的迟到收益只参与累计计数和最近十价, 不会挤掉新展示.
+            var recent = this._state.Confirmed;
+            var position = recent.FindIndex(entry => entry.ShowId == link.Id);
+            if (position >= 0)
+            {
+                var record = recent[position];
+                record.RevenueUsd = revenueUsd;
+                record.RevenueUtcMs = link.RevenueUtcMs;
+                recent[position] = record;
+            }
+
+            // 只保留去重键, 早到收益暂存区在本次结算后释放.
+            this._state.Paid++;
+            var prices = this._state.Prices;
+            var index = prices.FindIndex(entry => entry.Key < link.Order);
+            prices.Insert(index < 0 ? prices.Count : index, new KeyValuePair<long, double>(link.Order, revenueUsd * 1000));
+            if (prices.Count > 10)
+                prices.RemoveAt(10);
+            link.RevenueUsd = null;
+            link.RevenueUtcMs = null;
         }
     }
 }

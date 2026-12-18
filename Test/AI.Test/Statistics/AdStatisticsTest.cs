@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using LSFramework.Ads.Storage.Statistics;
 using LSFramework.Ads.Decision.Features;
+using LSFramework.Ads.Decision.Data;
 using LSFramework.Ads.Tests.Support;
 using LSFramework.Ads.Tracking;
 using LSFramework.Ads.Tracking.Events;
@@ -76,6 +77,72 @@ namespace LSFramework.Ads.Tests.AI.Test.Statistics
             TestAssert.That(result.SessionDisplayed == 0 && result.Paid == 1 && result.RecentEcpm.Single().Equals(15d), "恢复后重复结算.");
         }
 
+        /// <summary>从 v2 价格和暂存收益开始, 验证三笔窗口、真实零、重启和乱序结算.</summary>
+        internal static void ConfirmedWindow()
+        {
+            var directory = Directory.CreateTempSubdirectory();
+            var path = Path.Combine(directory.FullName, Format + ".json");
+            var store = new AdStatisticsFileStore(directory.FullName);
+            try
+            {
+                // v2 已结算一笔, 第二笔仅收到收益. 旧展示时间无法逐笔还原, 仍保留原价格用于模型.
+                File.WriteAllText(path, """
+                    {"Version":2,"Format":1,"Displayed":1,"Paid":1,"Prices":[{"key":1,"value":12}],
+                     "Shows":[{"Id":"old","Order":1,"RevenueId":"a"},{"Id":"early","Order":0,"RevenueId":"b","Ecpm":8}]}
+                    """);
+                var pending = new AdEventData { ShowId = "pending", ShowSource = AdShowSource.ProbeFallback };
+                using (var first = new AdStatisticsSink(store))
+                {
+                    var tracker = new AdTracker(first);
+                    var migrated = first.Read(Format);
+                    TestAssert.That(migrated.RecentShows.Count == 0 && migrated.RecentEcpm.Single().Equals(12d), "v2 价格窗口迁移错误.");
+                    tracker.Track(AdEventType.ShowSucceeded, Format, new AdEventData { ShowId = "early" });
+                    tracker.Track(AdEventType.ShowSubmitted, Format, pending);
+                    tracker.Track(AdEventType.ShowSucceeded, Format, pending);
+
+                    // 第四笔先返回零收入再确认, 提交但未展示的失败记录不应占用窗口.
+                    var zero = new AdEventData { ShowId = "zero", ShowSource = AdShowSource.Normal, RevenueId = "d", RevenueUsd = 0 };
+                    tracker.Track(AdEventType.ShowSubmitted, Format, zero);
+                    tracker.Track(AdEventType.RevenuePaid, Format, zero);
+                    tracker.Track(AdEventType.ShowSucceeded, Format, zero);
+                    var failed = new AdEventData { ShowId = "failed" };
+                    tracker.Track(AdEventType.ShowSubmitted, Format, failed);
+                    tracker.Track(AdEventType.ShowFailed, Format, failed);
+                }
+
+                // 重启恢复完整三笔, 迟到收益补中间一笔, 同一回调重复到达不能改变已读取快照或重复计数.
+                using var restored = new AdStatisticsSink(store);
+                var before = restored.Read(Format).RecentShows;
+                var next = new AdTracker(restored);
+                pending.RevenueId = "c";
+                pending.RevenueUsd = 0.0065;
+                next.Track(AdEventType.RevenuePaid, Format, pending);
+                next.Track(AdEventType.RevenuePaid, Format, pending);
+                var result = restored.Read(Format);
+                TestAssert.That(before.Select(row => row.Order).SequenceEqual([4L, 3L, 2L]) && before.All(row => row.DisplayedUtcMs > 0)
+                    && before[0].IsSettled && before[0].RevenueUsd == 0 && before[0].RevenueUtcMs.HasValue
+                    && !before[1].IsSettled && before[1].RevenueUsd == null && before[1].Source == AdShowSource.ProbeFallback
+                    && before[2].Ecpm.Equals(8d) && before[2].RevenueUtcMs == null, "确认顺序、来源或待结算状态错误.");
+                TestAssert.That(result.Paid == 4 && result.RecentEcpm.SequenceEqual([0d, 6.5, 8, 12])
+                    && result.RecentShows[1].RevenueUsd.Equals(pending.RevenueUsd) && result.RecentShows[1].RevenueUtcMs.HasValue
+                    && restored.Read(AdFormat.INTER).RecentShows.Count == 0, "迟到收益未补到原格式或原展示.");
+
+                // 第五笔将最早一笔移出确认窗口, 价格窗口仍保留所有已结算项.
+                var latest = new AdEventData { ShowId = "latest", ShowSource = AdShowSource.ReusedProbe };
+                next.Track(AdEventType.ShowSubmitted, Format, latest);
+                next.Track(AdEventType.ShowSucceeded, Format, latest);
+                var window = restored.Read(Format);
+                TestAssert.That(window.RecentShows.Select(row => row.ShowId).SequenceEqual(["latest", "zero", "pending"])
+                    && window.RecentEcpm.Count == 4, "新增待结算展示挤掉了有效价格或窗口超限.");
+            }
+            finally
+            {
+                // 仅删除当前测试写入的格式文件.
+                File.Delete(path);
+                directory.Delete();
+            }
+        }
+
         /// <summary>旧摘要保留计数, 不猜测多个单元的展示顺序.</summary>
         internal static void Legacy()
         {
@@ -87,7 +154,8 @@ namespace LSFramework.Ads.Tests.AI.Test.Statistics
                 File.WriteAllText(path, """{"Version":1,"Format":1,"Lifetime":{"Displayed":7,"Paid":5,"LastShowUtcMs":42},"Today":{"Displayed":1},"RevenueRows":[]}""");
                 using var sink = new AdStatisticsSink(new AdStatisticsFileStore(directory.FullName));
                 var result = sink.Read(Format);
-                TestAssert.That(result.Paid == 5 && result.LastShowUtcMs == 42 && result.RecentEcpm.Count == 0, "旧统计迁移错误.");
+                TestAssert.That(result.Paid == 5 && result.LastShowUtcMs == 42 && result.RecentEcpm.Count == 0
+                    && result.RecentShows.Count == 0, "旧统计迁移错误.");
             }
             finally
             {

@@ -29,7 +29,7 @@ flowchart TD
     Inventory[Inventory] -->|加载、重试与过期| Tracking
     Flow[Flow] -->|展示机会、奖励与收益| Tracking
     Tracking -->|展示提交、成功、失败及收益| Features[Decision/Features · 分格式统计]
-    Features -->|保存摘要| Store[Storage · JSON]
+    Features -->|三笔确认展示、十笔已结算价格与关联| Store[Storage · 统计 JSON v3]
     Store -.启动恢复.-> Features
     Features -->|历史快照| Next[下一轮 Decision]
     Tracking -->|可选明细| Local[Storage · JSONL]

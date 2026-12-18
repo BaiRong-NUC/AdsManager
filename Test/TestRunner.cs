@@ -53,6 +53,7 @@ namespace LSFramework.Ads.Tests
 
             // 验证本地统计与事件明细独立, 存储不可用时不丢失内存计数.
             Run("展示序列与跨日", AdStatisticsTest.LoadAndDisplay);
+            Run("三笔确认展示与旧价格迁移", AdStatisticsTest.ConfirmedWindow);
             Run("统计恢复与异常隔离", AdStatisticsTest.Persistence);
 
             Run("库存", AdUnitInventoryTest.LateTargetLoadDoesNotChangeReservedFallback);

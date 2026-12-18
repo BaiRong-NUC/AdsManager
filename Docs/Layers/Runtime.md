@@ -6,7 +6,7 @@ Storage 写本地文件，Tracking/Firebase 将协议事件交给 Unity Firebase
 
 | 数据 | Unity 持久化根目录下的相对路径 | 默认行为 |
 | --- | --- | --- |
-| [历史特征摘要](../../SDK/Runtime/Storage/Statistics/AdStatisticsFileStore.cs) | `AdsStatistics/<格式>.json` | `LocalStatistics` 默认开启，可替换 `StatisticsStore`，字段见 [Decision](Decision.md) |
+| [历史特征摘要](../../SDK/Runtime/Storage/Statistics/AdStatisticsFileStore.cs) | `AdsStatistics/<格式>.json` | `LocalStatistics` 默认开启，v3 保存三次确认展示、十笔已结算价格和回调关联，兼容 v1/v2。可替换 `StatisticsStore`，字段见 [Decision](Decision.md) |
 | [事件明细](../../SDK/Runtime/Storage/Tracking/AdJsonLinesSink.cs) | `AdsTracking/ads-yyyy-MM-dd-<ticks>.jsonl` | `LocalFiles` 在编辑器和开发包默认开启，正式包默认关闭 |
 | [外部分析](../../SDK/Runtime/Tracking/Firebase/FirebaseEventSink.cs) | 无自动上传目录 | 默认自动投递，游戏负责授权与 Firebase 初始化 |
 

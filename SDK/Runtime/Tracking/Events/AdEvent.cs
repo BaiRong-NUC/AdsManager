@@ -36,6 +36,7 @@ namespace LSFramework.Ads.Tracking.Events
         public string LoadId { get; set; } // 本次真实加载的标识.
         public string ParentLoadId { get; set; } // 引起本次重试的失败加载标识.
         public string ShowId { get; set; } // 业务展示请求标识, 被拦截时也保留.
+        public AdShowSource? ShowSource { get; set; } // 占用库存时确定的展示动作, 提交前为空.
         public string RevenueId { get; set; } // 与已有收益上报共用的去重标识.
         public string AdUnitId { get; set; } // 实际广告单元.
         public string Placement { get; set; } // 调用方提供的版位.

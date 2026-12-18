@@ -46,15 +46,30 @@ flowchart TD
 
 `Tracking → AdStatisticsSink → IAdStatisticsReader.Read(format) → AdDecision`。激励与插屏分别统计，同格式的基准和梯度共享历史。[统计更新](../../SDK/Runtime/Decision/Features/AdStatistics.cs)按 `ShowSubmitted` 建立关联，`ShowSucceeded` 计展示。收益早到先暂存，迟到按原展示顺序插入。展示前失败丢弃关联，正常关闭保留迟到收益入口。
 
+```mermaid
+flowchart TD
+    Submitted[ShowSubmitted · 固定 ShowId 和动作] --> Link[同格式展示关联]
+    Confirm[ShowSucceeded · 首次确认] --> Link
+    Pay[RevenuePaid · 有效且去重] --> Link
+    Link -->|确认时分配序号| Recent[RecentShows · 最新三次确认展示]
+    Link -->|确认与收益均到达| Paid[按原 ShowId 和展示序号结算]
+    Paid -->|仍在窗口才补值| Recent
+    Paid --> Prices[RecentEcpm · 最近十笔已结算价格]
+    Recent --> Persist[分格式统计存档 v3]
+    Prices --> Persist
+    Link -->|保留早到收益和去重键| Persist
+```
+
 | 数据 | 保存到手机 | 用途 |
 | --- | --- | --- |
 | `SessionDisplayed`、`CapturedUtcMs` | 否 | 本次运行展示数、快照读取时间 |
 | `TodayDisplayed`、UTC 日期 | 是 | 跨日清零，读取时也检查日期 |
 | `LastShowUtcMs`、累计展示序号 | 是 | 计算展示间隔、排列迟到收益 |
+| `RecentShows` | 是 | 最近三笔确认展示，最新在前。每笔记录 `ShowId`、`Order`、`DisplayedUtcMs`、`Source`、`RevenueUsd`、`RevenueUtcMs`。`IsSettled` 由金额是否已知确定，真实零收入也已结算 |
 | `Paid`、`RecentEcpm` | 是 | 成功展示且收到有效收益才计入，保留最近十笔美元收益 × 1000，包含真实零值 |
 | 最近最多 128 条展示关联 | 是 | 按 `ShowId` 关联，按 `RevenueId` 去重，优先淘汰已结算记录 |
 
-`LocalStatistics` 默认开启，写入 `AdsStatistics/<格式>.json`，约一秒合并写入，失焦或退出时刷新。旧版恢复展示计数、收益笔数和最近展示时间。旧单元窗口无法可靠合并，新价格窗口从空开始。文件留在设备，加载率、兜底率和奖励率用 [Tracking](Tracking.md) 明细分析。
+`LocalStatistics` 默认开启，写入 `AdsStatistics/<格式>.json`，约一秒合并写入，失焦或退出时刷新。v1 恢复计数与最近展示时间，v2 另保留十价、关联和暂存收益。两者都从新的确认回调开始积累三笔窗口，升级后首次有变更时写 v3。国家切换沿用同格式历史。`Source` 区分普通基准 `Base`、常规梯度 `Normal`、上探 `Probe`、上探基准兜底 `ProbeFallback`、复用旧上探库存 `ReusedProbe` 和来源未知 `Unknown`。[记录定义](../../SDK/Runtime/Decision/Data/AdShowRecord.cs)
 
 ## 输出与回退
 
