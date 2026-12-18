@@ -11,6 +11,7 @@ namespace LSFramework.Ads.Tracking
     public sealed class AdTracker
     {
         private readonly IAdEventSink[] _sinks; // 初始化时固定的接收器列表.
+        private readonly Func<long> _utcNow; // 用于真实事件与决策快照的同源 UTC 毫秒时钟.
         private readonly Queue<AdEvent> _pending = new Queue<AdEvent>(); // 分发期间新到达的事件, 同时保护分发状态.
         private long _sequence; // 最近一次入队的事件序号.
         private long _dispatchedSequence; // 已开始向统计和其他接收器分发的最新事件序号.
@@ -22,11 +23,21 @@ namespace LSFramework.Ads.Tracking
         internal bool NeedsSnapshots { get; } // 是否需要在选档前后冻结库存和输入.
         internal bool NeedsCandidateDetails { get; } // 完整明细订阅者需要单元、底价、缓存时长等字段.
         internal long LastSequence => Interlocked.Read(ref this._dispatchedSequence); // 重入时仍在排队的事件尚未进入历史.
+        internal long UtcNow => this._utcNow(); // 事件与采样共享的 UTC 毫秒读数.
 
         /// <summary>按注入顺序绑定接收器, 不提供接收器时关闭采集.</summary>
         /// <param name="sinks">接收器列表, 每一项都必须是有效实例.</param>
         public AdTracker(params IAdEventSink[] sinks)
+            : this(() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), sinks)
         {
+        }
+
+        /// <summary>绑定与模拟历史一致的时钟, 便于按真实发单边界验证滚动窗口.</summary>
+        /// <param name="utcNow">当前 UTC 毫秒提供方.</param>
+        /// <param name="sinks">按投递顺序排列的接收器.</param>
+        internal AdTracker(Func<long> utcNow, params IAdEventSink[] sinks)
+        {
+            this._utcNow = utcNow ?? throw new ArgumentNullException(nameof(utcNow));
             if (sinks == null)
                 throw new ArgumentNullException(nameof(sinks));
 
@@ -70,7 +81,15 @@ namespace LSFramework.Ads.Tracking
         /// <param name="eventType">发生的广告事件.</param>
         /// <param name="format">所属广告格式.</param>
         /// <param name="data">当前业务字段, 未知字段留空.</param>
-        public void Track(AdEventType eventType, AdFormat format, AdEventData data = default)
+        public void Track(AdEventType eventType, AdFormat format, AdEventData data = default) =>
+            TrackAt(eventType, format, data, null);
+
+        /// <summary>允许已先行完成发单登记的事件复用同一时间, 普通事件在入队时取时钟.</summary>
+        /// <param name="eventType">当前生命周期事件.</param>
+        /// <param name="format">广告格式.</param>
+        /// <param name="data">当前事件的业务数据.</param>
+        /// <param name="timestampUtc">登记的发单时刻, 未指定时使用当前 UTC 毫秒.</param>
+        internal void TrackAt(AdEventType eventType, AdFormat format, AdEventData data, long? timestampUtc)
         {
             if (!Enabled)
                 return;
@@ -78,7 +97,7 @@ namespace LSFramework.Ads.Tracking
             // 编号与入队保持同一顺序, 接收器重入时等待原事件完成全部投递.
             lock (this._pending)
             {
-                this._pending.Enqueue(new AdEvent(SessionId, ++this._sequence, eventType, format, data));
+                this._pending.Enqueue(new AdEvent(SessionId, ++this._sequence, eventType, format, data, timestampUtc ?? UtcNow));
                 if (this._dispatching)
                     return;
                 this._dispatching = true;

@@ -2,6 +2,8 @@
 
 ## 未发布
 
+- 统计 v1 增加分格式上探发单、冷却、结束序号与普通展示计数。发单前先登记，恢复时保留真实额度。连续降价、最多升一档及滚动窗口由 `Decision/Probing` 统一判断。
+
 - 插屏与激励新增独立 `AdProbeConfig`。`AdsConfig.UseUsInterstitialExperiment()` 提供美国 Android 插屏的基准、十个梯度及九个分界。常规预测与上探共用 `AdUnitConfig` 查档。
 
 - 展示和库存分别冻结决策、地区和版本。展示机会记录首次选择、就绪状态及兜底原因，已占用后的失败与收益附带 `load_decision_id`。MAX 已确认展示后再报失败时继续匹配迟到收益。

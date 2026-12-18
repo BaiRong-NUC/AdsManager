@@ -10,6 +10,9 @@
 ```mermaid
 flowchart LR
     Tracking[Tracking] -->|确认展示和结算| Stats[Decision/Features]
+    Load[取得上探加载权] -->|登记 UTC 时间与决策键| Stats
+    Stats -->|发单前保存成功| Request[请求广告平台]
+    Stats -->|发单前保存失败| Cancel[撤销登记并释放加载权]
     Stats -->|分格式保存| Storage[IAdStatisticsStore]
     Storage -->|启动恢复| Stats
     Stats -->|读取历史| Decision[Decision]
@@ -20,3 +23,7 @@ flowchart LR
 `Application.persistentDataPath` 是默认根目录。游戏可以提供 [IAdStatisticsStore](../../SDK/Runtime/Storage/Statistics/IAdStatisticsStore.cs) 按格式加载和保存统计摘要。恢复失败时从空历史开始。`FlushTracking()` 刷新本地统计与调试文件。
 
 JSONL 每次启动首次写入新建分卷，按 UTC 日期和容量轮转。单写线程的队列容量为 512 条，达到 20 条提前刷新，保留最近 3 个 UTC 日、自有分卷合计上限 5 MiB。用 `Dropped` 核对丢弃数。
+
+## 上探频控
+
+首版统计 JSON 中 `Probe` 跟随同格式历史保存。发单登记需要在平台调用前保存成功，其余变更继续合并写入。重启遇到 `Pending` 时，保留已用次数，将结果记为 `Interrupted`，从恢复时的展示序号重新积累。损坏的频控记录单独隔离 24 小时，覆盖完整的滚动限次窗口。首次安装没有文件时可正常积累历史。

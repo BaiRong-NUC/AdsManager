@@ -1,4 +1,3 @@
-using System;
 using System.Globalization;
 using LSFramework.Ads.Decision.Data;
 using LSFramework.Ads.Platform.Contracts;
@@ -84,13 +83,14 @@ namespace LSFramework.Ads.Tracking.Events
         /// <param name="eventType">业务事件类型.</param>
         /// <param name="format">事件所属的广告格式.</param>
         /// <param name="data">调用方在事件发生时提供的字段.</param>
-        internal AdEvent(string sessionId, long sequence, AdEventType eventType, AdFormat format, AdEventData data)
+        /// <param name="timestampUtc">事件入队时的 UTC 毫秒.</param>
+        internal AdEvent(string sessionId, long sequence, AdEventType eventType, AdFormat format, AdEventData data, long timestampUtc)
         {
             // 序号决定同毫秒事件的先后顺序, 时钟调整不改变事件身份.
             SessionId = sessionId;
             Sequence = sequence;
             EventId = sessionId + "-E" + sequence.ToString(CultureInfo.InvariantCulture);
-            TimestampUtc = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            TimestampUtc = timestampUtc;
 
             // 固定调用时的业务数据, 避免后续换档或库存复用改变原事件.
             EventType = eventType;

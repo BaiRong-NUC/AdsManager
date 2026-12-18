@@ -34,7 +34,7 @@ namespace LSFramework.Ads.Flow.Sampling
             var source = this._config.Diagnostics;
             var sample = new AdDecisionSnapshot
             {
-                CapturedUtcMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                CapturedUtcMs = this._tracker.UtcNow,
                 ThroughSequence = this._tracker.LastSequence,
                 PolicyVersion = source?.PolicyVersion,
                 ConfigVersion = source?.ConfigVersion,

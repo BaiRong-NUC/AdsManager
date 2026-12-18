@@ -76,6 +76,7 @@ flowchart TD
     Recent --> Persist[分格式统计存档 v1]
     Prices --> Persist
     Link -->|保留早到收益和去重键| Persist
+    Probe[实际发单及首个机会结束] -->|时间、结束序号和结果| Persist
     Persist -->|下次启动按格式读取| Check{版本、格式与窗口有效？}
     Check -->|是| Restored[恢复历史并重置本次运行展示数]
     Check -->|缺失或无效| Empty[该格式从空历史开始]
@@ -89,12 +90,15 @@ flowchart TD
 | `RecentShows` | 是 | 最近三笔确认展示，最新在前。每笔记录 `ShowId`、`Order`、`DisplayedUtcMs`、`Source`、`RevenueUsd`、`RevenueUtcMs`。`IsSettled` 由金额是否已知确定，真实零收入也已结算 |
 | `Paid`、`RecentEcpm` | 是 | 成功展示且收到有效收益才计入，保留最近十笔美元收益 × 1000，包含真实零值 |
 | 最近最多 128 条展示关联 | 是 | 按 `ShowId` 关联，按 `RevenueId` 去重，优先淘汰已结算记录 |
+| `Probe` | 是 | 最近三笔真实发单时间、最近一次决策与结果、结束序号、之后新增的普通展示次数及时间校验信息 |
 
 `LocalStatistics` 默认开启。首版统计存档写入 `AdsStatistics/<格式>.json`，约一秒合并写入，失焦或退出时刷新。启动时校验 `Version=1`、`Format` 以及 `Prices`、`Shows`、`RecentShows` 三个必需集合。最近展示条数应等于累计确认展示数与 3 的较小值，待结算的展示也占一个位置。文件缺失或校验失败时，该格式从空历史开始，下一次统计变化后保存新文件。
 
 国家切换沿用同格式历史。`Source` 区分普通基准 `Base`、常规梯度 `Normal`、上探 `Probe`、上探基准兜底 `ProbeFallback`、复用旧上探库存 `ReusedProbe` 和来源未知 `Unknown`。[记录定义](../../SDK/Runtime/Decision/Data/AdShowRecord.cs)
 
 ## 输出与回退
+
+[AdProbePolicy](../../SDK/Runtime/Decision/Probing/AdProbePolicy.cs) 要求刚关闭的确认展示是连续三笔中的最新一笔。三笔均为普通同格式展示且已结算，最早一笔距决策最多 30 分钟。连续严格下跌、首尾跌幅至少 20% 且末价为正时，以末价乘 1.25 查档，最多提高一档。实际发单间隔至少 30 分钟，上轮结束后须有三次新的普通展示，每个安装每格式滚动 24 小时最多三次。参数来自[历史回放](../Analyzes/AppLovin-MAX-广告变现策略总结.md#参数依据)。
 
 `AdsConfig.InterstitialProbe` 与 `RewardedProbe` 分别经 `AdFlowConfig` 进入对应的 `AdUnitConfig`。同时满足开关开启、至少两个有效梯度、地区已知、游戏确认梯度实际底价严格递增时，`CanProbe` 才放行。底价确认使用当前地区的本地配置，`Tracking.FloorUsd` 仍仅用于调试。[首测接入](../../SDK/README.md#美国插屏实验)
 

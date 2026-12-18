@@ -7,7 +7,8 @@
 ```mermaid
 stateDiagram-v2
     [*] --> Idle
-    Idle --> Loading: 取得加载权后分配 LoadId 并冻结来源
+    Idle --> Loading: 取得加载权，上探登记成功后分配 LoadId
+    Loading --> Idle: 发单前登记被拒，归还加载权
     Loading --> Ready: 加载成功
     Loading --> Idle: 加载失败或调用异常
     Ready --> Reserved: 复核通过并占用原 LoadId

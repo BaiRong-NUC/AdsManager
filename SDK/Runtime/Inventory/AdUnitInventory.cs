@@ -50,6 +50,13 @@ namespace LSFramework.Ads.Inventory
             return !Retry.Blocked && TryTransition(AdUnitInventoryState.Idle, AdUnitInventoryState.Loading);
         }
 
+        /// <summary>发单前的策略登记被拒时撤回加载权, 未调用平台不增加失败计数.</summary>
+        internal void CancelBeforeLoad()
+        {
+            if (LoadContext == null)
+                TryTransition(AdUnitInventoryState.Loading, AdUnitInventoryState.Idle);
+        }
+
         /// <summary>收到本单元的加载成功回调时标记就绪. 重复回调不会恢复已占用的广告.</summary>
         public void MarkLoaded()
         {

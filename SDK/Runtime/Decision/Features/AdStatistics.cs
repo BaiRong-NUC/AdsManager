@@ -25,6 +25,7 @@ namespace LSFramework.Ads.Decision.Features
     internal sealed class AdStatistics
     {
         private readonly AdStatisticsSnapshot _state; // 当前格式唯一可变摘要.
+        internal AdStatisticsSnapshot State => this._state; // 仅供持有格式锁的统计接收器更新发单和结束记录.
 
         /// <summary>从已验证的存档开始新会话.</summary>
         /// <param name="state">单格式历史.</param>
@@ -92,6 +93,7 @@ namespace LSFramework.Ads.Decision.Features
                     link.Order = ++this._state.Displayed;
                     this._state.SessionDisplayed++;
                     this._state.TodayDisplayed++;
+                    this._state.Probe.Confirm(link.Source);
                     this._state.LastShowUtcMs = item.TimestampUtc;
                     // 确认即占位, 即使收益尚未到达也不能跳过本次展示选取更早的价格.
                     var recent = this._state.Confirmed;

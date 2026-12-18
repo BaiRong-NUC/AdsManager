@@ -11,6 +11,7 @@ namespace LSFramework.Ads.Tracking
     internal sealed class AdLifecycleEvents
     {
         private readonly AdTracker _tracker; // 同一管理器内各格式共享的采集器.
+        internal long UtcNow => this._tracker.UtcNow; // 发单与决策共用的 UTC 毫秒时钟.
         private readonly Func<TimeSpan> _elapsed; // 与预加载器共用的单调时间来源.
         internal Func<AdFormat, TimeSpan, AdDecisionSnapshot> Capture { private get; set; } // 仅决策明细需要遍历库存.
         internal AdTrackingOptions StrategyOptions { private get; set; } // 广告点位的版本来源, 与完整候选订阅独立.
@@ -22,7 +23,7 @@ namespace LSFramework.Ads.Tracking
             // 每轮只读取已提供的标量配置, 国家由本轮唯一一次宿主读取补充.
             return new AdDecisionSummary
             {
-                DecisionTimeMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                DecisionTimeMs = this._tracker.UtcNow,
                 DecisionCountry = "UNKNOWN",
                 ConfigVersion = StrategyOptions?.ConfigVersion,
                 ModelVersion = StrategyOptions?.ModelVersion,
@@ -114,10 +115,11 @@ namespace LSFramework.Ads.Tracking
 
         /// <summary>在平台可能同步返回结果之前记录请求.</summary>
         /// <param name="source">已绑定的真实加载.</param>
-        internal void LoadRequested(AdLoadContext source)
+        /// <param name="timestampUtc">已登记的发单时刻, 普通请求使用入队时间.</param>
+        internal void LoadRequested(AdLoadContext source, long? timestampUtc)
         {
             var data = FromLoad(source);
-            this._tracker.Track(AdEventType.LoadRequested, source.Format, data);
+            this._tracker.TrackAt(AdEventType.LoadRequested, source.Format, data, timestampUtc);
         }
 
         /// <summary>按首次有效结果计算耗时, 错误详情只使用受控分类.</summary>

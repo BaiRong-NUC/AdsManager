@@ -5,6 +5,7 @@
     <EnableDefaultItems>false</EnableDefaultItems>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="Ads.Tests" />
     <Compile Include="SDK/Runtime/**/*.cs" />
     <Compile Include="Test/Simulated/*.cs" />
   </ItemGroup>

@@ -55,13 +55,26 @@ namespace LSFramework.Ads.Inventory.Loading
         /// <param name="unit">本次请求的实际库存单元.</param>
         /// <param name="plan">本次加载计划, 包括重试来源.</param>
         /// <param name="completed">结束后报告成功或失败及原因, 仅对本次受理的请求调用.</param>
+        /// <param name="commit">可选发单登记, 仅取得加载权后调用, 拒绝时撤销本次请求.</param>
         /// <returns>本次已向平台发出请求时返回 true, 已有库存阻止请求时返回 false.</returns>
-        internal bool TryPreload(AdUnitInventory unit, AdLoadPlan plan, Action<AdLoadResult> completed)
+        internal bool TryPreload(AdUnitInventory unit, AdLoadPlan plan, Action<AdLoadResult> completed, Func<long, bool> commit = null)
         {
             // 先在共享库存中取得加载资格. 同一单元再次进入这里时会看到已有状态, 避免多发平台请求.
             if (!unit.TryBeginLoad())
             {
                 return false;
+            }
+
+            // 在生成真实加载键和通知外部接收器之前完成登记. 同步回调和加载异常均已占用本次额度.
+            long? startedUtcMs = null;
+            if (commit != null)
+            {
+                startedUtcMs = Events?.UtcNow ?? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                if (!CommitRequest(unit, commit, startedUtcMs.Value))
+                {
+                    unit.CancelBeforeLoad();
+                    return false;
+                }
             }
 
             // 只为实际取得加载资格的请求登记策略和来源, 且先于平台可能同步返回的结果.
@@ -70,7 +83,7 @@ namespace LSFramework.Ads.Inventory.Loading
             var source = new AdLoadContext(unit.Format, unit.AdUnitId, plan, loadId, this._elapsed());
             unit.LoadContext = source;
             unit.LoadCompleted = completed;
-            Events?.LoadRequested(source);
+            Events?.LoadRequested(source, startedUtcMs);
 
             // 调用平台前单元已进入 Loading, 即使适配器在 Load 内同步回调, 也能找到这次在途请求.
             try
@@ -92,6 +105,24 @@ namespace LSFramework.Ads.Inventory.Loading
             }
 
             return true;
+        }
+
+        /// <summary>隔离发单登记异常, 失败时由调用方归还加载权.</summary>
+        /// <param name="unit">已获得加载权的单元.</param>
+        /// <param name="commit">流程层提供的登记操作.</param>
+        /// <param name="startedUtcMs">请求点位与登记操作共享的 UTC 毫秒.</param>
+        /// <returns>允许发起本次加载时为真.</returns>
+        private static bool CommitRequest(AdUnitInventory unit, Func<long, bool> commit, long startedUtcMs)
+        {
+            try
+            {
+                return commit(startedUtcMs);
+            }
+            catch (Exception exception)
+            {
+                AdsLog.Warn($"发单登记异常, format={unit.Format}, id={unit.AdUnitId}, 撤销请求. {exception}");
+                return false;
+            }
         }
 
         /// <summary>将成功回调交给已登记的单元, 由库存判断是否仍在等待加载结果.</summary>

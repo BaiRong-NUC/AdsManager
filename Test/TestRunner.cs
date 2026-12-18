@@ -1,4 +1,5 @@
 using System;
+using LSFramework.Ads.Tests.AI.Test.Decision;
 using LSFramework.Ads.Tests.AI.Test.Flow;
 using LSFramework.Ads.Tests.AI.Test.Unity;
 using LSFramework.Ads.Tests.AI.Test.Inventory;
@@ -95,6 +96,10 @@ namespace LSFramework.Ads.Tests
             Run("十梯度价格分界", AdPreloadFlowTest.Bands);
             Run("美国插屏单元映射", AdProbeConfigTest.UsInterstitial);
             Run("上探开关与底价确认", AdProbeConfigTest.Eligibility);
+            Run("连跌窗口与提档上限", AdProbePolicyTest.Candidate);
+            Run("按格式滚动上探额度", AdProbePolicyTest.RollingLimit);
+            Run("上探存档与重启恢复", AdProbePolicyTest.Restart);
+            Run("上探真实发单登记", AdProbePolicyTest.RequestGate);
             Run("异常回退基准", AdPreloadFlowTest.InvalidPrediction);
             Run("特征与历史恢复", AdPreloadFlowTest.RestoreLocalHistory);
 

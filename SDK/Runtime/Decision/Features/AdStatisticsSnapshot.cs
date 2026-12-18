@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.Serialization;
 using LSFramework.Ads.Decision.Data;
+using LSFramework.Ads.Decision.Probing;
 
 namespace LSFramework.Ads.Decision.Features
 {
@@ -19,6 +20,7 @@ namespace LSFramework.Ads.Decision.Features
         [DataMember] public long Paid { get; internal set; } // 已确认展示并取得有效收益的笔数.
         [DataMember] public long? LastShowUtcMs { get; internal set; } // 最近确认展示时间.
         [DataMember] internal long Displayed; // 累计展示序号, 用于迟到收益排序.
+        [DataMember] internal AdProbeHistory Probe = new AdProbeHistory(); // 真实上探发单和上轮结束状态, 与展示序号共同保存.
         [DataMember(IsRequired = true)] internal List<KeyValuePair<long, double>> Prices = new List<KeyValuePair<long, double>>(); // 按展示倒序保存的美元 eCPM.
         [DataMember(IsRequired = true)] internal List<ShowLink> Shows = new List<ShowLink>(); // 仅供恢复关联和去重.
         [DataMember(Name = "RecentShows", IsRequired = true)] internal List<AdShowRecord> Confirmed = new List<AdShowRecord>(); // 包含待结算的展示.
@@ -74,6 +76,7 @@ namespace LSFramework.Ads.Decision.Features
             copy.SessionDisplayed = persist ? 0 : SessionDisplayed;
             copy.Prices = this.Prices.ToList();
             copy.Confirmed = this.Confirmed.ToList();
+            copy.Probe = this.Probe?.Copy();
             copy.Shows = persist ? this.Shows.Select(link => link.Copy()).ToList() : new List<ShowLink>();
             return copy;
         }
