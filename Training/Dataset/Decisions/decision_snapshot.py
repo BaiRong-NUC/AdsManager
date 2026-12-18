@@ -75,7 +75,7 @@ def recent_shows(text):
 
 def model_features(decision, snapshot):
     """恢复正式交付的输入, 在写入 Arrow 前拒绝会被静默截断的计数和越界值."""
-    # 同名策略字段如 ecpm_lag_2 不参与填空. 只从摘要补充当时的国家与广告格式.
+    # 本轮确认展示的实收与模型读取的结算窗口可能不同. ecpm_lag_1/2/3 只读快照, 不使用策略字段补空.
     features = {name: snapshot.get(name) for name in MODEL_FIELDS}
     features["country"] = decision.get("decision_country")
     features["ad_format"] = decision["ad_format"]

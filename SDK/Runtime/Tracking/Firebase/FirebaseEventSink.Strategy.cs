@@ -20,7 +20,7 @@ namespace LSFramework.Ads.Tracking.Firebase
             // 决策开始时间与异步完成时间可以不同. 只读取本轮摘要, 不重新读取宿主或库存.
             var summary = data.DecisionSummary;
             var country = summary?.DecisionCountry;
-            var row = new Dictionary<string, object>(24);
+            var row = new Dictionary<string, object>(25);
             Add(row, "decision_id", data.DecisionId);
             Add(row, "decision_time_ms", summary?.DecisionTimeMs);
             Add(row, "decision_country", string.IsNullOrWhiteSpace(country) ? "UNKNOWN" : country);
@@ -31,12 +31,13 @@ namespace LSFramework.Ads.Tracking.Firebase
             Add(row, "is_probe", summary?.IsProbe);
             Add(row, "selection_reason", data.SelectionReason);
 
-            // 原始参考价和上探判定价分别保留. 未评估的候选与未知历史由 Add 省略.
+            // 决策保留 P 对应的参考价、最新确认展示的 C 及由 C 计算的 S. 未结算价格留空.
             Add(row, "reference_ecpm", summary?.ReferenceEcpm);
             Add(row, "normal_tier", (int?)summary?.NormalTier);
             Add(row, "probe_multiplier", summary?.ProbeMultiplier);
             Add(row, "probe_ecpm", summary?.ProbeEcpm);
             Add(row, "probe_tier", (int?)summary?.ProbeTier);
+            Add(row, "ecpm_lag_1", summary?.LatestEcpm);
             Add(row, "ecpm_lag_2", summary?.SecondEcpm);
             Add(row, "ecpm_lag_3", summary?.ThirdEcpm);
             Add(row, "window_ms", summary?.WindowMs);

@@ -29,11 +29,13 @@ flowchart TD
     Local -->|AdTierModel 和文件版本| Decision
     Host -->|宿主输入与动态地区| Decision
     Features[Decision/Features] -->|同格式历史| Decision
+    Decision -->|先按预测价 P 冻结 N| Policy[AdProbePolicy · 实收连跌和频控]
+    Policy -.最新实收 C 计算 S 和候选 H.-> Decision
     Flow -->|格式、选档或退档请求| Decision
     Decision -.原始目标、唯一后备档与参考价.-> Flow
     Flow -->|按格式声明需求、请求占用| Inventory[Inventory · 单独维护 Base，串行加载梯度]
     Inventory -.库存估值、占用结果、复核状态或明确加载失败.-> Flow
-    Decision -->|上探候选 N 和 H| Flow
+    Decision -->|H 高于冻结的 N 时复核| Flow
     Flow -->|复核 Base、检查 N 和 H| Inventory
     Inventory -.复核结果.-> Flow
     Flow -.允许或跳过.-> Decision
@@ -138,7 +140,7 @@ sequenceDiagram
 
 ## 上探轮的兜底展示
 
-[AdProbePolicy](../../SDK/Runtime/Decision/Probing/AdProbePolicy.cs) 评估历史和额度。[AdPreloadFlow](../../SDK/Runtime/Flow/Preload/AdPreloadFlow.cs) 核对库存并绑定 [AdProbeRound](../../SDK/Runtime/Flow/Preload/AdProbeRound.cs)。H 取得加载权后登记一次上探。首次机会前 H 明确加载失败且上探仍有效时，同轮请求原常规档 N。N 再失败用 Base。常规退档开关只作用于普通请求。[完整时序](广告埋点对接.md#跨轮兜底示例)
+[AdDecision](../../SDK/Runtime/Decision/AdDecision.cs) 先按 P 冻结 N，再由 [AdProbePolicy](../../SDK/Runtime/Decision/Probing/AdProbePolicy.cs) 评估实际连续展示、`S = C × 1.25` 和频控。仅当 `H = min(Tier(S), N + 1)` 高于 N 时，[AdPreloadFlow](../../SDK/Runtime/Flow/Preload/AdPreloadFlow.cs) 才复核库存并绑定 [AdProbeRound](../../SDK/Runtime/Flow/Preload/AdProbeRound.cs)。H 取得加载权后登记一次上探。首次机会前 H 明确加载失败且上探仍有效时，同轮请求原常规档 N。N 再失败用 Base。常规退档开关只作用于普通请求。[完整时序](广告埋点对接.md#跨轮兜底示例)
 
 梯度在途时用 Base。换轮后库存模块保留原请求，成功复用原库存，失败后再执行最新需求。两份库存均就绪时，Flow 按有效的单次美元估值从高到低复核，估值缺失或相等时优先梯度。每次机会只提交一份库存。[展示流程图](../Layers/Flow.md#展示顺序)
 

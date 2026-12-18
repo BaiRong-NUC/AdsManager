@@ -46,7 +46,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
             TestAssert.That(game.Reads == 1 && game.Loader.Requests.Single() == (AdFormat.INTER, Base) && !AdsManager.TryPreloadRewarded(),
                 "只配置美国插屏时首轮应只请求基准.");
 
-            // 首次 Base 到账 8, 内置预测约 6.660 命中 P5. 后续实收 6.5、5.6 触发原有上探规则.
+            // 首次 Base 到账 8, 内置预测约 6.660 命中 P5. 后续实收 6.5、5.6 时预测约 5.376, 由 P5 上探 P15.
             game.Play(AdFormat.INTER, Base, 8);
             game.Flow.OnAdLoaded(AdFormat.INTER, Base);
             var baseline = game.Rows.Last(item => item.Name == "ls_ad_request" && Equals(item.Data["ad_unit_name"], Base)).Data;
@@ -56,14 +56,17 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
             var request = game.Rows.Last(item => item.Name == "ls_ad_request").Data;
             TestAssert.That(game.Reads == 4 && game.Loader.Requests.Select(item => item.AdUnitId).SequenceEqual([Base, Base, Low, Low, High]) &&
                 Equals(decision["is_probe"], 1L) && Equals(decision["decision_country"], "US") && Equals(decision["probe_ecpm"], 7d) &&
-                Equals(request["ad_unit_name"], High) && Equals(request["predicted_value"], 5.6d), "内置模型接入后上探未命中 P15.");
+                Equals(request["ad_unit_name"], High) && Equals(decision["ecpm_lag_1"], 5.6d) &&
+                Math.Abs((double)request["predicted_value"] - 5.376059280999263) < 1e-8 &&
+                Equals(decision["reference_ecpm"], request["predicted_value"]), "内置模型接入后上探未命中 P15.");
 
             // P15 无填充后只发 P5, 两档各用独立请求键. P5 在途或也失败时重复预加载均不增加请求.
             game.Flow.OnAdLoadFailed(AdFormat.INTER, High, "no fill");
             var normal = game.Rows.Last(item => item.Name == "ls_ad_request").Data;
             TestAssert.That(Equals(normal["ad_unit_name"], Low) && Equals(normal["load_reason"], "ProbeNormal") &&
                 Equals(normal["decision_id"], decision["decision_id"]) && !Equals(normal["ad_unique_id"], request["ad_unique_id"]) &&
-                !AdsManager.TryPreloadInterstitial() && game.Reads == 4, "P15 失败后的原常规档发单错误.");
+                Equals(normal["predicted_value"], request["predicted_value"]) && !AdsManager.TryPreloadInterstitial() &&
+                game.Reads == 4, "P15 失败后的原常规档发单错误.");
             game.Flow.OnAdLoadFailed(AdFormat.INTER, Low, "no fill");
             TestAssert.That(!AdsManager.TryPreloadInterstitial() && AdsManager.TryShowInterstitial("GameWin"), "上探失败未复用旧基准.");
             var session = game.Presenter.Requests.Last();

@@ -90,7 +90,8 @@ flowchart TD
 | `PredictionInput` | 预测前候选、规范化的 8 项宿主输入 `Context`、实际传给模型的 19 项 `ModelInput`、同格式 `RecentShows`。跳过推理时仅保留采样时点与候选 |
 | `Adopted` | 采用结果时的候选。异步期间新到的库存只出现在这个时点 |
 | 两个时点共用的结构 | UTC 毫秒、事件截止序号 `ThroughSequence`、策略、配置与模型版本、测试标记。每档记录单元、区间下界、底价、库存状态、退避、禁用、是否可请求、缓存年龄及 `LoadId`。`CanRequest` 反映本地空闲和调度限制，采样不调用平台复核 |
-| `SelectionReason`、`PredictedEcpm`、`TargetTier` | 选档原因、预测价和原始目标，关闭明细仍可记录 |
+| `SelectionReason`、`PredictedEcpm`、`TargetTier` | 选档原因、原始预测价 P 和原始目标，关闭明细仍可记录。上探 H 和退回的 N 共享 P |
+| `DecisionSummary.ReferenceEcpm`、`LatestEcpm`、`ProbeEcpm` | 查常规档的参考价、最新确认展示实收 C、提档判定价 S。上探时参考价为 P，最新展示待结算时 C 留空 |
 | `DecisionSummary` | 按值复制的标量摘要，包含决策时刻、国家、策略与配置版本、参考价、常规档、上探候选、跌幅及频次。与可选的候选列表独立 |
 
 `ThroughSequence` 取采集器已开始分发的最后一条序号。若处理关闭事件 3 时又收到收益 4，收益仍在排队，此时同步发起的预测截止到 3。回放以快照截止序号为准。`DecisionSummary.BaseReady` 表示决策时的基准状态，展示机会的 `BaseReady`、`TargetReady`、`IsFirstOpportunity`、`FallbackReason` 表示选库存时的事实。模型独立读取 [19 项输入](Decision.md)。

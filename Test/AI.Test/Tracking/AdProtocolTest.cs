@@ -87,7 +87,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
                     {
                         DecisionId = tracker.NewDecisionId(),
                         TargetTier = (AdTier)3,
-                        PredictedEcpm = 5.6,
+                        PredictedEcpm = 6,
                         SelectionReason = "PriceDecay",
                         DecisionSummary = new AdDecisionSummary
                         {
@@ -96,7 +96,8 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
                             PolicyVersion = "v1",
                             ConfigVersion = "units-2",
                             IsProbe = true,
-                            ReferenceEcpm = 5.6,
+                            ReferenceEcpm = 6,
+                            LatestEcpm = 5.6,
                             NormalTier = (AdTier)2,
                             ProbeMultiplier = 1.25,
                             ProbeEcpm = 7,
@@ -122,16 +123,16 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
                     TestAssert.That(Equals(snapshot["decision_id"], data.DecisionId) && Equals(snapshot["input_status"], "unavailable"),
                         "无输入的外部事件应保留决策键并标明快照不可用.");
                     var row = decision.Data;
-                    TestAssert.That(decision.Name == "ls_ad_decision" && row.Count == 24
+                    TestAssert.That(decision.Name == "ls_ad_decision" && row.Count == 25
                         && Equals(row["decision_country"], country ?? "UNKNOWN") && Equals(row["ad_format"], format.ToString())
                         && Equals(row["decision_id"], data.DecisionId) && Equals(row["decision_time_ms"], 1700000000000L)
                         && Equals(row["policy_version"], "v1") && Equals(row["config_version"], "units-2"),
                         "决策事件重复、国家或版本错误.");
                     TestAssert.That(Equals(row["selection_reason"], "PriceDecay") && Equals(row["is_probe"], 1L)
-                        && Equals(row["reference_ecpm"], 5.6) && Equals(row["probe_ecpm"], 7d)
+                        && Equals(row["reference_ecpm"], 6d) && Equals(row["ecpm_lag_1"], 5.6) && Equals(row["probe_ecpm"], 7d)
                         && Equals(row["normal_tier"], 2L) && Equals(row["target_tier"], 3L)
                         && Equals(row["probe_tier"], 3L) && Equals(row["probe_multiplier"], 1.25),
-                        "常规档、候选档、采用档或两种价格混用.");
+                        "常规档、候选档、采用档或预测价、末价、判定价混用.");
                     TestAssert.That(Equals(row["ecpm_lag_2"], 6.5) && Equals(row["ecpm_lag_3"], 8d)
                         && Equals(row["window_ms"], 600000L) && Equals(row["decay_rate"], 0.3)
                         && Equals(row["decline_count"], 2L) && Equals(row["base_ready"], 1L)

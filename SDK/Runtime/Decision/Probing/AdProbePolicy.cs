@@ -22,15 +22,16 @@ namespace LSFramework.Ads.Decision.Probing
         /// <param name="config">已确认允许上探的单元表.</param>
         /// <param name="history">预测前读取的同格式历史.</param>
         /// <param name="closedShowId">刚正常关闭的展示键, 首次启动或展示未确认时为空.</param>
-        /// <param name="summary">保存本轮可见的历史、提档计算和频次.</param>
+        /// <param name="summary">常规参考价和档位已经固定, 此处仅补充实收历史、提档计算和频次.</param>
+        /// <param name="now">模型返回后的 UTC 毫秒, 用于复核历史是否仍在窗口内.</param>
         /// <returns>不符合条件时的原因, 需要进一步检查库存时为空.</returns>
         internal static string Evaluate(AdUnitConfig config, AdStatisticsSnapshot history,
-            string closedShowId, AdDecisionSummary summary)
+            string closedShowId, AdDecisionSummary summary, long now)
         {
             if (history == null || history.Format != config.Format)
                 return "NoHistory";
-            var now = history.CapturedUtcMs;
-            history.Probe.Describe(now, summary);
+            var captured = history.CapturedUtcMs;
+            history.Probe.Describe(captured, summary);
             if (string.IsNullOrEmpty(closedShowId) || history.Confirmed.Count != 3)
                 return "NoHistory";
 
@@ -41,7 +42,7 @@ namespace LSFramework.Ads.Decision.Probing
             if (current.ShowId != closedShowId || current.Order != history.Displayed ||
                 current.Order != middle.Order + 1 || middle.Order != first.Order + 1 ||
                 first.DisplayedUtcMs <= 0 || first.DisplayedUtcMs > middle.DisplayedUtcMs ||
-                middle.DisplayedUtcMs > current.DisplayedUtcMs || current.DisplayedUtcMs > now)
+                middle.DisplayedUtcMs > current.DisplayedUtcMs || current.DisplayedUtcMs > captured || now < captured)
                 return "InvalidHistory";
             summary.WindowMs = current.DisplayedUtcMs - first.DisplayedUtcMs;
             if (now - first.DisplayedUtcMs > AdProbeHistory.WindowMs)
@@ -50,7 +51,7 @@ namespace LSFramework.Ads.Decision.Probing
                 return "NeedNormalShows";
             if (!(first.Ecpm is { } a) || !(middle.Ecpm is { } b) || !(current.Ecpm is { } c))
                 return "PendingRevenue";
-            if (first.RevenueUtcMs > now || middle.RevenueUtcMs > now || current.RevenueUtcMs > now)
+            if (first.RevenueUtcMs > captured || middle.RevenueUtcMs > captured || current.RevenueUtcMs > captured)
                 return "InvalidHistory";
 
             // 比较保留比例而非用浮点减法比较 0.2, 使 10 到 8 恰好命中门槛.
@@ -65,15 +66,16 @@ namespace LSFramework.Ads.Decision.Probing
             if (summary.DeclineCount != 2 || c > a * RetainedPrice)
                 return "NoDecay";
 
-            // 先应用倍率查表, 再限制最多向上一档. 底价顺序已由配置入口确认.
-            var normal = config.TierFor(c);
-            summary.NormalTier = normal;
-            summary.ReferenceEcpm = c;
-            if ((int)normal == config.AdUnitIds.Count)
-                return "TopTier";
+            // N 已由模型预测价 P 冻结. 只使用最新确认展示实收 C 计算 S, 不允许用 C 重选 N.
+            if (!(summary.NormalTier is { } normal) || normal <= AdTier.Base || c > double.MaxValue / Multiplier)
+                return "InvalidPrice";
             summary.ProbeMultiplier = Multiplier;
             summary.ProbeEcpm = c * Multiplier;
             summary.ProbeTier = (AdTier)Math.Min((int)config.TierFor(summary.ProbeEcpm.Value), (int)normal + 1);
+            if ((int)normal == config.AdUnitIds.Count)
+                return "TopTier";
+            if (summary.ProbeTier < normal)
+                return "BelowNormal";
             if (summary.ProbeTier == normal)
                 return "SameTier";
             return history.Probe.Restriction(now);

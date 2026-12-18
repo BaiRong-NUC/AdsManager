@@ -61,11 +61,13 @@ class DecisionDetailsTests(unittest.TestCase):
             "input_status": "ready",
             "through_sequence": 5,
             "device_brand": "Brand",
-            "history_ad_count": 1,
-            "ecpm_lag_1": 0.0,
+            "history_ad_count": 3,
+            "ecpm_lag_1": 5.6,
+            "ecpm_lag_2": 6.5,
+            "ecpm_lag_3": 8.0,
             "session_duration": 0,
             "inventory_state": "1001|2004",
-            "recent_shows": "30000,2,0|120000,1,1",
+            "recent_shows": "30000,2,1|120000,1,1|180000,2,1",
         }
         self.events = [
             event("ls_ad_decision", decision_id="run-D1", ad_format="INTER", decision_country="US"),
@@ -78,10 +80,12 @@ class DecisionDetailsTests(unittest.TestCase):
                 **self.current,
                 decision_country="JP",
                 target_tier=3,
-                ecpm_lag_2=12.0,
+                ecpm_lag_1=5.6,
+                ecpm_lag_2=6.5,
+                ecpm_lag_3=8.0,
                 selection_reason="PriceDecay",
                 is_probe=1,
-                reference_ecpm=5.6,
+                reference_ecpm=6.0,
                 normal_tier=2,
                 probe_multiplier=1.25,
                 probe_ecpm=7.0,
@@ -94,7 +98,7 @@ class DecisionDetailsTests(unittest.TestCase):
                 **self.current,
                 ad_unique_id="run-L2",
                 actual_tier=3,
-                predicted_value=5.6,
+                predicted_value=6.0,
                 request_time_ms=1700000000100,
                 load_reason="Closed",
             ),
@@ -145,13 +149,13 @@ class DecisionDetailsTests(unittest.TestCase):
         self.assertEqual(
             (features["country"], features["ad_format"], current["geo_country"]), ("JP", "INTER", "Brazil")
         )
-        self.assertEqual(features["ecpm_lag_1"], 0.0)
+        self.assertEqual(features["ecpm_lag_1"], 5.6)
         self.assertEqual(features["session_duration"], 0)
-        self.assertIsNone(features["ecpm_lag_2"])
+        self.assertEqual(features["ecpm_lag_2"], 6.5)
         self.assertEqual(current["snapshot"]["inventory_before"][0]["state"], "Loading")
         self.assertEqual(current["snapshot"]["inventory_adopted"][0]["state"], "Ready")
         self.assertTrue(current["snapshot"]["inventory_adopted"][1]["disabled"])
-        self.assertFalse(current["snapshot"]["recent_shows"][0]["settled"])
+        self.assertTrue(current["snapshot"]["recent_shows"][0]["settled"])
 
         # 发单失败和使用前一轮基准获得收入都属于本轮事实. 收益去重后只在展示决策出现一次.
         self.assertEqual(len(current["loads"]), 1)
@@ -174,7 +178,7 @@ class DecisionDetailsTests(unittest.TestCase):
                 **self.current,
                 ad_unique_id="run-L3",
                 actual_tier=2,
-                predicted_value=5.6,
+                predicted_value=6.0,
                 load_reason="ProbeNormal",
                 request_time_ms=1700000000200,
             ),
@@ -193,8 +197,42 @@ class DecisionDetailsTests(unittest.TestCase):
         self.assertEqual((first["result"]["success"], second["result"]["success"]), (0, 1))
         self.assertEqual(second["request"]["load_reason"], "ProbeNormal")
         self.assertEqual(second["request"]["actual_tier"], current["summary"]["normal_tier"])
+        self.assertEqual(
+            (first["request"]["predicted_value"], second["request"]["predicted_value"]), (6.0, 6.0)
+        )
         self.assertEqual(current["opportunities"][0]["inventory_load"], second)
         self.assertEqual([paid["value"] for paid in current["opportunities"][0]["revenues"]], [0.0058])
+
+    def test_pending_price(self):
+        """最新确认展示尚未结算时, 模型窗口仍有旧零价, 摘要末价和实际请求预测价必须留空."""
+        # 快照只按自己的字段恢复, 不能用策略列补填缺失的历史.
+        summary = event(
+            "ls_ad_decision",
+            **self.current,
+            reference_ecpm=0.0,
+            normal_tier=2,
+            selection_reason="PendingRevenue",
+            is_probe=0,
+            ecpm_lag_2=12.0,
+        )
+        snapshot = event(
+            "ls_ad_snapshot",
+            decision_id="run-D2",
+            input_status="ready",
+            snapshot_version=1,
+            through_sequence=5,
+            history_ad_count=1,
+            ecpm_lag_1=0.0,
+            recent_shows="30000,2,0|120000,1,1",
+        )
+        request = event("ls_ad_request", **self.current, ad_unique_id="run-L2", actual_tier=2)
+        row = next(decision_rows(self.group([summary, snapshot, request]), "20261214"))
+        self.assertEqual(row["summary"]["reference_ecpm"], 0.0)
+        self.assertNotIn("ecpm_lag_1", row["summary"])
+        self.assertNotIn("predicted_value", row["loads"][0]["request"])
+        self.assertEqual(row["snapshot"]["features"]["ecpm_lag_1"], 0.0)
+        self.assertIsNone(row["snapshot"]["features"]["ecpm_lag_2"])
+        self.assertFalse(row["snapshot"]["recent_shows"][0]["settled"])
 
     def test_missing_and_zero(self):
         """跳过推理、关闭统计、尚未加载、缺收益和真实零收益分别保持原语义."""
@@ -310,10 +348,10 @@ class DecisionDetailsTests(unittest.TestCase):
             self.assertEqual(download(job, self.settings, path), (2, 1))
             first, second = pq.read_table(path).to_pylist()
             self.assertIsNone(first["snapshot"])
-            self.assertEqual(second["snapshot"]["features"]["ecpm_lag_1"], 0.0)
+            self.assertEqual(second["snapshot"]["features"]["ecpm_lag_1"], 5.6)
             self.assertEqual(second["opportunities"][1]["revenues"][0]["value"], 0.0052)
 
-            # 实际上探以独立发单和 T0 为准. 提档判定价、原参考价及实际档位在落盘后仍能分别识别.
+            # 落盘后预测 P、最新实收 C 和判定价 S 必须能独立复核, 请求沿用 P.
             summary = second["summary"]
             request = second["loads"][0]["request"]
             self.assertEqual(
@@ -322,8 +360,14 @@ class DecisionDetailsTests(unittest.TestCase):
             )
             self.assertEqual((summary["normal_tier"], summary["probe_tier"], request["actual_tier"]), (2, 3, 3))
             self.assertEqual(
-                (summary["probe_ecpm"], request["predicted_value"], request["request_time_ms"]),
-                (7.0, 5.6, 1700000000100),
+                (
+                    summary["reference_ecpm"],
+                    summary["ecpm_lag_1"],
+                    summary["probe_ecpm"],
+                    request["predicted_value"],
+                    request["request_time_ms"],
+                ),
+                (6.0, 5.6, 7.0, 6.0, 1700000000100),
             )
 
             # 新一批返回空结果, 上一次已验证的样本仍然可读.

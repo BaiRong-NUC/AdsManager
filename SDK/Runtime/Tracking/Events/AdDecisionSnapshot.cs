@@ -14,14 +14,15 @@ namespace LSFramework.Ads.Tracking.Events
         public string ModelVersion { get; set; } // 决策开始时配置的模型版本.
 
         // 常规推荐和上探候选分别记录, 最终采用的目标仍由 AdEventData.TargetTier 保存.
-        public double? ReferenceEcpm { get; set; } // 本轮查常规档的参考价, 单位为美元 eCPM.
-        public AdTier? NormalTier { get; set; } // 按参考价选出的常规档.
+        public double? ReferenceEcpm { get; set; } // 优先为预测价 P, 仅常规降级时可取最近已结算价.
+        public AdTier? NormalTier { get; set; } // 预测后冻结的常规档 N, 上探失败时的唯一后备梯度.
         public double? ProbeMultiplier { get; set; } // 本轮评估上探时使用的倍率.
-        public double? ProbeEcpm { get; set; } // 提档后的判定价, 单位为美元 eCPM.
+        public double? ProbeEcpm { get; set; } // 使用末次实收 C 乘以倍率得到的判定价 S.
         public AdTier? ProbeTier { get; set; } // 提档判定价对应的候选档.
         public bool IsProbe { get; set; } // 是否正式选择上探, 实际发单另看加载事件.
 
         // 仅保留当时可见的同格式历史, 缺失和待结算的数据留空.
+        public double? LatestEcpm { get; set; } // 最新确认展示自身的实收 C, 待结算时不借用之前的价格.
         public double? SecondEcpm { get; set; } // 倒数第二笔已结算价格.
         public double? ThirdEcpm { get; set; } // 倒数第三笔已结算价格.
         public long? WindowMs { get; set; } // 最近三次确认展示的首尾时间差, 单位为毫秒.

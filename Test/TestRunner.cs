@@ -116,6 +116,9 @@ namespace LSFramework.Ads.Tests
             Run("按格式滚动上探额度", AdProbePolicyTest.RollingLimit);
             Run("上探存档与重启恢复", AdProbePolicyTest.Restart);
             Run("上探真实发单登记", AdProbePolicyTest.RequestGate);
+            Run("双格式先预测再上探与冻结后备档", AdProbePredictionTest.PriceBands);
+            Run("等待预测后的窗口、授权及异常", AdProbePredictionTest.AwaitPrediction);
+            Run("预测未返回时基准垫播和换轮", AdProbePredictionTest.StalePrediction);
             Run("上探两档失败及跨轮兜底", AdProbeFlowTest.FailedBothTiers);
             Run("上探恢复原常规档及实收归属", AdProbeFlowTest.NormalAfterProbe);
             Run("基准与结算前置条件", AdProbeFlowTest.SkipConditions);

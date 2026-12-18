@@ -56,23 +56,23 @@ namespace LSFramework.Ads.Tests.AI.Test.Decision
             var tracker = new AdTracker(() => clock.Value, stats);
             var id = Record(tracker, AdFormat.INTER, 8, 6.5, 5.6);
             var history = stats.Read(AdFormat.INTER);
-            var summary = new AdDecisionSummary();
+            var summary = new AdDecisionSummary { ReferenceEcpm = 6, NormalTier = units.TierFor(6) };
 
             // 首次启动、未确认关闭和错误展示键都不能借用已保存的三笔记录.
-            TestAssert.That(AdProbePolicy.Evaluate(units, history, null, summary) == "NoHistory" &&
-                AdProbePolicy.Evaluate(units, history, "other", summary) == "InvalidHistory", "触发时机错误.");
-            TestAssert.That(AdProbePolicy.Evaluate(units, history, id, summary) == null && summary.NormalTier == (AdTier)2 &&
+            TestAssert.That(AdProbePolicy.Evaluate(units, history, null, summary, clock.Value) == "NoHistory" &&
+                AdProbePolicy.Evaluate(units, history, "other", summary, clock.Value) == "InvalidHistory", "触发时机错误.");
+            TestAssert.That(AdProbePolicy.Evaluate(units, history, id, summary, clock.Value) == null && summary.NormalTier == (AdTier)2 &&
                 summary.ProbeTier == (AdTier)3 && summary.ProbeEcpm.Equals(7d) && summary.ProbeMultiplier.Equals(1.25d) &&
-                summary.ReferenceEcpm.Equals(5.6d) && summary.DeclineCount == 2 && summary.ProbeCount24H == 0,
-                "5.6 提价后未按 7 选择 P15.");
+                summary.ReferenceEcpm.Equals(6d) && summary.DeclineCount == 2 && summary.ProbeCount24H == 0,
+                "提档时重写了预测价或未按 5.6 乘 1.25 选择 P15.");
 
             // 历史时长包含 30 分钟整, 有效机会则右侧开区间. 同毫秒的展示使用递增序号.
             clock.Value += 1800000;
-            TestAssert.That(AdProbePolicy.Evaluate(units, stats.Read(AdFormat.INTER), id, summary) == null &&
+            TestAssert.That(AdProbePolicy.Evaluate(units, history, id, summary, clock.Value) == null &&
                 AdProbePolicy.InWindow(Start, clock.Value - 1) && !AdProbePolicy.InWindow(Start, clock.Value) && !AdProbePolicy.InWindow(Start, Start - 1),
                 "历史窗口或上探有效期边界错误.");
             clock.Value++;
-            TestAssert.That(AdProbePolicy.Evaluate(units, stats.Read(AdFormat.INTER), id, summary) == "OutsideWindow", "过期展示用于连跌.");
+            TestAssert.That(AdProbePolicy.Evaluate(units, history, id, summary, clock.Value) == "OutsideWindow", "异步预测跨过窗口后仍上探.");
 
             // 复用上探库存、缺失结算和价格不满足条件时均走常规路径.
             foreach (var source in new[] { AdShowSource.Probe, AdShowSource.ProbeNormal, AdShowSource.ProbeFallback,
@@ -81,23 +81,26 @@ namespace LSFramework.Ads.Tests.AI.Test.Decision
                 var record = history.Confirmed[1];
                 record.Source = source;
                 history.Confirmed[1] = record;
-                TestAssert.That(AdProbePolicy.Evaluate(units, history, id, summary) == "NeedNormalShows", "错误计入非普通展示.");
+                TestAssert.That(AdProbePolicy.Evaluate(units, history, id, summary, Start) == "NeedNormalShows", "错误计入非普通展示.");
             }
-            foreach (var (prices, reason) in new (double?[], string)[]
+            foreach (var (prices, prediction, reason) in new (double?[], double, string)[]
             {
-                ([8, null, 5.6], "PendingRevenue"), ([8, 7, 0], "InvalidPrice"), ([8, 6, 6], "NoDecay"),
-                ([8, 7, 6.6], "NoDecay"), ([10, 8, 7], "SameTier"), ([20, 15, 12], "TopTier")
+                ([8, null, 5.6], 6, "PendingRevenue"), ([8, 7, 0], 6, "InvalidPrice"), ([8, 6, 6], 6, "NoDecay"),
+                ([8, 7, 6.6], 6, "NoDecay"), ([8, 6.5, 5.6], 7, "SameTier"), ([8, 6.5, 5.6], 11, "TopTier"),
+                ([8, 6, 4], 7, "BelowNormal")
             })
             {
                 id = Record(tracker, AdFormat.INTER, prices);
-                TestAssert.That(AdProbePolicy.Evaluate(units, stats.Read(AdFormat.INTER), id, new AdDecisionSummary()) == reason,
+                var decision = new AdDecisionSummary { ReferenceEcpm = prediction, NormalTier = units.TierFor(prediction) };
+                TestAssert.That(AdProbePolicy.Evaluate(units, stats.Read(AdFormat.INTER), id, decision, clock.Value) == reason &&
+                    decision.ReferenceEcpm.Equals(prediction) && decision.NormalTier == units.TierFor(prediction),
                     $"跳过上探原因错误, expected={reason}.");
             }
 
             // 恰好下降 20%, 判定价一度跨越多个窄分界, 仍只允许升一档.
             var narrow = new AdUnitConfig(AdFormat.REWARDED, ["base", "one", "two", "three"], [9, 10]);
             id = Record(tracker, AdFormat.REWARDED, 10, 9, 8);
-            TestAssert.That(AdProbePolicy.Evaluate(narrow, stats.Read(AdFormat.REWARDED), id, summary) == null &&
+            TestAssert.That(AdProbePolicy.Evaluate(narrow, stats.Read(AdFormat.REWARDED), id, summary, clock.Value) == null &&
                 summary.ProbeEcpm.Equals(10d) && summary.ProbeTier == (AdTier)3, "临界跌幅未命中或跨越多档.");
         }
 

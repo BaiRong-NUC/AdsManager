@@ -38,7 +38,9 @@ namespace LSFramework.Ads.Tests.AI.Test.Flow
                 var options = new AdProbeConfig { Enabled = true, ConfirmAscendingFloors = _ => true };
                 var units = new AdUnitConfig(AdFormat.INTER, ["base", "low", "high", "other"], [6.856, 10.1298], options);
                 var settings = new AdFlowConfig { Statistics = stats, ModelContext = () => new AdModelContext { Country = "US" } };
-                var preload = new AdPreloadFlow(loader, units, (_, _) => true, _ => Task.FromResult<double?>(15), clock, settings);
+                // 首轮选 other, 第三笔结算后模型输出 6 应选 low, 因此要复核的候选为 low 和 high.
+                var preload = new AdPreloadFlow(loader, units, (_, _) => true,
+                    input => Task.FromResult<double?>(input.HistoryAdCount == 2 ? 15 : 6), clock, settings);
                 preload.TryPreload();
                 loader.OnAdLoaded(AdFormat.INTER, "base");
                 loader.OnAdLoaded(AdFormat.INTER, "other");
@@ -147,7 +149,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Flow
                 var recovery = scene.Rows.Last(row => row.Name == "ls_ad_request").Data;
                 var chain = scene.Events.Events.Where(item => item.Data.DecisionId == selected.DecisionId).ToArray();
                 TestAssert.That(Equals(recovery["load_reason"], "ProbeNormal") && Equals(recovery["actual_tier"], 2L) &&
-                    Equals(recovery["decision_id"], selected.DecisionId) && Equals(recovery["predicted_value"], 5.6d) &&
+                    Equals(recovery["decision_id"], selected.DecisionId) && Equals(recovery["predicted_value"], 6d) &&
                     !recovery.ContainsKey("parent_load_id") && chain.Single(item => item.EventType == AdEventType.LoadFailed).Sequence <
                     chain.Last(item => item.EventType == AdEventType.LoadRequested).Sequence, "上探恢复请求的顺序或关联错误.");
                 scene.Flow.OnAdLoadFailed(format, "low", "no fill");
@@ -165,7 +167,8 @@ namespace LSFramework.Ads.Tests.AI.Test.Flow
                     Equals(summary["is_probe"], 1L) && Equals(summary["normal_tier"], 2L) && Equals(summary["target_tier"], 3L) &&
                     Equals(summary["probe_ecpm"], 7d) && Equals(summary["selection_reason"], "PriceDecay") &&
                     Equals(summary["probe_count_24h"], 0L) && Equals(summary["decision_country"], "JP") &&
-                    Equals(request["decision_id"], selected.DecisionId) && Equals(request["predicted_value"], 5.6d) &&
+                    Equals(summary["reference_ecpm"], 6d) && Equals(summary["ecpm_lag_1"], 5.6d) && scene.Predictions == 2 &&
+                    Equals(request["decision_id"], selected.DecisionId) && Equals(request["predicted_value"], 6d) &&
                     Equals(request["request_time_ms"], scene.Stats.Read(format).Probe.LastStart), "上探重复发单或记录了错误价格.");
 
                 // 关闭后才收到基准实收. 当前展示归新决策, 实际库存保持原地区和 ID.
@@ -189,15 +192,16 @@ namespace LSFramework.Ads.Tests.AI.Test.Flow
         {
             foreach (var format in new[] { AdFormat.INTER, AdFormat.REWARDED })
             {
-                // 在上探前切换常规模型输出, 保证失败时沿用已冻结的低档, 重新调用模型会选错档位.
+                // 高档发单后切换模型输出, 失败时若重新调用模型便会选错档位.
                 using var scene = new ProbeScenario(format);
-                scene.Price = 8;
                 scene.CloseThird();
+                scene.Price = 8;
                 var decision = scene.Decision.Data.DecisionId;
                 scene.Flow.OnAdLoadFailed(format, "high", canRetry: false);
                 var recovery = scene.Events.Events.Last(item => item.EventType == AdEventType.LoadRequested).Data;
                 TestAssert.That(recovery.LoadReason == AdLoadReason.ProbeNormal && recovery.AdUnitId == "low" &&
-                    recovery.DecisionId == decision && recovery.TargetTier == (AdTier)3, "高档失败后没有回到冻结的原常规档.");
+                    recovery.DecisionId == decision && recovery.TargetTier == (AdTier)3 && scene.Predictions == 2 &&
+                    recovery.PredictedEcpm.Equals(6d), "高档失败后没有回到冻结的原常规档.");
 
                 // 先收到旧高档的迟到成功, 再收到真实后备成功. 提交和迟到收入只能关联第二笔.
                 scene.Flow.OnAdLoaded(format, "high");

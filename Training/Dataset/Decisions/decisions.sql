@@ -5,14 +5,15 @@ WITH raw AS (
     event_name = 'ls_test_device' OR EXISTS (
       SELECT 1 FROM UNNEST(event_params) WHERE REGEXP_CONTAINS(LOWER(key), r'debug|test|^_dbg$')
     ) AS test_event,
+    -- 决策和快照共用历史字段名, 按各自事件读取, 不能跨事件补齐待结算的末价.
     ARRAY(SELECT AS STRUCT key, value FROM UNNEST(event_params) WHERE key IN (
       'decision_id', 'decision_time_ms', 'decision_country', 'ad_format', 'policy_version', 'config_version',
       'target_tier', 'is_probe', 'selection_reason', 'reference_ecpm', 'normal_tier', 'probe_multiplier',
-      'probe_ecpm', 'probe_tier', 'ecpm_lag_2', 'ecpm_lag_3', 'window_ms', 'decay_rate', 'decline_count',
+      'probe_ecpm', 'probe_tier', 'ecpm_lag_1', 'ecpm_lag_2', 'ecpm_lag_3', 'window_ms', 'decay_rate', 'decline_count',
       'base_ready', 'probe_count_24h', 'seconds_since_probe', 'normal_shows_since_probe', 'last_probe_result',
       'snapshot_version', 'model_version', 'through_sequence', 'input_status', 'inventory_state', 'recent_shows',
       'device_brand', 'os_version', 'language', 'install_days', 'active_days_7d', 'session_duration', 'play_time_today',
-      'ecpm_lag_1', 'ecpm_mean_3', 'ecpm_mean_10', 'ecpm_std_10', 'seconds_since_last_ad',
+      'ecpm_mean_3', 'ecpm_mean_10', 'ecpm_std_10', 'seconds_since_last_ad',
       'session_ad_count', 'today_ad_count', 'history_ad_count',
       'ad_unit_name', 'ad_unique_id', 'request_time_ms', 'load_reason', 'actual_tier', 'parent_load_id',
       'predicted_value', 'success', 'load_duration_ms', 'ad_source', 'value', 'retry_times', 'code', 'message',

@@ -57,12 +57,14 @@ def schema() -> pa.Schema:
             ("recent_shows", recent),
         ]
     )
+    # 上探摘要中的 reference_ecpm 是预测价 P, ecpm_lag_1 是最新展示实收 C, probe_ecpm 是判定价 S.
+    # 快照的同名历史独立解码, 末次展示待结算时快照仍可能含更早的已结算价格.
     summary = pa.struct(
         fields(
             "decision_id decision_country ad_format policy_version config_version selection_reason last_probe_result",
             "decision_time_ms target_tier is_probe normal_tier probe_tier window_ms decline_count base_ready "
             "probe_count_24h seconds_since_probe normal_shows_since_probe",
-            "reference_ecpm probe_multiplier probe_ecpm ecpm_lag_2 ecpm_lag_3 decay_rate",
+            "reference_ecpm probe_multiplier probe_ecpm ecpm_lag_1 ecpm_lag_2 ecpm_lag_3 decay_rate",
         )
     )
 

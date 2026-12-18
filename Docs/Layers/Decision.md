@@ -14,22 +14,27 @@ flowchart TD
     Build --> Series
     Fixed --> Input[AdTierModelInput]
     Series --> Input
-    Input --> Eligibility
+    Input -->|每轮最多一次| Model{模型预测 P 有效？}
     Input -->|快照复用同一对象| Before[PredictionInput · 预测前截止序号和候选]
     Stats -->|同一时点的最近三次展示| Before
-    Model[常规模型] -->|有效预测| Select[AdDecision 选档]
+    Model -->|有效，查当前格式分界| Freeze[冻结常规档 N = Tier P]
     Model -->|不可用、待结算或无效| Last{是否有同格式已结算价格？}
-    Last -->|有，使用末价含零| Select
+    Last -->|有，按末价常规选档| Select[AdDecision 采用目标]
     Last -->|无，使用 Base| Select
-    Bands[当前格式的价格分界] --> Select
+    Bands[当前格式的价格分界] --> Freeze
+    Freeze --> Eligibility
     Country --> Eligibility{该格式开启且该地区梯度递增？}
-    Bands -->|至少两个有效梯度| Eligibility
-    Eligibility -->|自然关闭且已授权| Probe{三笔普通展示满足连跌与额度？}
-    Eligibility -->|其他情况| Model
-    Probe -->|否| Model
-    Probe -->|是| Check{Flow 核对 Base 与 N、H}
-    Check -->|通过，保留 C 和 N| Select
-    Check -->|跳过上探| Model
+    Eligibility -->|确认展示自然关闭且已授权| Probe{三笔普通展示均已结算且满足连跌？}
+    Eligibility -->|其他情况| Normal[常规请求 N]
+    Stats -->|冻结的 A、B、C| Probe
+    Probe -->|否| Normal
+    Probe -->|是| Higher[按 C × 1.25 查档，最多比 N 高一档]
+    Higher --> CanProbe{H 高于 N 且频控允许？}
+    CanProbe -->|否| Normal
+    CanProbe -->|是| Check{Flow 核对 Base 与 N、H}
+    Check -->|通过，采用 H| Select
+    Check -->|跳过上探| Normal
+    Normal --> Select
     Select -->|冻结常规相邻低档或上探前的 N| Backup[本轮唯一后备档]
     Select -->|初始目标| Units[AdUnitConfig 映射单元]
     Flow -->|当前档明确失败与剩余额度| Lower{TryLower 仍有后备和额度？}
@@ -65,7 +70,7 @@ flowchart LR
     Project -->|类别原文和单精度数值| Score[逐树取叶、双精度累加、缩放和偏置]
     Score -->|原始分数| Restore[按训练目标还原美元 eCPM]
     Frozen -->|双精度最近实收价| Restore
-    Restore -->|有效预测| Choose[常规选档]
+    Restore -->|有效预测| Choose[AdDecision 冻结常规档]
     Restore -->|输出异常| Fallback
     Failed --> Fallback
     Fallback --> Choose
@@ -151,7 +156,9 @@ flowchart TD
 
 ## 输出与回退
 
-[AdProbePolicy](../../SDK/Runtime/Decision/Probing/AdProbePolicy.cs) 要求刚关闭的确认展示是连续三笔中的最新一笔。三笔均为普通同格式展示且已结算，最早一笔距决策最多 30 分钟。连续严格下跌、首尾跌幅至少 20% 且末价为正时，以末价乘 1.25 查档，最多提高一档。实际发单间隔至少 30 分钟，上轮结束后须有三次新的普通展示，每个安装每格式滚动 24 小时最多三次。参数来自[历史回放](../Analyzes/AppLovin-MAX-广告变现策略总结.md#参数依据)。
+[AdDecision](../../SDK/Runtime/Decision/AdDecision.cs) 先按有效预测 P 冻结 `N = Tier(P)`。[AdProbePolicy](../../SDK/Runtime/Decision/Probing/AdProbePolicy.cs) 使用读取输入时的最近三笔同格式确认展示，按时间从早到晚为 A、B、C。三笔均须为已结算的普通展示，C 对应刚关闭的展示。模型返回及实际发单时，A 距当前时间最多 30 分钟。满足 `A > B > C > 0` 和 `C ≤ 0.8 × A` 时，计算 `S = C × 1.25`，`H = min(Tier(S), N + 1)`。候选低于或等于 N、N 已到最高档时均保留 N 和上探额度。
+
+仅在 `H > N` 且频控通过时复核 Base、N 和 H。实际高档请求间隔至少 30 分钟，上轮结束后须有三次新的普通展示，每个安装每格式滚动 24 小时最多三次。高档取得加载权时登记，`ProbeNormal` 与 H 共用一次额度和原预测价。参数来自[历史回放](../Analyzes/AppLovin-MAX-广告变现策略总结.md#参数依据)。
 
 `AdsConfig.InterstitialProbe` 与 `RewardedProbe` 分别经 `AdFlowConfig` 进入对应的 `AdUnitConfig`。同时满足开关开启、至少两个有效梯度、地区已知、游戏确认梯度实际底价严格递增时，`CanProbe` 才放行。底价确认使用当前地区的本地配置，`Tracking.FloorUsd` 仍仅用于调试。[首测接入](../../SDK/README.md#美国插屏实验)
 
@@ -161,7 +168,7 @@ flowchart TD
 
 `AdTierModel` 返回可空美元 eCPM。基准单独保留，N 个梯度需要 N−1 个正数、有限、严格递增的分界。价格等于分界时进入较高档。例如梯度从 P5、P15、P25 开始，前两个分界为 6.856 和 10.1298，预测 7 落在 `[6.856, 10.1298)`，选择 P15。分界是配置，不能作为预测结果上报。
 
-正常关闭后若满足上探条件，直接用末价 C 计算目标 H。其余轮次优先采用有效模型预测。内置模型遇到最新展示待结算时跳过计算。缺模型、推理失败或返回无效价格时，同样回退到冻结输入的最近已结算价格，零价有效。无可用价格或分界无效时用 Base。回退参考价只记入 `reference_ecpm`，常规请求的 `predicted_value` 留空。迟到实收只进入下一次读取的历史。
+内置模型遇到最新展示待结算时跳过计算。缺模型、推理失败或返回无效价格时，同样回退到冻结输入的最近已结算价格，零价有效。这类回退只走常规路径。无可用价格或分界无效时用 Base。回退参考价只记入 `reference_ecpm`，常规请求的 `predicted_value` 留空。迟到实收只进入下一次读取的历史。
 
 ## 宿主输入与档号
 

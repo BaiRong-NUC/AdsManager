@@ -236,13 +236,15 @@ $run = 'ecpm-demo'
 | Parquet 字段 | 含义 |
 | --- | --- |
 | `user_key`、`decision_id`、`event_date`、`event_timestamp`、`app_version`、`geo_country` | 批内安装键、决策键、GA 日期及微秒时间、应用版本和平台观测地区 |
-| `summary` | `ls_ad_decision` 的选档摘要，含实际输入地区 `decision_country`、广告格式、开始时间、目标和策略信息 |
+| `summary` | `ls_ad_decision` 的选档摘要，含实际输入地区、格式、时间、目标及策略。上探时 `reference_ecpm` 为预测价 P，`ecpm_lag_1` 为最新确认展示的实收 C，`probe_ecpm` 为判定价 S |
 | `snapshot` | 同键 `ls_ad_snapshot`。[解码器](Dataset/Decisions/decision_snapshot.py) 校验整数 `snapshot_version=1`、`through_sequence`、输入状态和紧凑字段。快照未到时整个字段为空 |
 | `snapshot.features` | 按 [features.yaml](Config/features.yaml) 顺序恢复 19 项实际输入，国家和格式来自摘要，其余来自快照。状态 `ready` 或 `no_statistics` 才有输入，关闭统计时历史为空。真实零值保留 |
 | `snapshot.inventory_before`、`snapshot.inventory_adopted`、`snapshot.recent_shows` | 预测前和采用时库存分开，近期三次确认展示保留待结算位置。仅预测前可见的值能用于当时的输入 |
 | `loads[]` | 原发单决策下按 `ad_unique_id` 归并的 `request` 和可空的 `result`。每轮最多两笔梯度，Base 独立加载。常规退一档为 `LowerTier`，上探失败回原常规档为 `ProbeNormal` |
 | `opportunities[]` | 展示决策下每个 `show_id` 一项。`stages` 按 `event_id` 去重排序，`failure` 是可选的展示失败，`inventory_load` 通过实际加载 ID 追溯，`load_decision_id` 保留原发单决策 |
 | `opportunities[].revenues[]` | `ad_impression` 按 `revenue_id` 去重，仅保留有效美元实收。空数组代表窗口内未观察到可归属收入，实收为零则有一条 `value=0` 记录 |
+
+**先按预测 P 冻结 N，再用实收 C 算 S。** 例如 `P=6`、`C=5.6`，则 `N=P5`、`S=7`、`H=P15`。上探与失败后退回 N 的 `loads[].request.predicted_value` 均为 6。如果 `P=7`，则 `H=N=P15`，只按常规备货。最新展示待结算时 `summary.ecpm_lag_1` 为空，快照同名字段仍可能是更早的已结算价；常规末价回退只填 `reference_ecpm`，请求预测价为空。
 
 上探实发需同时满足 `summary.is_probe=1` 和同决策的 `loads[].request.actual_tier=summary.probe_tier`。仅高档 H 的 `request_time_ms` 用于定位有效窗口。`ProbeNormal` 与 H 共用同一决策，N 确认展示并正常关闭后，后续快照来源码 `6` 解为 `ProbeNormal`，决策摘要的 `last_probe_result` 为 `NormalFallback`。`ProbeRecovery` 属于新一轮常规备货。
 

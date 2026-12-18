@@ -31,7 +31,9 @@ namespace LSFramework.Ads.Tests.AI.Test.Flow
         internal AdProbeConfig Options { get; } = new() { Enabled = true, ConfirmAscendingFloors = _ => true }; // 独立开关.
         internal AdFlow Flow { get; } // 被测逻辑入口.
         internal string Country { get; set; } = "US"; // 下一轮唯一一次宿主输入.
-        internal double Price { get; set; } = 5.6; // 模拟常规预测价.
+        internal double Price { get; set; } = 6; // 与末次实收 5.6 和判定价 7 分开的常规预测价.
+        internal int Predictions { get; private set; } // 验证正式选档、退档与跨轮回调的预测次数.
+        internal Task<double?> PendingPrice { get; set; } // 按场景推迟预测完成, 检查异步换轮与过期.
         internal long Offset { get; set; } // 单独模拟设备时钟调整.
         internal Func<string, bool> Ready { get; set; } = _ => true; // 平台对已有库存的复核结果.
         internal List<(string Name, IReadOnlyDictionary<string, object> Data)> Rows { get; } = new(); // Firebase 本地参数.
@@ -56,7 +58,11 @@ namespace LSFramework.Ads.Tests.AI.Test.Flow
             settings.Statistics = Stats;
             settings.LowerOnLoadFailure = lower;
             settings.ModelContext = () => new AdModelContext { Country = Country };
-            Flow = new AdFlow(settings, Loader, Presenter, (_, id) => Ready(id), _ => Task.FromResult<double?>(Price), Clock, tracker);
+            Flow = new AdFlow(settings, Loader, Presenter, (_, id) => Ready(id), _ =>
+            {
+                Predictions++;
+                return PendingPrice ?? Task.FromResult<double?>(Price);
+            }, Clock, tracker);
             Flow.PreloadOnSdkReady();
         }
 

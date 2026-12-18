@@ -160,10 +160,11 @@ namespace LSFramework.Ads.Flow.Preload
             var round = new AdProbeRound(this._units, Origin, this._decision.ClosedShowId, this._ledger, this._scheduler, ExpireProbe);
             this._probe = round;
 
-            // 决策事件与底价提供方可能同步改变库存. 发单时重新核对, 不把旧库存计作本轮上探.
+            // 决策事件与底价提供方可能同步改变库存. 复核实际冻结的 N 和 H, 不从高档反推常规档.
             var tier = Target.GetValueOrDefault();
-            if (round.InvalidReason(this._events.UtcNow) == null && this._maintenance.CheckBase() == AdReadiness.Ready &&
-                this._probe == round && !this._maintenance.HasGradient && CanRequest(tier - 1) && CanRequest(tier))
+            if (this._decision.BackupTier is { } normal && tier > normal &&
+                round.InvalidReason(this._events.UtcNow) == null && this._maintenance.CheckBase() == AdReadiness.Ready &&
+                this._probe == round && !this._maintenance.HasGradient && CanRequest(normal) && CanRequest(tier))
             {
                 var unit = this._inventory.GetOrCreate(Format, this._decision.TargetId);
                 this._maintenance.Ensure(unit, tier, AdLoadReason.Closed, round.Commit);
