@@ -29,6 +29,8 @@ namespace LSFramework.Ads.Tests
             Run("价格目标还原与实模预测", EcpmModelTest.Prices);
             Run("模型冷启动和结算回退", EcpmFallbackTest.Settlement);
             Run("模型异常与回退价归属", EcpmFallbackTest.Failures);
+            Run("Python 交付样本和价格档位一致性", EcpmParityTest.Examples);
+            Run("内置模型耗时与分配量", EcpmParityTest.Measure);
 
             // 在接入广告业务前独立验证事件身份、快照和投递隔离.
             Run("采集标识", AdTrackerTest.UniqueIds);

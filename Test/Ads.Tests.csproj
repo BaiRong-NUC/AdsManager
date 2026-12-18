@@ -7,5 +7,6 @@
   <ItemGroup>
     <Compile Remove="Simulated/**/*.cs" />
     <ProjectReference Include="../AdsManager.csproj" />
+    <EmbeddedResource Include="AI.Test/Decision/EcpmExamples.json" LogicalName="EcpmExamples.json" />
   </ItemGroup>
 </Project>
