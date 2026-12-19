@@ -4,7 +4,7 @@
 
 ### 接入与平台
 
-- Runtime 和 UPM 均使用游戏项目提供的 MAX 与 Firebase Analytics。MAX 按启用格式订阅，已登记的同格式单元才接收平台回调。[宿主插件接入](README.md#游戏已安装-max-和-firebase)
+- 完整 SDK 内置 MAX 9.7.1、Firebase Analytics 和 Firebase App 13.4.0、EDM4U 1.2.190。MAX 按启用格式订阅，已登记的同格式单元才接收平台回调。[完整 SDK 包](README.md#完整-sdk-包)
 - `IsInterstitialReady()` 和 `IsRewardedReady()` 只读预览库存，正式提交时复核全屏状态和实际库存。
 - 在 Unity 主线程调用 `AdsManager.Init(config)`，用 `UpdateGameContext` 提供关卡与对局信息。插屏与激励共用全屏展示权，激励只在首次有效奖励回调时发奖。[接入示例](README.md#初始化与展示)
 - MAX 按格式、单元和在途状态核验加载回调，`InvalidAdUnitId` 会在本次运行禁用无效单元。

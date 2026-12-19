@@ -8,7 +8,7 @@ Unity 全屏广告管理器。激励和插屏分别备货，共用全屏展示�
 
 | 问题 | 当前行为 | 说明 |
 | --- | --- | --- |
-| 如何安装？ | MAX 与 Firebase Analytics 由游戏项目提供。选择 `SDK/Runtime` 和元数据，或通过 UPM 引入 `SDK/package.json` | [Unity 包](SDK/README.md#安装) |
+| 如何安装？ | 将完整 SDK ZIP 解压到 Unity 项目根目录。包内含 MAX 9.7.1、Firebase Analytics 13.4.0 和相关依赖 | [Unity 包](SDK/README.md#安装) |
 | 如何安排展示提示？ | 用 `IsInterstitialReady()`、`IsRewardedReady()` 预览库存。提交展示时 SDK 重新复核库存，并统一处理插屏与激励互斥 | [展示提示与全屏互斥](SDK/README.md#展示提示与全屏互斥) |
 | 配很多个 ID 会全部加载吗？ | 每轮最多请求两个梯度，首档明确加载失败后才发第二档。跨轮等待上一笔终态，成功就复用 | [Flow](Docs/Layers/Flow.md) |
 | 如何选档？ | 先按预测价冻结常规档 N。常规走 N → 相邻低一档 → Base。实收连跌且满足条件时上探 H → N → Base | [Decision](Docs/Layers/Decision.md) |
@@ -17,6 +17,16 @@ Unity 全屏广告管理器。激励和插屏分别备货，共用全屏展示�
 | 现在会上报哪些数据？ | SDK 默认自动上报选档、决策快照、加载请求、加载结果、展示机会、展示失败和收益七个点位。游戏业务点位按需调用 `FirebaseReporter.LogEvent` | [广告埋点流程图](Docs/Analyzes/广告埋点对接.md) |
 | 能恢复上次收益吗？ | 本地统计存档 v1 按格式恢复最近三次确认展示、待结算关联与最近十笔已结算价格 | [Storage](Docs/Layers/Storage.md) |
 | 如何取得训练数据？ | 训练端直接查询 Firebase 导出的 BigQuery 事件，按 `decision_id` 生成一轮一行的 Parquet。本地 JSONL 供调试 | [SDK 接入](SDK/README.md#决策快照与本地调试) · [训练读取](Training/README.md) |
+
+## 导出完整 SDK
+
+在仓库根目录使用 PowerShell 7.2 或更高版本和 `tar` 运行[导出脚本](Tool/AI.Scripts/Export-AdsSdk.ps1)。首次导出从 AppLovin 和 Google 下载官方 UPM 包，按 SHA-256 校验后缓存到 `TMP/AdsSdk/PluginSources`。再次导出可复用已校验的缓存。
+
+```powershell
+./Tool/AI.Scripts/Export-AdsSdk.ps1
+```
+
+交付文件为 `TMP/AdsManager-1.0.0.zip`。`Packages/` 下包含 AdsManager、MAX、Firebase Analytics、Firebase App 和 EDM4U 五个内嵌包。[导入验收](Docs/Analyzes/插屏主动上探V1任务表.md#139-ant-接入与首测准备)
 
 ## 离线验证
 

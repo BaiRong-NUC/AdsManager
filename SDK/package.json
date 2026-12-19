@@ -2,5 +2,9 @@
   "name": "com.lsframework.ads",
   "version": "1.0.0",
   "displayName": "LSFramework AdsManager",
-  "description": "Unity rewarded and interstitial ads using the host project's AppLovin MAX and Firebase Analytics plugins."
+  "description": "Unity rewarded and interstitial ads with AppLovin MAX and Firebase Analytics.",
+  "dependencies": {
+    "com.applovin.mediation.ads": "9.7.1",
+    "com.google.firebase.analytics": "13.4.0"
+  }
 }
