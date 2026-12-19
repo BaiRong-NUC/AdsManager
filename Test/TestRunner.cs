@@ -162,6 +162,10 @@ namespace LSFramework.Ads.Tests
 
             // 从游戏公开入口逐步推进模拟平台, 核对未就绪点击和奖励前后的结束通知.
             Run("Unity 接入", UnityAdsManagerTest.ReviveOnMainThread);
+            Run("宿主预览双格式库存", AdSdkHostTest.Readiness);
+            Run("外部广告互斥与提示后失效", AdSdkHostTest.ExternalFullScreen);
+            Run("宿主点击、关闭和收入归属", AdSdkHostTest.ShowEvents);
+            Run("MAX 单格式订阅与单元隔离", MaxCallbackTest.SingleFormat);
             Run("内置模型绑定与自定义覆盖", EcpmEntryTest.Binding);
             Run("公开入口双格式模型推理与重启", EcpmEntryTest.BothFormats);
             Run("公开入口内置模型待结算与迟到实收", EcpmEntryTest.PendingRevenue);
