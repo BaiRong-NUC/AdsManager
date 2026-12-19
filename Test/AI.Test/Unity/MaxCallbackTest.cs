@@ -1,6 +1,8 @@
 using System;
 using System.Linq;
+using System.Threading.Tasks;
 using LSFramework.Ads.Flow;
+using LSFramework.Ads.Flow.Show;
 using LSFramework.Ads.Platform.Contracts;
 using LSFramework.Ads.Platform.Max;
 using LSFramework.Ads.Test.Simulated;
@@ -26,7 +28,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
                 var callbacks = interstitial ? MaxSdkCallbacks.Interstitial : MaxSdkCallbacks.Rewarded;
                 var other = interstitial ? MaxSdkCallbacks.Rewarded : MaxSdkCallbacks.Interstitial;
                 var sink = new RecordingAdEventSink();
-                var platform = new MaxFullScreenPlatform();
+                var platform = new MaxFullScreenPlatform(() => Task.CompletedTask);
                 using var flow = new AdFlow(config, platform, platform, platform.IsReady, tracker: new AdTracker(sink));
                 platform.Initialize(flow, flow.PreloadOnSdkReady);
                 TestAssert.That(other.IsEmpty && !callbacks.IsEmpty && MaxSdk.LoadedUnit == unit,
@@ -66,17 +68,21 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
                 TestAssert.That(response is { Network: "Other", State: AdResponseState.Failed, LatencyMs: 23, ErrorCode: -5603 },
                     "实际加载成功时未保留允许采集的渠道响应.");
                 var closed = 0;
-                var rewarded = 0;
+                AdShowResult? result = null;
                 var shown = interstitial
                     ? flow.TryShowInterstitial("entry", () => closed++)
-                    : flow.TryShowRewarded("entry", () => rewarded++, () => closed++);
+                    : flow.TryShowRewarded("entry", value =>
+                    {
+                        result = value;
+                        closed++;
+                    });
                 TestAssert.That(shown && MaxSdk.ShownUnit == unit + "/entry", "展示没有沿用真实单元和版位.");
                 var wrongPlacement = new MaxSdkBase.AdInfo { AdUnitIdentifier = unit, Placement = "other" };
                 callbacks.OnAdDisplayedEvent(unit, wrongPlacement);
                 callbacks.OnAdHiddenEvent("external", foreign);
                 callbacks.OnAdDisplayFailedEvent(unit, new MaxSdkBase.ErrorInfo(), wrongPlacement);
                 callbacks.OnAdReceivedRewardEvent?.Invoke(unit, default, foreign);
-                TestAssert.That(closed == 0 && rewarded == 0 && sink.Events.Last().EventType == AdEventType.ShowSubmitted,
+                TestAssert.That(closed == 0 && result == null && sink.Events.Last().EventType == AdEventType.ShowSubmitted,
                     "非当前展示的事件改变了会话.");
 
                 // 正确确认后只接受匹配点击. 关闭后重放旧点击, 并在新一轮加载时交付原会话的迟到收益.
@@ -85,13 +91,14 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
                 callbacks.OnAdClickedEvent(unit, foreign);
                 callbacks.OnAdClickedEvent(unit, info);
                 callbacks.OnAdReceivedRewardEvent?.Invoke(unit, default, info);
+                TestAssert.That(closed == 0, "隐藏前提前交付了业务结果.");
                 callbacks.OnAdHiddenEvent(unit, info);
                 callbacks.OnAdClickedEvent(unit, info);
                 callbacks.OnAdRevenuePaidEvent(unit, info);
                 callbacks.OnAdRevenuePaidEvent(unit, info);
                 var click = sink.Events.Single(item => item.EventType == AdEventType.ShowClicked);
                 var revenue = sink.Events.Single(item => item.EventType == AdEventType.RevenuePaid);
-                TestAssert.That(closed == 1 && rewarded == (interstitial ? 0 : 1) && click.Data.ClickIndex == 1 &&
+                TestAssert.That(closed == 1 && result == (interstitial ? null : AdShowResult.Rewarded) && click.Data.ClickIndex == 1 &&
                     click.Data.LoadId == revenue.Data.LoadId && click.Data.ShowId == revenue.Data.ShowId &&
                     revenue.Data.RevenueUsd is { } usd && Math.Abs(usd - 0.012) < 1e-9, "点击、关闭、发奖或迟到收入归属错误.");
 

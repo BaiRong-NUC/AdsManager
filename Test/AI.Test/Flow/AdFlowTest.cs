@@ -1,4 +1,7 @@
+using System.Collections.Generic;
+using System.Linq;
 using LSFramework.Ads.Flow;
+using LSFramework.Ads.Flow.Show;
 using LSFramework.Ads.Tests.AI.Test.Preload;
 using LSFramework.Ads.Tests.Support;
 
@@ -15,12 +18,12 @@ namespace LSFramework.Ads.Tests.AI.Test.Flow
             var empty = new AdFlow(new AdFlowConfig(interstitialIds: System.Array.Empty<string>()),
                 loader, presenter, (_, _) => true);
             var closes = 0;
-            var rewards = 0;
+            var results = new List<AdShowResult>();
             TestAssert.That(!empty.TryPreloadRewarded() && !empty.TryPreloadInterstitial(), "空配置应跳过加载.");
-            TestAssert.That(!empty.TryShowRewarded("reward", () => rewards++, () => closes++), "停用的激励应结束点击.");
+            TestAssert.That(!empty.TryShowRewarded("reward", results.Add), "停用的激励应结束点击.");
             TestAssert.That(!empty.TryShowInterstitial("inter", () => closes++), "停用的插屏应结束点击.");
-            TestAssert.That(closes == 2 && rewards == 0 && loader.Requests.Count == 0 && presenter.Requests.Count == 0,
-                "停用期间应仅收到各自的关闭回调.");
+            TestAssert.That(closes == 1 && results.Single() == AdShowResult.Failed && loader.Requests.Count == 0 && presenter.Requests.Count == 0,
+                "停用时插屏应关闭一次, 激励应失败一次.");
 
             // 只配置插屏. 修改调用方数组后采用决策中档, 仍使用配置时的 ID 并合并跨档重复请求.
             var ids = new[] { "base", "middle", "high" };
@@ -69,25 +72,23 @@ namespace LSFramework.Ads.Tests.AI.Test.Flow
 
             // 插屏占用期间激励虽已就绪仍应被拦截, 被拦截点击独立结束.
             var interCloses = 0;
-            var rewardedCloses = 0;
-            var rewards = 0;
+            var results = new List<AdShowResult>();
             TestAssert.That(flow.TryShowInterstitial("level_complete", () => interCloses++), "插屏兜底应可展示.");
             var inter = presenter.Requests[0];
             TestAssert.That(inter.Format == AdFormat.INTER && inter.AdUnitId == "inter-backup" &&
                 inter.Placement == "level_complete", "插屏应保留实际单元和版位.");
-            TestAssert.That(!flow.TryShowRewarded("revive", () => rewards++, () => rewardedCloses++) &&
-                rewardedCloses == 1 && rewards == 0, "插屏展示中不能同时展示激励.");
+            TestAssert.That(!flow.TryShowRewarded("revive", results.Add) && results.Single() == AdShowResult.Failed,
+                "插屏展示中应拒绝激励并交付一次失败结果.");
 
             // 插屏展示失败释放全屏权. 在新激励开始后再交付旧插屏关闭, 防止串到激励会话.
             inter.OnAdDisplayFailed();
-            TestAssert.That(flow.TryShowRewarded("revive", () => rewards++, () => rewardedCloses++),
-                "插屏失败后应能立即展示已就绪激励.");
+            TestAssert.That(flow.TryShowRewarded("revive", results.Add), "插屏失败后应能立即展示已就绪激励.");
             inter.OnAdClosed();
-            TestAssert.That(interCloses == 1 && rewardedCloses == 1, "插屏迟到关闭不能影响新激励.");
+            TestAssert.That(interCloses == 1 && results.Count == 1, "插屏迟到关闭不能影响新激励.");
             var rewarded = presenter.Requests[1];
             rewarded.OnRewardReceived();
             rewarded.OnAdClosed();
-            TestAssert.That(rewards == 1 && rewardedCloses == 2, "激励应独立交付一次奖励和一次关闭.");
+            TestAssert.That(results.SequenceEqual([AdShowResult.Failed, AdShowResult.Rewarded]), "两次请求须各自只交付一个结果.");
         }
 
     }

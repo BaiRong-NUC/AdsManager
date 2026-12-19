@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
@@ -45,15 +46,14 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
             AdsManager.UpdateGameContext(new AdShowContext { LevelId = "007", UnitId = "round-i", Flag = "daily" });
             var interstitial = game.Show(AdFormat.INTER);
             interstitial.OnDisplayed();
-            var rewards = 0;
-            var closes = 0;
+            var results = new List<AdShowResult>();
             TestAssert.That(interstitial.AdUnitId == game.Config.InterstitialIds[0] &&
-                !AdsManager.TryShowRewarded("Busy", () => rewards++, () => closes++), "插屏未垫播或未拦截全屏重入.");
+                !AdsManager.TryShowRewarded("Busy", results.Add), "插屏未垫播或未拦截全屏重入.");
             interstitial.OnAdClosed();
 
             // 关闭时插屏实收尚未到达, 等激励已提交再回传两次. 旧收入仍须保留原对局与库存.
             AdsManager.UpdateGameContext(new AdShowContext { LevelId = "008", UnitId = "round-r", Flag = "normal" });
-            var rewarded = game.Show(AdFormat.REWARDED, () => rewards++, () => closes++, rewardType: "revive");
+            var rewarded = game.Show(AdFormat.REWARDED, results.Add, rewardType: "revive");
             interstitial.OnRevenuePaid(0.0052, "Test", "exact");
             interstitial.OnRevenuePaid(0.0099, "Duplicate", "exact");
             rewarded.OnRevenuePaid(0, "Test", "exact");
@@ -64,18 +64,18 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
             rewarded.OnAdClosed();
             rewarded.OnRewardReceived();
             rewarded.OnRevenuePaid(0.008, "Duplicate", "exact");
-            TestAssert.That(rewards == 1 && closes == 2 && rewarded.AdUnitId == game.Config.RewardedIds[1],
+            TestAssert.That(results.SequenceEqual([AdShowResult.Failed, AdShowResult.Rewarded]) && rewarded.AdUnitId == game.Config.RewardedIds[1],
                 "激励退档、发奖或关闭次数错误.");
 
             // 再提交一次激励, 收到早到金额后平台报告展示失败. 失败估值和未确认金额均不能成为实收.
             var next = game.Loader.Requests.Last(item => item.Format == AdFormat.REWARDED);
             game.Flow.OnAdLoaded(next.Format, next.AdUnitId);
-            var failed = game.Show(next.Format, () => rewards++, () => closes++);
+            var failed = game.Show(next.Format, results.Add);
             failed.OnRevenuePaid(0.01, "Test", "exact");
             failed.OnAdDisplayFailed(123, "display failed", new AdPlatformInfo { Network = "Test", ValueUsd = 0.007 });
             failed.OnRewardReceived();
             failed.OnAdClosed();
-            TestAssert.That(rewards == 1 && closes == 3 && AdsManager.Statistics.Read(AdFormat.INTER).Paid == 4 &&
+            TestAssert.That(results.Count == 3 && results.Last() == AdShowResult.Failed && AdsManager.Statistics.Read(AdFormat.INTER).Paid == 4 &&
                 AdsManager.Statistics.Read(AdFormat.REWARDED).Paid == 4, "展示失败重复发奖、结束或计收.");
 
             // 直接核对真实映射, 重传去重由训练端另行验证, 避免将 SDK 的重复投递隐藏在聚合中.

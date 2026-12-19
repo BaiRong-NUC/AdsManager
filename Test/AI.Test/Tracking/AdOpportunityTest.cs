@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using LSFramework.Ads.Decision.Data;
@@ -56,9 +57,9 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
                 && selected.PredictionInput.RecentShows.Single().Source == AdShowSource.Normal, "跨国加载或历史错配.");
 
             // 版位与奖励用途跟随请求冻结. 重复奖励和重复关闭只能各有一个结果, 收益继续等到第三轮.
-            var rewards = 0;
+            var results = new List<AdShowResult>();
             var context = new AdShowContext { Flag = "daily", UnitId = "game-jp", RewardType = "magic" };
-            TestAssert.That(flow.TryShowRewarded("Booster", () => rewards++, context: context), "未能使用跨轮基准.");
+            TestAssert.That(flow.TryShowRewarded("Booster", results.Add, context), "未能使用跨轮基准.");
             context.RewardType = "other";
             var second = presenter.Requests.Last();
             second.OnDisplayed();
@@ -73,7 +74,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
 
             // 此时已换轮, 原回调仍必须绑定第二轮决策、第一轮库存、原版位以及原奖励用途.
             var chain = sink.Events.Where(row => row.Data.Placement == "Booster").ToArray();
-            TestAssert.That(rewards == 1 && chain.Select(row => row.EventType).SequenceEqual([
+            TestAssert.That(results.Single() == AdShowResult.Rewarded && chain.Select(row => row.EventType).SequenceEqual([
                 AdEventType.ShowRequested, AdEventType.ShowSubmitted, AdEventType.ShowSucceeded,
                 AdEventType.RewardReceived, AdEventType.ShowClosed, AdEventType.RevenuePaid]), "奖励、关闭或收入重复或丢失.");
             TestAssert.That(chain.All(row => row.Data.ShowId == chain[0].Data.ShowId && row.Data.DecisionId == selected.DecisionId

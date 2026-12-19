@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using LSFramework.Ads.Decision.Data;
+using LSFramework.Ads.Flow.Show;
 using LSFramework.Ads.Platform.Contracts;
 using LSFramework.Ads.Tests.Support;
 
@@ -321,9 +322,9 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
                 game.ConfigureBothFormats();
                 game.Start();
                 var closes = 0;
-                var rewards = 0;
+                var results = new List<AdShowResult>();
                 game.Flow.OnAdLoaded(format, game.Units(format)[0]);
-                var session = game.Show(format, () => rewards++, () => closes++);
+                var session = game.Show(format, results.Add, () => closes++);
 
                 // 无效金额不能占用去重资格. 部分平台在展示确认前先回报真实零收入, 只允许暂存第一笔.
                 session.OnRevenuePaid(double.NaN, "Test", "exact");
@@ -355,7 +356,9 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
                 // 结束通知、奖励、远程实收与本地历史各按自己的回调判断, 重复或迟到通知不得复活会话.
                 var paid = game.Rows.Where(row => row.Name == "ad_impression").ToArray();
                 var stats = AdsManager.Statistics.Read(format);
-                TestAssert.That(closes == 1 && rewards == 0 && paid.Length == (displayed ? 1 : 0) &&
+                var expected = end == "displayed" ? AdShowResult.Dismissed : AdShowResult.Failed;
+                var notified = format == AdFormat.INTER ? closes == 1 && results.Count == 0 : closes == 0 && results.Single() == expected;
+                TestAssert.That(notified && paid.Length == (displayed ? 1 : 0) &&
                     stats.Paid == paid.Length && stats.SessionDisplayed == paid.Length, $"实收与确认展示不一致, format={format}, end={end}.");
                 // 主动落盘后直接检查存档, 防止未确认的会话占用后续收益匹配容量.
                 AdsManager.FlushTracking();

@@ -53,18 +53,16 @@ namespace LSFramework.Ads.Flow.Show
             }
         }
 
-        /// <summary>绑定一次展示的奖励与结束通知, 再调用平台展示.</summary>
+        /// <summary>绑定本次请求的结果回调, 再调用平台展示.</summary>
         /// <param name="reservation">该入口使用的单元配置和就绪查询.</param>
         /// <param name="context">发起请求时的业务快照.</param>
         /// <param name="placement">调用方提供的广告版位标识.</param>
-        /// <param name="onReward">收到激励奖励时执行一次, 可为空.</param>
-        /// <param name="onClose">请求被拦截、广告关闭或展示失败时执行一次, 可为空.</param>
+        /// <param name="onResult">请求被拦截或展示结束时交付一次结果, 可为空.</param>
         /// <returns>平台 Show 正常返回时为 true, 被拦截或调用失败时为 false.</returns>
         public bool TryShow(
             AdPreloadFlow reservation,
             string placement,
-            Action onReward = null,
-            Action onClose = null,
+            Action<AdShowResult> onResult = null,
             AdShowContext? context = null)
         {
             // 各版位和格式共用全屏展示权, 已有请求占用时直接结束本次请求.
@@ -73,7 +71,7 @@ namespace LSFramework.Ads.Flow.Show
                 if (reservation != null)
                     this._events?.Request(reservation.Format, placement, reservation.Origin,
                         reservation.OriginalTarget, context).Reject(AdRejectReason.FullScreenBusy);
-                AdShowSession.NotifyClosed(onClose, placement);
+                AdShowSession.NotifyResult(onResult, placement, AdShowResult.Failed);
                 return false;
             }
 
@@ -116,12 +114,12 @@ namespace LSFramework.Ads.Flow.Show
             // 没有可用单元时, 先释放选档标记再通知调用方本次请求已结束.
             if (result.Unit == null)
             {
-                AdShowSession.NotifyClosed(onClose, placement);
+                AdShowSession.NotifyResult(onResult, placement, AdShowResult.Failed);
                 return false;
             }
 
             // 在同一调度线程上先绑定实际单元再调用平台, 同步和迟到事件都由原会话处理.
-            var session = new AdShowSession(result.Unit, placement, onReward, onClose, reservation, selected, result.Actual, opportunity);
+            var session = new AdShowSession(result.Unit, placement, onResult, reservation, selected, result.Actual, opportunity);
             this._currentShow = session;
             session.RecordSubmission();
             try

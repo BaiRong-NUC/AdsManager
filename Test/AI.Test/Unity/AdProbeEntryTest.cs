@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using LSFramework.Ads.Flow.Show;
@@ -114,10 +115,9 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
                     game.Loader.Requests.Count(item => item.AdUnitId == "rv-high") == (enableRewarded ? 1 : 0),
                     "双格式开关、等值分界或独立限次错误.");
                 game.Flow.OnAdLoaded(AdFormat.INTER, High);
-                var rewards = 0;
-                var closes = 0;
+                var results = new List<AdShowResult>();
                 TestAssert.That(AdsManager.TryShowInterstitial("GameWin") &&
-                    !AdsManager.TryShowRewarded("Revive", () => rewards++, () => closes++), "插屏未拦住重复全屏请求.");
+                    !AdsManager.TryShowRewarded("Revive", results.Add), "插屏未拦住重复全屏请求.");
                 var interstitial = game.Presenter.Requests.Last();
                 interstitial.OnDisplayed();
                 interstitial.OnAdClosed();
@@ -132,7 +132,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
                 }
                 game.Flow.OnAdLoaded(AdFormat.REWARDED, "rv-low");
                 AdsManager.UpdateGameContext(new AdShowContext { UnitId = "round", Flag = "daily" });
-                TestAssert.That(AdsManager.TryShowRewarded("Revive", () => rewards++, () => closes++, rewardType: "revive"),
+                TestAssert.That(AdsManager.TryShowRewarded("Revive", results.Add, rewardType: "revive"),
                     "插屏释放后激励未启动.");
                 var session = game.Presenter.Requests.Last();
                 var submitted = game.Rows.Last(item => item.Name == "ls_ad_opportunity").Data;
@@ -143,7 +143,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
                 session.OnAdClosed();
                 session.OnRevenuePaid(0, "Test", "exact");
                 var paid = game.Rows.Last(row => row.Name == "ad_impression").Data;
-                TestAssert.That(rewards == 1 && closes == 2 && Equals(submitted["is_first_opportunity"], 1L) &&
+                TestAssert.That(results.SequenceEqual([AdShowResult.Failed, AdShowResult.Rewarded]) && Equals(submitted["is_first_opportunity"], 1L) &&
                     Equals(paid["ad_unit_name"], "rv-low") && Equals(paid["reward_type"], "revive") &&
                     Equals(paid["decision_id"], rewarded["decision_id"]) && Equals(paid["value"], 0d) &&
                     AdsManager.Statistics.Read(AdFormat.REWARDED).Probe.Starts.Count == (enableRewarded ? 1 : 0),
@@ -203,16 +203,15 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
             game.Clock.AdvanceBy(TimeSpan.FromMinutes(30));
             TestAssert.That(!AdsManager.TryPreloadRewarded() && game.Loader.Requests.Last().AdUnitId == "high", "到期后并发请求低档.");
             game.Flow.OnAdLoaded(AdFormat.REWARDED, "high");
-            var rewards = 0;
-            var closes = 0;
-            TestAssert.That(!AdsManager.TryPreloadInterstitial() && AdsManager.TryShowRewarded("Revive", () => rewards++, () => closes++),
+            var results = new List<AdShowResult>();
+            TestAssert.That(!AdsManager.TryPreloadInterstitial() && AdsManager.TryShowRewarded("Revive", results.Add),
                 "仅开激励时到期未恢复常规需求.");
             var session = game.Presenter.Requests.Last();
             session.OnAdDisplayFailed();
             session.OnRewardReceived();
             session.OnAdClosed();
             game.Clock.AdvanceBy(TimeSpan.Zero);
-            TestAssert.That(session.AdUnitId == "high" && rewards == 0 && closes == 1 &&
+            TestAssert.That(session.AdUnitId == "high" && results.Single() == AdShowResult.Failed &&
                 AdsManager.Statistics.Read(AdFormat.REWARDED).Probe.Result == "Expired" &&
                 game.Loader.Requests.Last() == (AdFormat.REWARDED, "low"), "迟到高档未复用、失败后未恢复常规备货或误发奖励.");
         }

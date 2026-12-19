@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading.Tasks;
 using LSFramework.Ads.Flow;
 using LSFramework.Ads.Flow.Show;
 using LSFramework.Ads.Utils.Logging;
@@ -13,19 +14,39 @@ namespace LSFramework.Ads.Platform.Max
     /// <summary>将 MAX 激励和插屏的加载结果交给库存, 将展示回调交给发起它的会话.</summary>
     public sealed class MaxFullScreenPlatform : IAdLoader, IAdPresenter, IDisposable
     {
+        private readonly Func<Task> _nextFrame; // 由宿主提供真实的下一帧, 离线测试可单步推进.
         private AdFlow _flow; // 接收平台加载结果的核心流程.
         private Action _onReady; // MAX 就绪后通知宿主启动预加载的回调.
-        private AdShowSession _session; // 接收当前全屏展示事件的会话.
-        private readonly List<RevenueBinding> _awaitingRevenue = new List<RevenueBinding>(); // 等待收益回调的原展示记录, 包括已关闭会话.
+        private ShowBinding _current; // 即使收益先到, 仍保留当前展示的素材和渠道以校验奖励归属.
+        private readonly List<ShowBinding> _awaitingRevenue = new List<ShowBinding>(); // 等待收益回调的原展示记录, 包括已关闭会话.
         private const int MaxPendingPerUnit = 32; // 单个广告单元最多保留的待归因会话数.
         private readonly Dictionary<(AdFormat, string), int> _unmatched = new Dictionary<(AdFormat, string), int>(); // 超出保留上限后各单元仍待排空的收益事件数.
         public bool ReturnsLoadId => false; // MAX 加载回调只提供单元和平台信息, SDK 的请求键由库存持有.
 
-        private sealed class RevenueBinding
+        private sealed class ShowBinding
         {
-            internal AdShowSession Session; // 收益所对应的原展示会话.
-            internal string Creative; // 辅助匹配收益回调的素材标识.
+            internal AdShowSession Session; // 奖励和收益所对应的原展示会话.
+            internal string Creative; // MAX 在确认展示时提供的素材标识.
             internal string Network; // 本次展示的广告网络名称.
+
+            /// <summary>排除同单元、同版位下素材或渠道明确不同的迟到回调.</summary>
+            /// <param name="info">MAX 对本次奖励或收益提供的广告信息.</param>
+            /// <returns>双方可用的素材和渠道均一致时为真, 缺少字段时沿用单元和版位匹配.</returns>
+            internal bool MatchesCreative(MaxSdkBase.AdInfo info)
+            {
+                if (!string.IsNullOrEmpty(this.Creative) && !string.IsNullOrEmpty(info?.CreativeIdentifier) &&
+                    this.Creative != info.CreativeIdentifier)
+                    return false;
+
+                return string.IsNullOrEmpty(this.Network) || string.IsNullOrEmpty(info?.NetworkName) || this.Network == info.NetworkName;
+            }
+        }
+
+        /// <summary>使用宿主的帧调度处理 MAX 隐藏后才到达的激励奖励.</summary>
+        /// <param name="nextFrame">在 Unity 下一帧主线程完成的等待任务.</param>
+        public MaxFullScreenPlatform(Func<Task> nextFrame)
+        {
+            this._nextFrame = nextFrame ?? throw new ArgumentNullException(nameof(nextFrame));
         }
 
         // MAX 用 MaxSdk 的平台相关基类提供同名静态 API, 须经 MaxSdk 调用才能随构建平台切换实现.
@@ -123,8 +144,7 @@ namespace LSFramework.Ads.Platform.Max
         public void Show(AdShowSession session)
         {
             // 先保存会话, 使同步到达的 MAX 事件也能找到本次业务请求.
-            this._session = session;
-            var binding = new RevenueBinding { Session = session };
+            this._current = new ShowBinding { Session = session };
             var key = (session.Format, session.AdUnitId);
             if (this._unmatched.TryGetValue(key, out var outstanding))
             {
@@ -132,7 +152,7 @@ namespace LSFramework.Ads.Platform.Max
             }
             else
             {
-                this._awaitingRevenue.Add(binding);
+                this._awaitingRevenue.Add(this._current);
                 if (this._awaitingRevenue.Count > MaxPendingPerUnit &&
                     this._awaitingRevenue.FindAll(item => (item.Session.Format, item.Session.AdUnitId) == key).Count > MaxPendingPerUnit)
                 {
@@ -155,11 +175,10 @@ namespace LSFramework.Ads.Platform.Max
             }
             catch
             {
-                // 同步失败交由核心记录和释放. 若回调已开始新会话, 保留其引用.
-                if (this._session == session)
+                // 同步失败交由核心记录和释放. 保留已经进入补奖等待的会话和回调中新开的展示.
+                if (this._current?.Session == session && !session.IsWaitingForReward)
                 {
-                    this._session = null;
-                    // 同步关闭已取走原会话时仍需等待其迟到收益, 不重复清理.
+                    this._current = null;
                     ForgetUnconfirmedShow(session);
                 }
 
@@ -181,7 +200,7 @@ namespace LSFramework.Ads.Platform.Max
         private void OnRewardedClicked(string id, MaxSdkBase.AdInfo info)
         {
             if (MatchesSession(AdFormat.REWARDED, id, info))
-                this._session.OnAdClicked();
+                this._current.Session.OnAdClicked();
         }
 
         /// <summary>按格式转交 MAX 收益回调.</summary>
@@ -206,7 +225,7 @@ namespace LSFramework.Ads.Platform.Max
         private void OnInterstitialClicked(string id, MaxSdkBase.AdInfo info)
         {
             if (MatchesSession(AdFormat.INTER, id, info))
-                this._session.OnAdClicked();
+                this._current.Session.OnAdClicked();
         }
 
         /// <summary>按格式转交 MAX 收益回调.</summary>
@@ -228,15 +247,11 @@ namespace LSFramework.Ads.Platform.Max
                 return;
             }
             // 先绑定原会话的素材和渠道, 防止展示事件接收器重入后把信息写到下一次展示.
-            var session = this._session;
+            var session = this._current.Session;
             if (session.WasDisplayed)
                 return;
-            var binding = this._awaitingRevenue.Find(item => item.Session == session);
-            if (binding != null)
-            {
-                binding.Creative = info?.CreativeIdentifier;
-                binding.Network = info?.NetworkName;
-            }
+            this._current.Creative = info?.CreativeIdentifier;
+            this._current.Network = info?.NetworkName;
             session.OnDisplayed();
         }
 
@@ -262,14 +277,13 @@ namespace LSFramework.Ads.Platform.Max
                 return;
             }
             // 先按格式和单元限定范围, 再用平台实际给出的字段区分相邻两次展示.
-            RevenueBinding match = null;
+            ShowBinding match = null;
             foreach (var item in this._awaitingRevenue)
             {
                 var session = item.Session;
                 if (session.Format != format || session.AdUnitId != id ||
                     (!string.IsNullOrEmpty(info.Placement) && session.Placement != info.Placement) ||
-                    (!string.IsNullOrEmpty(item.Creative) && !string.IsNullOrEmpty(info.CreativeIdentifier) && item.Creative != info.CreativeIdentifier) ||
-                    (!string.IsNullOrEmpty(item.Network) && !string.IsNullOrEmpty(info.NetworkName) && item.Network != info.NetworkName))
+                    !item.MatchesCreative(info))
                 {
                     continue;
                 }
@@ -339,24 +353,60 @@ namespace LSFramework.Ads.Platform.Max
             ReportLoadFailure(AdFormat.REWARDED, id, error);
         }
 
-        /// <summary>由核心向本次激励会话交付一次奖励.</summary>
+        /// <summary>仅为原激励会话记录有效奖励, 允许 MAX 在隐藏后的一帧内补报.</summary>
         /// <param name="id">发放奖励的单元 ID.</param>
         /// <param name="reward">MAX 返回的奖励信息.</param>
         /// <param name="info">MAX 返回的广告信息.</param>
         private void OnReward(string id, MaxSdkBase.Reward reward, MaxSdkBase.AdInfo info)
         {
-            if (MatchesSession(AdFormat.REWARDED, id, info))
+            if (MatchesSession(AdFormat.REWARDED, id, info) && this._current.MatchesCreative(info))
             {
-                this._session.OnRewardReceived();
+                this._current.Session.OnRewardReceived();
             }
         }
 
-        /// <summary>关闭时先解绑原会话, 允许游戏在关闭回调中再次发起展示.</summary>
+        /// <summary>激励隐藏时确认关闭, 仅在已展示但尚未收到奖励时多等一帧.</summary>
         /// <param name="id">关闭的单元 ID.</param>
         /// <param name="info">MAX 返回的广告信息.</param>
         private void OnHidden(string id, MaxSdkBase.AdInfo info)
         {
-            TakeSession(AdFormat.REWARDED, id, info)?.OnAdClosed();
+            // 先校验单元和版位. 重复隐藏不重新安排等待, 也不能提前结束原会话.
+            if (!MatchesSession(AdFormat.REWARDED, id, info) || this._current.Session.IsWaitingForReward)
+                return;
+
+            var session = this._current.Session;
+            if (session.TryBeginRewardWait())
+            {
+                _ = FinishRewardedNextFrameAsync(session);
+                return;
+            }
+
+            // 已经收到奖励或未确认展示时, 直接结束这一次请求.
+            this._current = null;
+            ForgetUnconfirmedShow(session);
+            session.OnAdClosed();
+        }
+
+        /// <summary>在原会话的奖励等待窗口结束时结算, 退出后到达的延迟任务直接失效.</summary>
+        /// <param name="session">收到隐藏事件时持有全屏权的激励会话.</param>
+        /// <returns>单帧等待及本次业务结算完成时结束的任务.</returns>
+        private async Task FinishRewardedNextFrameAsync(AdShowSession session)
+        {
+            // 部分设备先回调隐藏再补发奖励. 调度异常时仍要释放库存并恢复游戏操作.
+            try
+            {
+                await this._nextFrame();
+            }
+            catch (Exception exception)
+            {
+                AdsLog.Warn($"等待激励奖励失败, id={session.AdUnitId}, placement={session.Placement}, 按已有结果结束. {exception}");
+            }
+
+            // 比对会话实例, 避免同一单元被复用后旧任务误关新广告. 先解绑再允许回调重入.
+            if (this._current == null || this._current.Session != session)
+                return;
+            this._current = null;
+            session.OnAdClosed();
         }
 
         /// <summary>释放展示失败的会话, 让游戏恢复入口.</summary>
@@ -463,7 +513,7 @@ namespace LSFramework.Ads.Platform.Max
         /// <returns>回调属于当前展示时为 true.</returns>
         private bool MatchesSession(AdFormat format, string id, MaxSdkBase.AdInfo info)
         {
-            var session = this._session;
+            var session = this._current?.Session;
             return session != null && session.Format == format && session.AdUnitId == id && OwnsCallback(format, id, info) &&
                 (string.IsNullOrEmpty(info?.Placement) || session.Placement == info.Placement);
         }
@@ -475,13 +525,13 @@ namespace LSFramework.Ads.Platform.Max
         /// <returns>匹配的展示会话, 重复关闭或其他单元的回调返回 null.</returns>
         private AdShowSession TakeSession(AdFormat format, string id, MaxSdkBase.AdInfo info)
         {
-            var session = this._session;
-            if (!MatchesSession(format, id, info))
+            if (!MatchesSession(format, id, info) || this._current.Session.IsWaitingForReward)
             {
                 return null;
             }
 
-            this._session = null;
+            var session = this._current.Session;
+            this._current = null;
             // 关闭和失败共用终态清理. 未确认的旧会话不能继续参与同单元下一次收入的唯一匹配.
             ForgetUnconfirmedShow(session);
             return session;
@@ -519,7 +569,7 @@ namespace LSFramework.Ads.Platform.Max
             this._onReady = null;
             this._awaitingRevenue.Clear();
             this._unmatched.Clear();
-            this._session = null;
+            this._current = null;
         }
     }
 }

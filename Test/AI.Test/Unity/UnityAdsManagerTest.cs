@@ -1,4 +1,4 @@
-using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using LSFramework.Ads.Flow.Show;
@@ -22,11 +22,9 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
             try
             {
                 // 未初始化和加载中的点击各自立即结束. 重复初始化和预加载不能多排一次加载.
-                var closes = 0;
-                var rewards = 0;
-                Action close = () => closes++;
-                Action reward = () => rewards++;
-                TestAssert.That(!AdsManager.TryShowRewarded("revive", reward, close) && closes == 1, "未初始化应结束点击.");
+                var results = new List<AdShowResult>();
+                TestAssert.That(!AdsManager.TryShowRewarded("revive", results.Add) && results.Single() == AdShowResult.Failed,
+                    "未初始化应立即返回一次失败结果.");
                 var sink = new RecordingAdEventSink();
                 // 用本地接收器替换广告出口, 仍由统一入口绑定模型及两种格式的统计.
                 var config = new AdsConfig(
@@ -49,29 +47,31 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
                     && sink.Events[0].Data.PredictionInput?.ModelVersion == "test-model", "宿主漏记首轮输入、版本或模拟流量标记.");
                 TestAssert.That(!AdsManager.TryPreloadRewarded(), "首轮在途应合并重复预加载.");
                 // 模拟平台尚未返回, 此次点击应结束且不消耗后续加载的库存.
-                TestAssert.That(!AdsManager.TryShowRewarded("revive", reward, close) && closes == 2, "尚未就绪应立即结束点击.");
+                TestAssert.That(!AdsManager.TryShowRewarded("revive", results.Add) && results.Count == 2 && results.Last() == AdShowResult.Failed,
+                    "尚未就绪应立即结束点击.");
 
                 // 按入队顺序投递激励基准、激励最高档和插屏基准档的加载结果, 再展示已就绪的激励.
                 context.Advance();
                 context.Advance();
                 context.Advance();
-                TestAssert.That(AdsManager.TryShowRewarded("revive", reward, close, rewardType: "revive") && rewards == 0,
+                TestAssert.That(AdsManager.TryShowRewarded("revive", results.Add, rewardType: "revive") && results.Count == 2,
                     "开始展示时应继续等候奖励.");
 
                 // 奖励先到, 关闭前的再次点击仍需立即结束且不能发奖.
                 context.Advance();
-                TestAssert.That(rewards == 1 && closes == 2, "发奖后仍应等待本次展示关闭.");
-                TestAssert.That(!AdsManager.TryShowRewarded("again", reward, close) && closes == 3, "展示中重复点击应独立结束.");
+                TestAssert.That(results.Count == 2, "奖励确认后仍应等待本次展示关闭.");
+                TestAssert.That(!AdsManager.TryShowRewarded("again", results.Add) && results.Count == 3 && results.Last() == AdShowResult.Failed,
+                    "展示中重复点击应独立结束.");
 
-                // 投递关闭和补货, 核对原会话独立结束, 新的展示可以再次交付完整奖励和关闭.
+                // 关闭后才交付原会话奖励. 补货完成后再次展示, 每次请求都应收到唯一结果.
                 context.Advance();
-                TestAssert.That(closes == 4 && rewards == 1, "原会话应单独收到一次关闭.");
+                TestAssert.That(results.Count == 4 && results.Last() == AdShowResult.Rewarded, "原会话应在关闭时交付奖励.");
                 context.Advance();
-                TestAssert.That(AdsManager.TryShowRewarded("revive", reward, close,
+                TestAssert.That(AdsManager.TryShowRewarded("revive", results.Add,
                     new AdShowContext { UnitId = "override" }), "补货后应能再次展示.");
                 context.Advance();
                 context.Advance();
-                TestAssert.That(rewards == 2 && closes == 5, "第二次展示也应各交付一次奖励和关闭.");
+                TestAssert.That(results.Count == 5 && results.Last() == AdShowResult.Rewarded, "第二次展示应独立交付一次奖励.");
 
                 // 单次覆盖只作用于当前展示, 历史事件使用请求时的快照.
                 AdsManager.UpdateGameContext(null);

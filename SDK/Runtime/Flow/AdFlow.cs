@@ -146,34 +146,38 @@ namespace LSFramework.Ads.Flow
         /// <param name="context">本次请求的关卡和对局快照.</param>
         public bool TryShowInterstitial(string placement, Action onClose = null, AdShowContext? context = null)
         {
-            // 插屏停用时立即结束本次请求.
-            if (this._interstitial == null)
-            {
-                this._preloader.Events?.Request(AdFormat.INTER, placement, context: context).Reject(AdRejectReason.FormatDisabled);
-                AdShowSession.NotifyClosed(onClose, placement);
-                return false;
-            }
-
-            return this._showFlow.TryShow(this._interstitial, placement, null, onClose, context);
+            // 插屏只通知游戏恢复界面, 展示结果由两种格式共用的流程处理.
+            return TryShow(AdFormat.INTER, placement, _ => onClose?.Invoke(), context);
         }
 
-        /// <summary>从当前激励库存申请展示, 将奖励和结束通知交给本次请求的调用方.</summary>
+        /// <summary>从当前激励库存申请展示, 按本次请求交付一次结果.</summary>
         /// <param name="placement">调用方提供的业务版位标识.</param>
-        /// <param name="onReward">平台交付奖励时执行一次的回调, 可为空.</param>
-        /// <param name="onClose">请求被拦截或会话结束时执行一次的回调, 可为空.</param>
-        /// <returns>平台展示调用正常返回时为 true, 全屏忙、无可用单元或调用失败时为 false.</returns>
+        /// <param name="onResult">激励达成、提前关闭或展示失败的最终通知, 可为空.</param>
         /// <param name="context">本次请求的关卡和对局快照.</param>
-        public bool TryShowRewarded(string placement, Action onReward, Action onClose = null, AdShowContext? context = null)
+        /// <returns>平台展示调用正常返回时为 true, 拦截或调用失败时为 false.</returns>
+        public bool TryShowRewarded(string placement, Action<AdShowResult> onResult, AdShowContext? context = null)
         {
-            // 激励停用时立即结束本次请求, 奖励只在平台确认后交付.
-            if (this._rewarded == null)
+            return TryShow(AdFormat.REWARDED, placement, onResult, context);
+        }
+
+        /// <summary>核对当前格式后交给共用的展示流程, 拦截时只结束这一次请求.</summary>
+        /// <param name="format">请求展示的广告格式.</param>
+        /// <param name="placement">游戏提供的业务版位.</param>
+        /// <param name="onResult">请求结束时交付一次的结果.</param>
+        /// <param name="context">本次请求的对局快照.</param>
+        /// <returns>平台 Show 调用正常返回时为 true.</returns>
+        private bool TryShow(AdFormat format, string placement, Action<AdShowResult> onResult, AdShowContext? context)
+        {
+            // 已停用的格式同样记录本次有效机会, 但不进入库存选择.
+            var preload = PreloadFor(format);
+            if (preload == null)
             {
-                this._preloader.Events?.Request(AdFormat.REWARDED, placement, context: context).Reject(AdRejectReason.FormatDisabled);
-                AdShowSession.NotifyClosed(onClose, placement);
+                this._preloader.Events?.Request(format, placement, context: context).Reject(AdRejectReason.FormatDisabled);
+                AdShowSession.NotifyResult(onResult, placement, AdShowResult.Failed);
                 return false;
             }
 
-            return this._showFlow.TryShow(this._rewarded, placement, onReward, onClose, context);
+            return this._showFlow.TryShow(preload, placement, onResult, context);
         }
 
         /// <summary>单独记录无法归属的有效收入, 不影响任何展示和选档.</summary>

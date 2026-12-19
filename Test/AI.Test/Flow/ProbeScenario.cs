@@ -90,11 +90,10 @@ namespace LSFramework.Ads.Tests.AI.Test.Flow
 
         /// <summary>通过对应格式的业务入口申请下一次展示.</summary>
         /// <param name="close">需要核实交付次数的关闭操作.</param>
-        /// <param name="reward">激励奖励操作.</param>
         /// <returns>是否正常提交给模拟展示器.</returns>
-        internal bool Show(Action close = null, Action reward = null) => Format == AdFormat.INTER
+        internal bool Show(Action close = null) => Format == AdFormat.INTER
             ? Flow.TryShowInterstitial("GameWin", close)
-            : Flow.TryShowRewarded("Booster", reward, close);
+            : Flow.TryShowRewarded("Booster", _ => close?.Invoke());
 
         /// <summary>停止在途决策和调度, 随后释放本地统计.</summary>
         public void Dispose()

@@ -21,8 +21,7 @@ namespace LSFramework.Ads.Flow.Show
     {
         private readonly AdUnitInventory _unit; // 本次展示实际占用的库存.
         private readonly AdPreloadFlow _preload; // 会话结束后接收结果的备货流程.
-        private Action _onReward; // 尚未交付的奖励回调.
-        private Action _onClose; // 本次请求结束时通知调用方的回调.
+        private Action<AdShowResult> _onResult; // 本次请求唯一的业务结果回调, 终态时取走.
         internal bool WasDisplayed { get; private set; } // 确认展示后即使结束时报告失败, 仍允许匹配迟到收益.
         private bool _revenueReceived; // 首笔有效收益到达后即锁定, 防止重复回调替换零值或重入计收.
         private bool _rewarded; // 即使没有业务回调也只记录一次奖励.
@@ -34,17 +33,17 @@ namespace LSFramework.Ads.Flow.Show
         public string AdUnitId => this._unit.AdUnitId;
         public string Placement { get; } // 本次请求的业务版位.
         internal bool IsFinished { get; private set; } // 是否已处理首次结束事件.
+        internal bool IsWaitingForReward { get; private set; } // MAX 已报告关闭, 单帧内仅接收原会话的奖励和收益.
 
         /// <summary>在调用平台之前绑定本次占用的单元、业务版位和奖励处理.</summary>
         /// <param name="unit">本次实际选中并已占用的单元.</param>
         /// <param name="placement">触发本次展示的业务版位.</param>
-        /// <param name="onReward">激励广告收到奖励后执行一次的业务操作, 可为空.</param>
-        /// <param name="onClose">取得库存的会话结束时执行的业务操作, 可为空.</param>
+        /// <param name="onResult">本次展示结束时通知游戏的最终结果, 可为空.</param>
         /// <param name="preload">本格式的备货流程.</param>
         /// <param name="selected">本次占用前已采用的目标, 首轮推理中为 null.</param>
         /// <param name="actual">实际占用的梯度或基准.</param>
         /// <param name="opportunity">业务请求时固定的展示机会.</param>
-        internal AdShowSession(AdUnitInventory unit, string placement, Action onReward, Action onClose,
+        internal AdShowSession(AdUnitInventory unit, string placement, Action<AdShowResult> onResult,
             AdPreloadFlow preload, AdTier? selected, AdTier actual, AdShowOpportunity opportunity)
         {
             // 后续回调始终使用本次绑定的数据, 包括在 Show 内同步到达的回调.
@@ -54,8 +53,7 @@ namespace LSFramework.Ads.Flow.Show
             this._opportunity = opportunity;
             this._actual = actual;
             Placement = placement;
-            this._onReward = onReward;
-            this._onClose = onClose;
+            this._onResult = onResult;
         }
 
         /// <summary>在取得全屏权后、平台可能同步回调前绑定实际库存.</summary>
@@ -77,7 +75,7 @@ namespace LSFramework.Ads.Flow.Show
         /// <summary>只在本次展示确认后、结束前记录点击. 重复点击分别计次, 关闭后不再接收.</summary>
         public void OnAdClicked()
         {
-            if (WasDisplayed && !IsFinished)
+            if (WasDisplayed && !IsFinished && !IsWaitingForReward)
                 this._opportunity?.Click();
         }
 
@@ -99,7 +97,7 @@ namespace LSFramework.Ads.Flow.Show
             AdsLog.Info($"收到收益回调, format={Format}, target={this._selected}, tier={this._actual}, id={AdUnitId}, placement={Placement}, USD={usd}, eCPM={usd * 1000}, network={network}, precision={precision}.");
         }
 
-        /// <summary>平台确认本次激励达成后交付一次奖励, 继续持有全屏展示权直到关闭或失败.</summary>
+        /// <summary>锁定首次有效奖励, 等到展示结束再把最终结果交给游戏.</summary>
         public void OnRewardReceived()
         {
             // 只向仍在进行的激励广告会话交付奖励事件.
@@ -108,20 +106,22 @@ namespace LSFramework.Ads.Flow.Show
                 return;
             }
 
-            // 先取走回调, 即使调用方处理期间再次收到奖励事件也只执行一次.
-            var reward = this._onReward;
-            this._onReward = null;
+            // 先标记再采集, 事件接收器同步触发关闭时仍能取得正确结果.
             this._rewarded = true;
             this._opportunity?.Reward();
-            try
-            {
-                reward?.Invoke();
-            }
-            catch (Exception exception)
-            {
-                // 记录调用方的回调异常, 会话继续等待平台报告关闭或展示失败.
-                AdsLog.Error($"奖励处理异常, format={Format}, adUnitId={AdUnitId}, placement={Placement}. {exception}");
-            }
+        }
+
+        /// <summary>已确认展示的激励先收到关闭时, 在真实关闭时刻记账并暂留全屏权.</summary>
+        /// <returns>需要由平台在下一帧结束原会话时为 true, 已获奖或未展示时立即结束.</returns>
+        internal bool TryBeginRewardWait()
+        {
+            if (Format != AdFormat.REWARDED || !WasDisplayed || this._rewarded || IsFinished || IsWaitingForReward)
+                return false;
+
+            // 等待期间只延后业务结算和补货. 点击、展示时长和关闭事件均截止在平台隐藏时.
+            IsWaitingForReward = true;
+            this._opportunity?.End(null, null, default);
+            return true;
         }
 
         /// <summary>平台首次报告关闭时释放展示占用, 再尝试预加载同格式的下一条广告.</summary>
@@ -154,40 +154,53 @@ namespace LSFramework.Ads.Flow.Show
         /// <param name="info">平台给出的广告信息.</param>
         internal void Finish(AdShowEndReason reason, int? errorCode = null, string message = null, AdPlatformInfo info = default)
         {
-            // 同一终态可被多次报告, 只允许原会话首次结束时修改库存.
-            if (IsFinished)
+            // 隐藏已确定正常关闭. 单帧等待期间迟到的失败或同步异常不能改变关闭原因.
+            if (IsFinished || (IsWaitingForReward && reason != AdShowEndReason.Closed))
             {
                 return;
             }
 
-            // 在同一调度线程上释放库存和全屏展示权, 清除尚未交付的奖励回调.
+            // 先锁定最终结果和回调. 平台已经确认的奖励优先, 之后报告失败也不能撤销它.
+            var closed = reason == AdShowEndReason.Closed;
+            var result = closed && WasDisplayed ? AdShowResult.Dismissed : AdShowResult.Failed;
+            if (this._rewarded)
+                result = AdShowResult.Rewarded;
+            var callback = this._onResult;
+            this._onResult = null;
+
+            // 释放库存和全屏权后再补货. 延迟结束的激励已在隐藏时发送过关闭事件.
             this._unit.ReleaseAfterShow();
             IsFinished = true;
-            this._onReward = null;
-            // 先取走关闭回调, 避免补货期间重复收到结束事件.
-            var close = this._onClose;
-            this._onClose = null;
-            this._opportunity?.End(reason == AdShowEndReason.Closed ? null : message ?? reason.ToString(), errorCode, info);
-            this._preload.EndShow(this._unit, this._actual, reason == AdShowEndReason.Closed,
-                WasDisplayed ? this._opportunity?.ShowId : null);
-
-            // 不等待加载完成, 允许调用方在关闭回调中发起独立请求.
-            NotifyClosed(close, Placement);
-        }
-
-        /// <summary>通知调用方本次展示请求已结束, 捕获回调异常以便后续流程继续执行.</summary>
-        /// <param name="close">请求被拦截或会话结束时的业务回调.</param>
-        /// <param name="placement">触发本次请求的业务版位.</param>
-        internal static void NotifyClosed(Action close, string placement)
-        {
             try
             {
-                // close回调,通知业务层展示已结束
-                close?.Invoke();
+                if (!IsWaitingForReward)
+                    this._opportunity?.End(closed ? null : message ?? reason.ToString(), errorCode, info);
+                IsWaitingForReward = false;
+                this._preload.EndShow(this._unit, this._actual, closed, WasDisplayed ? this._opportunity?.ShowId : null);
             }
             catch (Exception exception)
             {
-                AdsLog.Error($"展示结束回调异常, placement={placement}. {exception}");
+                // 收尾失败时游戏仍要恢复操作, 已锁定的奖励不能因为下一轮备货异常而丢失.
+                AdsLog.Error($"展示收尾异常, format={Format}, adUnitId={AdUnitId}, placement={Placement}, 继续交付 {result}. {exception}");
+            }
+
+            // 业务回调中可立即发起独立请求, 原会话的重复通知只会命中已结束状态.
+            NotifyResult(callback, Placement, result);
+        }
+
+        /// <summary>在请求被拦截或会话结束时通知游戏, 隔离业务回调异常.</summary>
+        /// <param name="callback">请求绑定的业务结果回调.</param>
+        /// <param name="placement">触发本次请求的业务版位.</param>
+        /// <param name="result">本次请求的最终结果.</param>
+        internal static void NotifyResult(Action<AdShowResult> callback, string placement, AdShowResult result)
+        {
+            try
+            {
+                callback?.Invoke(result);
+            }
+            catch (Exception exception)
+            {
+                AdsLog.Error($"展示结果回调异常, placement={placement}, result={result}, 本次请求已结束. {exception}");
             }
         }
     }

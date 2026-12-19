@@ -109,16 +109,16 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
 
         /// <summary>从游戏展示入口取得本次实际提交的会话, 由调用方决定平台回调时序.</summary>
         /// <param name="format">本次点击的广告格式.</param>
-        /// <param name="reward">激励发奖通知.</param>
-        /// <param name="close">本次点击的结束通知.</param>
+        /// <param name="onResult">激励请求的唯一结果通知.</param>
+        /// <param name="close">插屏请求的结束通知.</param>
         /// <param name="rewardType">本次激励的用途, 插屏忽略.</param>
         /// <returns>新提交给本地模拟平台的唯一会话.</returns>
-        internal AdShowSession Show(AdFormat format, Action reward = null, Action close = null, string rewardType = null)
+        internal AdShowSession Show(AdFormat format, Action<AdShowResult> onResult = null, Action close = null, string rewardType = null)
         {
             var count = Presenter.Requests.Count;
             var accepted = format == AdFormat.INTER
                 ? AdsManager.TryShowInterstitial("GameWin", close)
-                : AdsManager.TryShowRewarded("Revive", reward, close, rewardType: rewardType);
+                : AdsManager.TryShowRewarded("Revive", onResult, rewardType: rewardType);
             TestAssert.That(accepted && Presenter.Requests.Count == count + 1 && Presenter.Requests.Last().Format == format,
                 $"展示未按预期提交, format={format}.");
             return Presenter.Requests.Last();

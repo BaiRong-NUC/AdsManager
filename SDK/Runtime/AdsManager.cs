@@ -4,6 +4,7 @@ using LSFramework.Ads.Decision.Features;
 using LSFramework.Ads.Decision.Model;
 using LSFramework.Ads.Storage.Tracking;
 #if UNITY_5_3_OR_NEWER
+using System.Threading.Tasks;
 using LSFramework.Ads.Platform.Max;
 using LSFramework.Ads.Tracking.Firebase;
 using LSFramework.Ads.Utils.Scheduling;
@@ -65,7 +66,7 @@ namespace LSFramework.Ads
                 AdsLog.Warn("未配置广告事件接收器, 本次运行不会保留广告事件. 请检查 AdsConfig.Tracking.");
 #if UNITY_5_3_OR_NEWER
             // 在调用 MAX 前保存启动状态, 防止异步初始化期间重复订阅或更换配置.
-            _platform = new MaxFullScreenPlatform();
+            _platform = new MaxFullScreenPlatform(NextFrameAsync);
             try
             {
                 // 每次启动只绑定一次 Unity 主线程, 所有格式共用本次运行的调度器.
@@ -108,6 +109,10 @@ namespace LSFramework.Ads
 
 #if UNITY_5_3_OR_NEWER
         private static bool HasStarted => _platform != null;
+
+        /// <summary>等待 Unity 下一帧, 让 MAX 有机会投递晚于关闭的奖励通知.</summary>
+        /// <returns>在 Unity 主线程恢复的单帧等待任务.</returns>
+        private static async Task NextFrameAsync() => await UnityEngine.Awaitable.NextFrameAsync();
 #else
         private static bool HasStarted => _flow != null;
 
@@ -173,17 +178,16 @@ namespace LSFramework.Ads
 #endif
             }
 
-            return EndUnavailableRequest(placement, onClose);
+            return EndUnavailableRequest(placement, _ => onClose?.Invoke());
         }
 
-        /// <summary>点击复活入口时尝试展示激励, 每次点击有各自的结束通知.</summary>
+        /// <summary>尝试展示激励, 在本次请求结束时交付一次最终结果.</summary>
         /// <param name="placement">游戏业务版位, 例如 level_revive.</param>
-        /// <param name="onReward">仅在平台发奖时执行一次的游戏操作.</param>
-        /// <param name="onClose">关闭、展示失败或点击被拦截时执行一次, 可为空.</param>
-        /// <returns>本次成功发起平台展示时为 true.</returns>
+        /// <param name="onResult">收到 Rewarded 才发奖, Dismissed 表示中途关闭, Failed 表示拦截或失败. 允许同步回调.</param>
         /// <param name="context">本次激励触发时的关卡和对局快照.</param>
         /// <param name="rewardType">本次奖励类型, 传入时覆盖快照中的值, 不修改默认对局.</param>
-        public static bool TryShowRewarded(string placement, Action onReward, Action onClose = null,
+        /// <returns>平台 Show 正常返回时为 true. 发奖与恢复界面均以 onResult 为准.</returns>
+        public static bool TryShowRewarded(string placement, Action<AdShowResult> onResult,
             AdShowContext? context = null, string rewardType = null)
         {
             // 核心接管有效请求的全部结束路径, 包括无货、重复点击和平台同步关闭后抛错.
@@ -200,23 +204,23 @@ namespace LSFramework.Ads
 
                 // 只有就绪流程接管游戏回调, 启动中的请求仍由入口结束一次.
                 if (_flow != null)
-                    return _flow.TryShowRewarded(placement, onReward, onClose, snapshot);
+                    return _flow.TryShowRewarded(placement, onResult, snapshot);
 #if UNITY_5_3_OR_NEWER
                 _pendingFlow?.RejectDuringStartup(AdFormat.REWARDED, placement, snapshot);
 #endif
             }
 
-            return EndUnavailableRequest(placement, onClose);
+            return EndUnavailableRequest(placement, onResult);
         }
 
         /// <summary>未就绪或版位无效时由宿主结束点击, 让游戏立即恢复按钮.</summary>
         /// <param name="placement">本次请求的业务版位.</param>
-        /// <param name="onClose">游戏提供的结束通知.</param>
+        /// <param name="onResult">本次请求的结束通知.</param>
         /// <returns>本次未展示, 返回 false.</returns>
-        private static bool EndUnavailableRequest(string placement, Action onClose)
+        private static bool EndUnavailableRequest(string placement, Action<AdShowResult> onResult)
         {
             AdsLog.Warn($"全屏展示未开始, initialized={_flow != null}, placement={placement}.");
-            AdShowSession.NotifyClosed(onClose, placement);
+            AdShowSession.NotifyResult(onResult, placement, AdShowResult.Failed);
             return false;
         }
 

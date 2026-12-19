@@ -86,12 +86,13 @@ namespace LSFramework.Ads.Test.Simulated
                 throw new InvalidOperationException($"模拟展示缺少就绪广告, adUnitId={session.AdUnitId}.");
             }
 
-            // 保留本次会话, 发奖后仍由核心持有全屏权, 下一次调度才模拟关闭.
+            // 激励先锁定奖励, 下一次调度模拟关闭并交付结果. 插屏只接收关闭通知.
             session.OnDisplayed();
             AdsLog.Info($"模拟展示, format={session.Format}, adUnitId={session.AdUnitId}, placement={session.Placement}.");
             Post(() =>
             {
-                session.OnRewardReceived();
+                if (session.Format == AdFormat.REWARDED)
+                    session.OnRewardReceived();
                 Post(session.OnAdClosed);
             });
         }

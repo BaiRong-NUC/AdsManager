@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using LSFramework.Ads.Flow;
+using LSFramework.Ads.Flow.Show;
 using LSFramework.Ads.Tests.AI.Test.Preload;
 using LSFramework.Ads.Tests.AI.Test.Scheduling;
 using LSFramework.Ads.Tests.Support;
@@ -25,9 +27,8 @@ namespace LSFramework.Ads.Tests.AI.Test.Flow
             using var flow = new AdFlow(Dual, loader, presenter, (_, _) => true,
                 _ => Task.FromResult<double?>(++calls == 1 ? 1 : null), scheduler: clock);
             StartDual(flow);
-            var rewards = 0;
-            var closes = 0;
-            TestAssert.That(flow.TryShowRewarded("first", () => rewards++, () => closes++), "目标未提交展示.");
+            var results = new List<AdShowResult>();
+            TestAssert.That(flow.TryShowRewarded("first", results.Add), "目标未提交展示.");
             var first = presenter.Requests.Single();
 
             // 展示失败后连续到达失败、关闭和迟到奖励, 本次不能再展示兜底.
@@ -35,7 +36,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Flow
             first.OnAdDisplayFailed();
             first.OnAdClosed();
             first.OnRewardReceived();
-            TestAssert.That(closes == 1 && rewards == 0 && presenter.Requests.Count == 1, "失败后重复通知、发奖或展示.");
+            TestAssert.That(results.Single() == AdShowResult.Failed && presenter.Requests.Count == 1, "失败后重复通知、发奖或展示.");
             TestAssert.That(loader.Requests.Count == 2, "失败回调中同步加载了广告.");
 
             // 下一次点击才能使用基准, 旧会话的补货不能占用全屏展示权.
@@ -89,11 +90,12 @@ namespace LSFramework.Ads.Tests.AI.Test.Flow
             var presenter = new RecordingAdPresenter { OnShow = _ => throw new InvalidOperationException("模拟展示异常.") };
             var config = new AdFlowConfig(new[] { "base" });
             var checks = 0;
-            var closes = 0;
+            var results = new List<AdShowResult>();
             using var flow = new AdFlow(config, loader, presenter, (_, _) => ++checks == 1, scheduler: clock);
             flow.PreloadOnSdkReady();
             flow.OnAdLoaded(Format, "base");
-            TestAssert.That(!flow.TryShowRewarded("throw", null, () => closes++) && closes == 1, "调用异常未结束请求.");
+            TestAssert.That(!flow.TryShowRewarded("throw", results.Add) && results.Single() == AdShowResult.Failed,
+                "调用异常未交付一次失败结果.");
 
             // 首次补货不等待, 只有该次加载失败才开始两秒退避.
             clock.AdvanceBy(TimeSpan.Zero);
@@ -120,15 +122,15 @@ namespace LSFramework.Ads.Tests.AI.Test.Flow
             var presenter = new RecordingAdPresenter();
             using (var flow = new AdFlow(Dual, loader, presenter, (_, _) => true, TestPrices.First, scheduler: clock))
             {
-                // 先发奖再失败, 迟到奖励不能重复交付. 手动预加载抢在排队任务前执行.
+                // 先确认奖励再失败, 迟到奖励不能重复交付. 手动预加载抢在排队任务前执行.
                 StartDual(flow);
-                var rewards = 0;
-                TestAssert.That(flow.TryShowRewarded("same", () => rewards++), "首次展示未发出.");
+                var results = new List<AdShowResult>();
+                TestAssert.That(flow.TryShowRewarded("same", results.Add), "首次展示未发出.");
                 var first = presenter.Requests.Single();
                 first.OnRewardReceived();
                 first.OnAdDisplayFailed();
                 first.OnRewardReceived();
-                TestAssert.That(rewards == 1 && flow.TryPreloadRewarded(), "奖励重复或手动补货未发出.");
+                TestAssert.That(results.Single() == AdShowResult.Rewarded && flow.TryPreloadRewarded(), "奖励重复或手动补货未发出.");
                 clock.AdvanceBy(TimeSpan.Zero);
                 TestAssert.That(loader.Requests.Count == 3, "排队任务重复发单.");
 
@@ -163,7 +165,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Flow
             };
 
             // 正常关闭已发出新请求, 模拟其失败后再交付迟到事件, 不能绕过退避.
-            TestAssert.That(!flow.TryShowRewarded("closed", null, () => closes++), "抛错后不应返回提交成功.");
+            TestAssert.That(!flow.TryShowRewarded("closed", _ => closes++), "抛错后不应返回提交成功.");
             TestAssert.That(loader.Requests.Count == 3, "正常关闭未立即换轮.");
             flow.OnAdLoadFailed(Format, "target");
             presenter.Requests.Single().OnAdDisplayFailed();
