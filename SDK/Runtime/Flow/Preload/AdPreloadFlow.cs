@@ -238,6 +238,10 @@ namespace LSFramework.Ads.Flow.Preload
         private void UpdateDemand() => this._maintenance.SetTarget(Target, this._decision.TargetId,
             Origin, OriginalTarget, this._decision.PredictedEcpm);
 
+        /// <summary>预览本格式的库存, 不绑定上探机会或改变本轮需求.</summary>
+        /// <returns>流程已启动、允许选库存并且至少有一个单元就绪时为真.</returns>
+        internal bool IsReady() => this._ready && !this._stopped && !ProbeBusy && this._maintenance.HasReadyInventory();
+
         /// <summary>按可用估值与梯度优先级申请展示, 查询时不创建库存.</summary>
         /// <param name="unit">成功占用的库存, 缺货时为空.</param>
         /// <returns>本次是否取得占用权.</returns>

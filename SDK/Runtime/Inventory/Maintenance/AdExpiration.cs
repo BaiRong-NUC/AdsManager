@@ -67,7 +67,7 @@ namespace LSFramework.Ads.Inventory.Maintenance
         /// <summary>复核同一批库存, 只有明确失效才释放并通知维护流程.</summary>
         /// <param name="unit">待复核的单元.</param>
         /// <param name="isReady">平台实时就绪查询.</param>
-        /// <param name="expired">释放库存后通知维护流程安排补货.</param>
+        /// <param name="expired">释放库存后通知维护流程安排补货. 仅预览时传空, 保留原库存和维护任务.</param>
         /// <returns>本次本地检查或平台复核的结果.</returns>
         internal AdReadiness Check(AdUnitInventory unit, Func<AdFormat, string, bool> isReady, Action<AdLoadContext> expired)
         {
@@ -102,6 +102,10 @@ namespace LSFramework.Ads.Inventory.Maintenance
                 return AdReadiness.NotReady;
             if (ready)
                 return AdReadiness.Ready;
+
+            // 游戏在播放提示动画前可以反复查询. 失效处理留给正式展示或原定的维护任务.
+            if (expired == null)
+                return AdReadiness.Expired;
 
             // 释放库存前保留原始来源, 过期事件和缓存时长均对应原请求.
             var source = unit.LoadContext;

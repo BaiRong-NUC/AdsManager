@@ -60,6 +60,11 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
                 Math.Abs((double)request["predicted_value"] - 5.376059280999263) < 1e-8 &&
                 Equals(decision["reference_ecpm"], request["predicted_value"]), "内置模型接入后上探未命中 P15.");
 
+            // 游戏展示提示前反复预览. 高档仍在途时可使用旧 Base, 预览不能绑定首次机会或阻止后面的 P5 退档.
+            var beforePreview = game.Rows.Count;
+            TestAssert.That(AdsManager.IsInterstitialReady() && AdsManager.IsInterstitialReady() &&
+                game.Rows.Count == beforePreview && game.Reads == 4, "上探预览提前消耗了机会或改变了本轮预测.");
+
             // P15 无填充后只发 P5, 两档各用独立请求键. P5 在途或也失败时重复预加载均不增加请求.
             game.Flow.OnAdLoadFailed(AdFormat.INTER, High, "no fill");
             var normal = game.Rows.Last(item => item.Name == "ls_ad_request").Data;

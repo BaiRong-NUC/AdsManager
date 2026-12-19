@@ -295,6 +295,18 @@ namespace LSFramework.Ads.Inventory.Maintenance
                 Report(unit, tier, true, unit.LoadContext);
         }
 
+        /// <summary>只读复核已有的真实梯度和基准. 跨轮复用的梯度可能与当前预测目标不同.</summary>
+        /// <returns>任一份库存同时得到本地和平台确认时为真.</returns>
+        internal bool HasReadyInventory()
+        {
+            // 预览只需找到一份可用库存. 留到提交时才按当时估值决定顺序和处理失效.
+            if (this._gradient?.Expiration.Check(this._gradient, this._isReady, null) == AdReadiness.Ready)
+                return true;
+
+            // 梯度在途、过期或查询异常时, 独立检查可垫播的 Base.
+            return this._baseline?.Expiration.Check(this._baseline, this._isReady, null) == AdReadiness.Ready;
+        }
+
         /// <summary>展示前仅复核指定单元, 占用顺序由流程层决定.</summary>
         /// <param name="unit">候选库存.</param>
         /// <param name="tier">候选档位.</param>

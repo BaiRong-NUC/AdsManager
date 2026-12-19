@@ -78,7 +78,8 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
         /// <returns>本轮 SDK 共用流程.</returns>
         private AdFlow Bind(AdFlowConfig config, AdTierModel model, AdTracker tracker)
         {
-            Flow = new AdFlow(config, Loader, Presenter, IsReady, model, Clock, tracker);
+            // 每次复核都观察平台当时的状态, 便于模拟提示动画期间库存过期或平台恢复.
+            Flow = new AdFlow(config, Loader, Presenter, (format, id) => IsReady(format, id), model, Clock, tracker);
             return Flow;
         }
 
