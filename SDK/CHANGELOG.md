@@ -2,6 +2,7 @@
 
 ## 未发布
 
+- 已通过 `Assets` 安装插件的项目可直接从本地 `SDK/Runtime/package.json` 引用当前源码，复用 MAX、Firebase 和 EDM4U。[Ant 本地联调](README.md#ant-本地联调)
 - `TryShowRewarded` 改用 `Action<AdShowResult> onResult`，调用方将原奖励逻辑放到 `Rewarded` 分支，分别处理 `Dismissed` 和 `Failed`。每次请求只交付一个结果。[激励结果](README.md#激励结果)
 - MAX 已确认展示的激励先隐藏时，等到下一帧接收原会话的奖励。隐藏时记录真实展示时长，结算后释放全屏权并通知游戏。
 

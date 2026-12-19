@@ -8,7 +8,7 @@ Unity 全屏广告管理器。激励和插屏分别备货，共用全屏展示�
 
 | 问题 | 当前行为 | 说明 |
 | --- | --- | --- |
-| 如何安装？ | Ant 等已有 `Assets` 插件的项目通过 `?path=/Runtime#v1.0.0` 引入。新项目先下载官方依赖，再用 `#v1.0.0` 引入 | [Git 地址及安装步骤](SDK/README.md#安装) |
+| 如何安装？ | Ant 联调当前源码时选择 `SDK/Runtime/package.json`。使用 Git 快照时，已有 `Assets` 插件的项目选择 `?path=/Runtime`，新项目按需安装依赖后选择根包 | [本地联调与 Git 安装](SDK/README.md#安装) |
 | 如何安排展示提示？ | 用 `IsInterstitialReady()`、`IsRewardedReady()` 预览库存。提交展示时 SDK 重新复核库存，并统一处理插屏与激励互斥 | [展示提示与全屏互斥](SDK/README.md#展示提示与全屏互斥) |
 | 配很多个 ID 会全部加载吗？ | 每轮最多请求两个梯度，首档明确加载失败后才发第二档。跨轮等待上一笔终态，成功就复用 | [Flow](Docs/Layers/Flow.md) |
 | 如何选档？ | 先按预测价冻结常规档 N。常规走 N → 相邻低一档 → Base。实收连跌且满足条件时上探 H → N → Base | [Decision](Docs/Layers/Decision.md) |
@@ -38,7 +38,7 @@ git fetch origin --tags
 ./Tool/AI.Scripts/Publish-AdsUpm.ps1 -Push
 ```
 
-第一条脚本命令生成本地分支和标签，`-Push` 将二者一起推送至 `origin` 配置的各个推送地址。相同版本内容一致时复用原提交。更新发布内容时，先更新 SDK 版本、安装示例与变更记录并提交，再运行脚本。发布前可通过 `git remote get-url --push --all origin` 检查目标。
+第一条脚本命令生成本地分支和标签，`-Push` 将二者一起推送至 `origin` 配置的各个推送地址。相同版本内容一致时复用原提交。更新发布内容时，同步修改 [根包](SDK/package.json) 和 [Runtime 包](SDK/Runtime/package.json) 的版本，更新安装示例与变更记录并提交，再运行脚本。发布前可通过 `git remote get-url --push --all origin` 检查目标。
 
 ### 离线交付
 

@@ -4,9 +4,23 @@
 
 ## 安装
 
+### Ant 本地联调
+
+Ant 已在 `Assets` 安装 MAX、Firebase 和 EDM4U。联调当前源码时，在 Unity 的 **Window → Package Manager → + → Install package from disk** 选择 [SDK/Runtime/package.json](Runtime/package.json)。这个入口直接编译本地源码，复用游戏的插件。修改 SDK 后回到 Unity 刷新即可。
+
+Ant 测试分支的 `Packages/manifest.json` 在 `dependencies` 中使用以下条目。路径从游戏的 `Packages/` 目录算起，两个仓库位置变化时重新选择本地清单。
+
+```text
+"com.lsframework.ads": "file:../../../../../C#/AdsManager/SDK/Runtime"
+```
+
+在 `Packages/packages-lock.json` 中核对 `com.lsframework.ads` 的 `source` 为 `local`、`depth` 为 `0`、`dependencies` 为空对象。联调时 Unity 编译本地工作区中的文件，包括未提交的修改。
+
+### Git 安装
+
 打开 Unity 的 **Window → Package Manager → + → Install package from git URL**。根据项目的插件位置选择下方一个地址。两种入口均使用 `com.lsframework.ads`，包含同一份运行时代码、程序集和内置模型。Gitee 使用 HTTPS，阿里云 Codeup 使用已配置仓库读取权限的 SSH 密钥。
 
-### 项目已通过 Assets 安装插件
+#### 项目已通过 Assets 安装插件
 
 Ant 在 `Assets/MaxSdk`、`Assets/Firebase` 和 `Assets/ExternalDependencyManager` 中已有下表所列插件。`?path=/Runtime` 直接复用游戏的 `MaxSdk.Scripts` 和 `Firebase.Analytics.dll`，无需重复安装。
 
@@ -15,7 +29,7 @@ https://gitee.com/BaiRong-NUC/AdsManager.git?path=/Runtime#v1.0.0
 ssh://git@codeup.aliyun.com/67ce6fd9e77e9167fa2fc500/admanager/AdsManager.git?path=/Runtime#v1.0.0
 ```
 
-### 新项目或使用 UPM 管理插件的项目
+#### 新项目或使用 UPM 管理插件的项目
 
 [包清单](package.json)声明 MAX 和 Firebase Analytics 两项直接依赖。首次接入时，按下表顺序下载缺少的官方 `.tgz`，用 **Install package from tarball** 逐项安装。Unity 通过项目清单引用本地包，安装后保留这些文件。团队成员和构建机应使用项目约定的相对路径。
 
