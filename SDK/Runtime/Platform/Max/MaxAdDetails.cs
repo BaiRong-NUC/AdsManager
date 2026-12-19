@@ -28,7 +28,7 @@ namespace LSFramework.Ads.Platform.Max
                         result.ValueUsd = info.Revenue;
                 }
 
-                // MAX 8.7.1 缺失响应时也会构造空列表, 此时无法确认是否真的零条.
+                // MAX 在响应缺失时也会构造空列表, 此时保留未知状态.
                 var responses = waterfall?.NetworkResponses;
                 if (responses == null || responses.Count == 0)
                     return result;

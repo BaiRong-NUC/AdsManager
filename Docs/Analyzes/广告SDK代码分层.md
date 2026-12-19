@@ -17,9 +17,9 @@
 ```mermaid
 flowchart TD
     Game[游戏] -->|配置、对局、版位| Host[AdsManager]
-    Host -->|预加载、就绪预览、外部全屏申请、展示请求| Flow[Flow · 备货与展示]
-    Flow -.库存预览结果、全屏凭据.-> Host
-    Host -.查询结果或占用凭据.-> Game
+    Host -->|预加载、就绪预览、展示请求| Flow[Flow · 备货与展示]
+    Flow -.库存预览与展示提交结果.-> Host
+    Host -.就绪状态与提交结果.-> Game
     Flow -.奖励与结束回调.-> Game
     Host -->|按格式传入开关、单元表和价格分界| Config[AdFlowConfig / AdUnitConfig]
     Config -->|有效梯度与底价顺序确认| Decision[Decision · 选档]
@@ -94,7 +94,7 @@ flowchart TD
 
 | 模块 | 输入 | 输出 |
 | --- | --- | --- |
-| [AdsManager](../../SDK/README.md#初始化与展示) | 游戏配置、对局、版位、生命周期 | 初始化、库存预览、外部全屏占用、预加载与展示请求，向游戏转交奖励和结束通知 |
+| [AdsManager](../../SDK/README.md#初始化与展示) | 游戏配置、对局、版位、生命周期 | 初始化、库存预览、预加载与展示请求，向游戏转交奖励和结束通知 |
 | [Flow](../Layers/Flow.md) | 版位、选档结果、库存估值与平台回调 | 备货请求、按价值选库存、展示会话、奖励与结束通知 |
 | [Decision](../Layers/Decision.md) | 19 项特征、价格分界、单元表 | 参考价、原始目标、唯一后备档和当前单元 ID |
 | [Inventory](../Layers/Inventory.md) | 备货需求、就绪查询、加载结果 | 按格式串行发单与计次、跨轮复用库存、失败通知、维护任务 |
@@ -150,7 +150,7 @@ sequenceDiagram
 
 ## 平台与采集接口
 
-游戏按格式迁移时，MAX 适配器只订阅已启用的格式，在解析响应前核对已登记的单元。旧管理器通过 `TryAcquireExternalFullScreen` 与 SDK 共享展示权，关闭或失败时释放本次凭据。`IsInterstitialReady()` 和 `IsRewardedReady()` 只预览现有库存，实际 `TryShow` 才记录机会并重新复核。[分格式迁移](../../SDK/README.md#分格式迁移与展示提示)
+插屏和激励共用一个 `AdShowFlow`。`IsInterstitialReady()` 和 `IsRewardedReady()` 只预览现有库存，`TryShow` 记录机会并复核全屏状态和库存。MAX 适配器只订阅已启用的格式，在解析响应前核对已登记的单元。[展示提示与全屏互斥](../../SDK/README.md#展示提示与全屏互斥)
 
 `IAdLoader.Load` 统一接收格式、单元和 `LoadId`，库存根据平台的 `ReturnsLoadId` 校验成功与失败回调。[平台时序](../Layers/Platform.md#平台接口)
 

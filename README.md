@@ -8,8 +8,8 @@ Unity 全屏广告管理器。激励和插屏分别备货，共用全屏展示�
 
 | 问题 | 当前行为 | 说明 |
 | --- | --- | --- |
-| 如何安装？ | 已有 MAX 和 Firebase 的宿主可直接使用 `SDK/Runtime` 和元数据。UPM 安装使用 `SDK/package.json` 或 Git 地址加 `?path=/SDK` | [Unity 包](SDK/README.md#安装) |
-| 如何分批迁移？ | 仅配置已接管格式，`IsInterstitialReady()`、`IsRewardedReady()` 预览库存。外部全屏广告通过 `TryAcquireExternalFullScreen` 参与互斥 | [游戏与 SDK 的交接](SDK/README.md#分格式迁移与展示提示) |
+| 如何安装？ | MAX 与 Firebase Analytics 由游戏项目提供。选择 `SDK/Runtime` 和元数据，或通过 UPM 引入 `SDK/package.json` | [Unity 包](SDK/README.md#安装) |
+| 如何安排展示提示？ | 用 `IsInterstitialReady()`、`IsRewardedReady()` 预览库存。提交展示时 SDK 重新复核库存，并统一处理插屏与激励互斥 | [展示提示与全屏互斥](SDK/README.md#展示提示与全屏互斥) |
 | 配很多个 ID 会全部加载吗？ | 每轮最多请求两个梯度，首档明确加载失败后才发第二档。跨轮等待上一笔终态，成功就复用 | [Flow](Docs/Layers/Flow.md) |
 | 如何选档？ | 先按预测价冻结常规档 N。常规走 N → 相邻低一档 → Base。实收连跌且满足条件时上探 H → N → Base | [Decision](Docs/Layers/Decision.md) |
 | 如何启用预测？ | 配置有效梯度后 SDK 自动读取内置 `ecpm-v1`，双格式共享模型并独立取历史。可用 `config.Model` 覆盖 | [接入预测](SDK/README.md#接入预测) · [模型验证](Docs/Layers/Decision.md#模型验证与开销) |
