@@ -12,8 +12,9 @@ stateDiagram-v2
     Loading --> Loading: 跨轮、重复备货或回调校验失败，等待原结果
     Loading --> Ready: 成功，保存原 LoadId 和可用估值
     Loading --> Idle: 明确失败或加载抛错，通知流程
-    Ready --> Reserved: 复核通过并占用原 LoadId
-    Ready --> Idle: 平台确认失效，记录 InventoryExpired
+    Ready --> Ready: 游戏预览，仅返回本次复核结果
+    Ready --> Reserved: 正式展示复核通过并占用原 LoadId
+    Ready --> Idle: 正式展示或维护时确认失效，记录 InventoryExpired
     Reserved --> Idle: 正常关闭或展示失败
 ```
 

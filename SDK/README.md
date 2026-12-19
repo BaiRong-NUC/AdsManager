@@ -2,6 +2,17 @@
 
 ## 安装
 
+### 游戏已安装 MAX 和 Firebase
+
+宿主提供 `MaxSdk.Scripts` 和对 `AdsManager.asmdef` 可见的 `Firebase.Analytics.dll`。选择下面任意一种方式引入一份 SDK，保留宿主原有的广告网络、Firebase 配置和依赖管理器。
+
+- 使用 Runtime ZIP 时，在游戏项目根目录展开其中的 `Assets/Plugins/LSFramework/AdsManager/` 和同级 `AdsManager.meta`。
+- 使用源码时，将 [Runtime](Runtime/) 整个目录及 [Runtime.meta](Runtime.meta) 成对复制到上述位置，分别命名为 `AdsManager/` 和 `AdsManager.meta`。所有子目录、`.meta`、`AdsManager.asmdef` 和 `Resources/AdsManager/model.bytes` 随包交付。升级时用同一目录替换旧版，游戏的接入代码放在该目录之外。
+
+采用这个方式时，依赖由宿主管理。项目中 `AdsManager` 程序集和 `AdsManager/model` 资源各保留一份。游戏使用自定义程序集时添加 `AdsManager` 引用。已对 Unity 6000.3.30f1、MAX 9.7.1、Firebase Analytics 13.4.0 执行 Android、iOS 和 Android Editor 条件编译。[兼容性验证](../Docs/Analyzes/插屏主动上探V1任务表.md#139-ant-接入与首测准备)
+
+### 由 UPM 管理插件依赖
+
 1. 在游戏的 Package Manager 配置 AppLovin 注册表 `https://unity.packages.applovin.com`，范围 `com.applovin.mediation`。确保能解析 External Dependency Manager，例如通过 `https://package.openupm.com` 的 `com.google.external-dependency-manager` 范围。
 2. 从 [Google 官方归档](https://developers.google.com/unity/archive)安装 Firebase App 与 Analytics 12.8.0 的 UPM `.tgz` 包，先装 App。已通过 Assets 导入的同名库须先处理重复依赖。按游戏的 Firebase 项目配置 Android 或 iOS 平台文件，并配置 MAX SDK Key 和广告网络。
 3. 用 Package Manager 的 **Add package from disk** 选择本目录的 `package.json`，或在 Git 仓库地址末尾添加 `?path=/SDK`。包依赖 MAX 8.7.1 和 Firebase Analytics 12.8.0。使用自定义程序集的游戏需引用 `AdsManager`。
@@ -31,9 +42,20 @@ AdsManager.TryShowInterstitial("GameWin");
 | --- | --- |
 | 在 Unity 主线程调用 `Init(config)` | 启动期间重复调用复用原配置。单元列表为空的格式停用 |
 | 进入关卡调用 `UpdateGameContext` | 每次进入生成新的 `UnitId`，同一关卡可沿用 `LevelId` 和 `Flag`。离开传 `null` 清空。单次展示传 `context` 可覆盖本次对局 |
+| `IsInterstitialReady()` 或 `IsRewardedReady()` | 从主线程预览全屏权和实际库存，任一可用的梯度或 Base 都能返回 `true`。查询只读，允许重复调用 |
+| `TryAcquireExternalFullScreen(out var lease)` | 游戏自行管理的全屏广告在调用平台前申请互斥。成功后由游戏在该次关闭、展示失败、调用异常或取消时从主线程执行 `lease.Dispose()` |
 | `TryPreloadInterstitial()` 或 `TryPreloadRewarded()` | 发出新请求时返回 `true`，命中库存或复用在途请求时返回 `false` |
 | 游戏按进度决定版位并调用 `TryShow` 系列方法 | 平台 Show 正常返回时为 `true`。请求被拒时也会交付 `onClose`，游戏在回调中恢复操作一次。奖励仅在 `onReward` 交付 |
 | 切换前后台或退出 | 回到前台复核库存。失焦时 `FlushTracking()` 保存本地数据，退出时取消任务、解除平台绑定、关闭本地接收器。自定义 `Sink` 由游戏管理 |
+
+### 分格式迁移与展示提示
+
+游戏已启动 MAX 时，在其初始化成功回调之后调用 `AdsManager.Init(config)`。SDK 复用 `MaxSdk.IsInitialized()` 的结果。仅配置 `InterstitialIds` 时，SDK 只订阅插屏，激励和 Banner 继续由游戏管理。同一格式的每个单元只交给一个管理器加载、展示和计收。平台按格式、已登记单元和可用的版位匹配回调。
+
+1. 游戏根据关卡、购买状态和间隔确定一次有效的展示机会。用 `IsInterstitialReady()` 决定是否播放提示动画。启动中、格式停用、全屏忙或没有可用库存时返回 `false`。
+2. 有提示时在动画结束后提交，无提示时立即提交。每次业务机会调用一次 `TryShowInterstitial(placement, onClose)`，SDK 在提交时重新选库存。无库存会记录 `NoInventory`，只查询后直接跳过会漏记这次机会。
+3. 在 `onClose` 里恢复游戏。被拦截也会收到一次结束通知，可能在 `TryShowInterstitial` 返回前同步到达。返回值供记录是否已发起展示。
+4. 游戏管理的旧激励在调用 MAX 前申请 `TryAcquireExternalFullScreen`。返回 `false` 时本次放弃展示。申请成功后，把凭据保存在这一次展示的回调里，持有至终态。异步 `Show` 返回时广告可能仍在显示，按本次回调释放可以避免与 SDK 插屏重叠。重复释放同一凭据是安全的。
 
 ## 接入预测
 
@@ -105,6 +127,21 @@ AdsManager.Init(config);
 梯度在途时，本次展示直接尝试 Base。Base 关闭、手动预加载、回前台或上探到期后，SDK 继续等原请求。迟到成功的库存留给后续机会，旧请求失败才执行最新一轮的备货需求。两份库存都就绪且 MAX 单次美元估值有效时优先较高者，估值相同或缺失时优先梯度。先选的库存复核未通过时再试另一份。每次机会最多提交一次 `Show`。[备货与展示流程图](../Docs/Layers/Flow.md)
 
 ## 数据出口
+
+### 宿主展示回调
+
+初始化前为 `config.Tracking.OnShowEvent` 指定 `Action<AdEvent>`。该订阅与默认七点位或自定义 `Tracking.Sink` 并行，每次通知前单独检查 `Tracking.CanSend`。授权关闭期间的事件直接丢弃。业务回调异常由 `AdTracker` 隔离。`AdEvent` 和 `AdEventType` 位于 `LSFramework.Ads.Tracking.Events`。
+
+| `EventType` | 游戏可使用的 `Data` 字段 | 交付条件 |
+| --- | --- | --- |
+| `ShowSucceeded` | `LoadId`、`ShowId`、`AdUnitId`、`Placement`、`ShowContext` | 首次确认展示时固定本次业务关联 |
+| `ShowClicked` | 上述关联、从 1 开始的 `ClickIndex`、`ShowDurationMs` | 确认后至结束前每次点击，时长从确认展示算起 |
+| `ShowClosed` | 上述关联、`ShowDurationMs` | 已确认展示的首次正常关闭，时长可为 0 |
+| `RevenuePaid` | 上述关联、`RevenueId`、`RevenueUsd`、`Network`、`Precision` | 确认展示和首笔可归属的实收均到达，允许真实零值与关闭后到账 |
+
+`LoadId` 对应实际库存的 `ad_unique_id`。游戏可将点击和关闭映射到自己的 `ls_ad_click`、`ls_ad_hidden`，用 `RevenuePaid` 接渠道归因和业务收入累计。SDK 的 `ad_impression` 由七点位出口统一发送一次。`onClose` 负责恢复游戏，独立于授权和统计订阅。[事件字段与归属](../Docs/Analyzes/广告埋点对接.md#游戏侧展示订阅)
+
+### 七个自动上报点位
 
 展示提交、提交后失败及已归属收益分别保留本次展示的 `decision_id` 和库存来源的 `load_decision_id`。异步预测期间 Base 可以先加载或展示，按当时已知的来源填写关联键。换轮或退出后丢弃旧预测。展示机会还记录本轮是否首次选库存、实际复核结果和基准兜底原因。
 

@@ -7,13 +7,18 @@
 | 平台通知 | 当前交给核心的内容 | 对接限制 |
 | --- | --- | --- |
 | 加载成功 | 格式、单元 ID、渠道、估值和响应 | [MaxAdDetails](../../SDK/Runtime/Platform/Max/MaxAdDetails.cs) 只提取可用字段 |
-| 加载失败 | 格式、单元、失败原因、可重试性、错误码 | MAX 8.7.1 的 `MaxSdkBase.ErrorCode.InvalidAdUnitId`（`-5603`）会禁用该单元。远程只记录脱敏错误分类 |
+| 加载失败 | 格式、单元、失败原因、可重试性、错误码 | MAX 8.7.1 和 9.7.1 的 `MaxSdkBase.ErrorCode.InvalidAdUnitId`（`-5603`）会禁用该单元。远程只记录脱敏错误分类 |
 | 确认展示 | 原会话确认展示，记录可用的素材和渠道线索 | `Show` 正常返回不能代替本回调 |
+| 点击 | 对应会话的 `OnAdClicked()` | 仅在确认展示后到首次结束前有效，多次点击逐次编号 |
 | 展示失败 | 取回原会话，传递错误码、错误说明、渠道和估值 | 使用失败回调当时可见的信息 |
 | 奖励、关闭 | 转交匹配的激励或插屏会话 | 关闭不代替奖励，解绑后才通知游戏 |
 | 收益 | 美元金额、渠道、精度 | 匹配原会话或转入未归属收益，不得重复确认 |
 
 ## 平台接口
+
+MAX 已由游戏初始化时，`IsInitialized()` 通过后直接启动备货。`AdFlow.HandlesFormat` 决定初始化和退出时要绑定、解绑的 MAX 事件。只有 `AdFlow.OwnsUnit` 匹配本次运行已登记的格式与单元时，才读取渠道响应、处理失败或匹配收益。`AdInfo.AdUnitIdentifier` 有值时还须与回调单元一致。外部单元的收入由对应管理器处理。
+
+全屏互斥由游戏和 SDK 在调用平台之前共同维护。游戏通过 `TryAcquireExternalFullScreen` 申请本次凭据，SDK 的 `TryShow` 会在占用期间记录 `FullScreenBusy`。按次释放避免旧广告的重复关闭解除下次占用。[交接流程](../../SDK/README.md#分格式迁移与展示提示)
 
 [IAdLoader](../../SDK/Runtime/Platform/Contracts/IAdLoader.cs) 统一使用 `Load(format, adUnitId, loadId)`。每笔真实请求取得独立标识。`ReturnsLoadId` 描述平台回调能力，成功和失败使用同一校验规则。`IAdPresenter` 接收已绑定的 `AdShowSession`。`OnAdDisplayFailed` 接收可空错误码、说明和平台信息。
 

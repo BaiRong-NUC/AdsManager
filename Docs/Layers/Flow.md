@@ -52,8 +52,14 @@ flowchart TD
 
 ## 展示顺序
 
+`IsInterstitialReady()` 和 `IsRewardedReady()` 先检查全屏权、格式和上探绑定状态，再预览实际维护的梯度与基准。平台明确失效或查询异常时还可以检查另一份库存。预览期间阻止同步重入，结束后立即归还查询权。正式展示时根据当时的库存复核结果重新选择。
+
 ```mermaid
 flowchart TD
+    External[游戏自管全屏广告] -->|申请占用| Lock[AdShowFlow · 全屏展示权]
+    Lock -.本次凭据或拒绝.-> External
+    External -->|终态释放本次凭据| Lock
+    Lock -->|占用状态| Check
     Request[业务请求展示] --> Check{格式启用且全屏空闲？}
     Check -->|否| Reject[拒绝本次请求]
     Check -->|是| First[正式决策首次机会标记]
@@ -68,6 +74,7 @@ flowchart TD
     Show -->|激励奖励| Reward[沿用原版位和奖励用途发奖一次]
     Show -->|首笔有效收益| Amount[保留原始金额和到账时间]
     Show -->|确认展示| Display[记录展示序号]
+    Display -->|结束前每次点击| Click[绑定实际 LoadId、点击序号和展示时长]
     Amount & Display -->|两项到齐| Income[按原展示及库存计收一次]
     Show -->|正常关闭| Close[释放占用并推进决策]
     Show -->|展示失败或调用异常| Fail[释放占用，常规补货或结束上探]
@@ -84,6 +91,7 @@ flowchart TD
 | 申请展示 | 冻结本次 `AdShowContext`，防止重入，再由 [Inventory](Inventory.md) 复核就绪状态。无库存记录 `is_ready=0`，取得库存则绑定真实 `LoadId` 供失败或迟到收益使用 |
 | 调用平台 | 先固定 `ShowId`、当前目标和实际库存来源，再调用 `Show`。同步回调也能找到原会话 |
 | 确认展示 | `ShowSubmitted` 表示即将调用平台，`ShowSucceeded` 记录平台确认展示 |
+| 点击 | 自首次 `ShowSucceeded` 起，到本次会话首次结束为止，按收到的点击回调分别生成 `ShowClicked` |
 | 奖励与关闭 | 激励会话结束前收到首次有效奖励时发奖一次。首次结束单独通知游戏一次 |
 | 展示失败 | 同一机会只提交一次。常规轮恢复当前需求，跨轮库存失败时按新目标补货。上探轮结束并恢复常规需求 |
 | 收益 | 首笔有效收入先到时暂存，确认展示后结算。已确认后关闭或失败仍保留迟到收益入口。无法定位原会话时单列 `RevenueUnmatched` |

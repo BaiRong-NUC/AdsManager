@@ -8,7 +8,8 @@ Unity 全屏广告管理器。激励和插屏分别备货，共用全屏展示�
 
 | 问题 | 当前行为 | 说明 |
 | --- | --- | --- |
-| 如何安装？ | 使用 `SDK/package.json` 或 Git 地址加 `?path=/SDK` | [Unity 包](SDK/README.md) |
+| 如何安装？ | 已有 MAX 和 Firebase 的宿主可直接使用 `SDK/Runtime` 和元数据。UPM 安装使用 `SDK/package.json` 或 Git 地址加 `?path=/SDK` | [Unity 包](SDK/README.md#安装) |
+| 如何分批迁移？ | 仅配置已接管格式，`IsInterstitialReady()`、`IsRewardedReady()` 预览库存。外部全屏广告通过 `TryAcquireExternalFullScreen` 参与互斥 | [游戏与 SDK 的交接](SDK/README.md#分格式迁移与展示提示) |
 | 配很多个 ID 会全部加载吗？ | 每轮最多请求两个梯度，首档明确加载失败后才发第二档。跨轮等待上一笔终态，成功就复用 | [Flow](Docs/Layers/Flow.md) |
 | 如何选档？ | 先按预测价冻结常规档 N。常规走 N → 相邻低一档 → Base。实收连跌且满足条件时上探 H → N → Base | [Decision](Docs/Layers/Decision.md) |
 | 如何启用预测？ | 配置有效梯度后 SDK 自动读取内置 `ecpm-v1`，双格式共享模型并独立取历史。可用 `config.Model` 覆盖 | [接入预测](SDK/README.md#接入预测) · [模型验证](Docs/Layers/Decision.md#模型验证与开销) |
@@ -26,7 +27,7 @@ dotnet build AdsManager.slnx -c Release
 dotnet run --project Test/Ads.Tests.csproj -c Release --no-build
 ```
 
-[测试入口](Test/TestRunner.cs)使用模拟平台和本地接收器，不请求真实广告、不上传 Analytics 事件。异常场景会主动产生告警，以断言和退出码为准。该构建不验证 Unity 条件编译下的 MAX 插件。
+[测试入口](Test/TestRunner.cs)使用模拟平台和本地接收器，MAX 适配器的订阅与解绑通过内存回调回放。异常场景会主动产生告警，以断言和退出码为准。Unity 条件编译单独使用目标版本编译器与真实插件引用。[宿主适配验收](Docs/Analyzes/插屏主动上探V1任务表.md#139-ant-接入与首测准备)
 
 [双格式离线验收](Docs/Analyzes/插屏主动上探V1任务表.md#138-离线验收结果)覆盖异步换轮、串行退档、库存复用、频控和收益去重。按[训练端反读步骤](Training/README.md#从-sdk-公开入口离线反读)可直接核对 SDK 输出的七个点位与 Parquet 明细。
 

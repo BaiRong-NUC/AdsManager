@@ -17,7 +17,9 @@
 ```mermaid
 flowchart TD
     Game[游戏] -->|配置、对局、版位| Host[AdsManager]
-    Host -->|预加载、展示请求| Flow[Flow · 备货与展示]
+    Host -->|预加载、就绪预览、外部全屏申请、展示请求| Flow[Flow · 备货与展示]
+    Flow -.库存预览结果、全屏凭据.-> Host
+    Host -.查询结果或占用凭据.-> Game
     Flow -.奖励与结束回调.-> Game
     Host -->|按格式传入开关、单元表和价格分界| Config[AdFlowConfig / AdUnitConfig]
     Config -->|有效梯度与底价顺序确认| Decision[Decision · 选档]
@@ -45,14 +47,16 @@ flowchart TD
     Inventory -->|就绪查询| Platform
     Platform -.就绪状态.-> Inventory
     Flow -->|提交展示会话| Platform
-    Platform -.展示、奖励、关闭与收益.-> Flow
+    Platform -.按格式和单元转交展示、点击、奖励、关闭与收益.-> Flow
 ```
 
 ```mermaid
 flowchart TD
     Decision[Decision] -->|决策事件| Tracking[Tracking · 关联与分发]
     Inventory[Inventory] -->|加载、重试与过期| Tracking
-    Flow[Flow] -->|展示机会、奖励及原会话首笔有效收入| Tracking
+    Flow[Flow] -->|展示机会、点击、奖励及原会话首笔有效收入| Tracking
+    Tracking -->|已授权的展示、点击、正常关闭与已归属收益| Observe[Tracking.OnShowEvent]
+    Observe -->|实际 LoadId、ShowId 和原会话数据| Game[游戏]
     Inventory -->|取得上探高档 H 加载权| Gate[Flow · AdProbeRound]
     Gate -->|登记真实发单与机会结果| Features
     Features -.登记成功或拒绝.-> Gate
@@ -90,12 +94,12 @@ flowchart TD
 
 | 模块 | 输入 | 输出 |
 | --- | --- | --- |
-| [AdsManager](../../SDK/README.md#初始化与展示) | 游戏配置、对局、版位、生命周期 | 初始化、预加载与展示请求，向游戏转交奖励和结束通知 |
+| [AdsManager](../../SDK/README.md#初始化与展示) | 游戏配置、对局、版位、生命周期 | 初始化、库存预览、外部全屏占用、预加载与展示请求，向游戏转交奖励和结束通知 |
 | [Flow](../Layers/Flow.md) | 版位、选档结果、库存估值与平台回调 | 备货请求、按价值选库存、展示会话、奖励与结束通知 |
 | [Decision](../Layers/Decision.md) | 19 项特征、价格分界、单元表 | 参考价、原始目标、唯一后备档和当前单元 ID |
 | [Inventory](../Layers/Inventory.md) | 备货需求、就绪查询、加载结果 | 按格式串行发单与计次、跨轮复用库存、失败通知、维护任务 |
 | [Tracking](../Layers/Tracking.md) | 决策、加载、展示和收益 | 带关联 ID 的事件，分发给已配置的接收器 |
-| [Platform](../Layers/Platform.md) | 加载与展示请求 | MAX 结果、奖励与收益回调 |
+| [Platform](../Layers/Platform.md) | 启用格式、已登记单元、加载与展示请求 | MAX 加载、展示、点击、奖励、结束与收益回调 |
 | [Storage](../Layers/Storage.md) | 统计摘要、可选事件明细 | 本地 JSON 与 JSONL |
 | [Training](../../Training/README.md) | Firebase 的 BigQuery 导出表、历史展示样本 | 按决策关联的 Parquet、快照匹配率、离线 eCPM 模型包与评估报告 |
 | [Utils](../Layers/Utils.md) | 调度与日志调用 | 主线程投递、取消与统一日志 |
@@ -145,6 +149,8 @@ sequenceDiagram
 梯度在途时用 Base。换轮后库存模块保留原请求，成功复用原库存，失败后再执行最新需求。两份库存均就绪时，Flow 按有效的单次美元估值从高到低复核，估值缺失或相等时优先梯度。每次机会只提交一份库存。[展示流程图](../Layers/Flow.md#展示顺序)
 
 ## 平台与采集接口
+
+游戏按格式迁移时，MAX 适配器只订阅已启用的格式，在解析响应前核对已登记的单元。旧管理器通过 `TryAcquireExternalFullScreen` 与 SDK 共享展示权，关闭或失败时释放本次凭据。`IsInterstitialReady()` 和 `IsRewardedReady()` 只预览现有库存，实际 `TryShow` 才记录机会并重新复核。[分格式迁移](../../SDK/README.md#分格式迁移与展示提示)
 
 `IAdLoader.Load` 统一接收格式、单元和 `LoadId`，库存根据平台的 `ReturnsLoadId` 校验成功与失败回调。[平台时序](../Layers/Platform.md#平台接口)
 

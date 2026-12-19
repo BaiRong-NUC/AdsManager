@@ -23,13 +23,15 @@ flowchart TD
         Decision -->|目标与选档结果| Tracking
         Flow -->|Base 独立、梯度串行| Inventory
         Inventory -->|每笔请求独立 LoadId、原决策和加载结果| Tracking
-        Flow -->|ShowId、两份来源、展示、奖励与收益| Tracking
+        Flow -->|ShowId、两份来源、展示、点击、奖励与收益| Tracking
         Tracking -->|收益等确认展示与首笔有效金额到齐后分发| Contracts
     end
 
     Host --> Flow
     MAX -->|加载结果| Inventory
-    MAX -->|展示结果与收益| Flow
+    MAX -->|展示结果、点击与收益| Flow
+    Contracts -->|CanSend 通过后交付已确认的展示业务事件| Observe[Tracking.OnShowEvent]
+    Observe -->|原 LoadId、ShowId 及事件字段| Game
     Contracts --> Local["本地 JSONL v1<br/>决策含预测输入与采用时状态"]
     Contracts -->|展示与收益| Features["Decision/Features<br/>本地推理历史"]
     Features -->|同格式历史快照| Next[下一轮 Decision]
@@ -150,7 +152,7 @@ flowchart TD
 | 发单 | `LoadRequested` → `LoadSucceeded` / `LoadFailed` | 复用请求不重复计数，等待中的请求还没有结果 |
 | 维护 | `LoadRetryScheduled`、`LoadRetryCancelled`、`InventoryExpired` | 安排重试不等于已经再次请求 |
 | [展示机会](../../SDK/Runtime/Tracking/AdShowOpportunity.cs) | `ShowRequested` → `ShowRejected` 或 `ShowSubmitted` | 提交时绑定已占用的实际单元与 `LoadId`，被拒时不伪造库存 |
-| 展示会话 | `ShowSucceeded`、`ShowFailed`、`ShowClosed`、`RewardReceived` | 展示、结束和奖励是不同事实 |
+| 展示会话 | `ShowSucceeded`、`ShowClicked`、`ShowFailed`、`ShowClosed`、`RewardReceived` | 点击事件单独保留本次 `ClickIndex` 与自确认起的 `ShowDurationMs`，关闭计时独立 |
 | 收益 | `RevenuePaid`、`RevenueUnmatched` | 未匹配的收益不能分给最近一次展示 |
 
 **对外映射**只看[数据组协议](../Analyzes/广告埋点对接.md)。内部保留多个 ID，不要求数据组接收全部内部字段。
