@@ -34,7 +34,7 @@ function Invoke-ReleaseGit {
 .PARAMETER Path
 文件在发布包内的相对路径.
 .PARAMETER Content
-要写入的清单、元数据或接入说明.
+要写入的接入说明.
 #>
 function Set-PackageText {
     param([string]$Path, [string]$Content)
@@ -50,6 +50,14 @@ $source = Invoke-ReleaseGit @('rev-parse', 'HEAD')
 if (Invoke-ReleaseGit @('status', '--porcelain', '--', 'SDK')) { throw '请先提交 SDK 目录中的改动.' }
 $manifest = Invoke-ReleaseGit @('show', "${source}:SDK/package.json") | ConvertFrom-Json
 $version = $manifest.version
+
+# 本地联调和 Git 安装共用 Runtime 清单. 已装 Assets 插件的项目只需要 SDK 自身.
+$runtime = Invoke-ReleaseGit @('show', "${source}:SDK/Runtime/package.json") | ConvertFrom-Json
+if ($runtime.name -cne $manifest.name -or $runtime.version -cne $version) {
+    throw '请保持 SDK/Runtime/package.json 与 SDK/package.json 的包名和版本一致.'
+}
+if ($runtime.dependencies) { throw 'Runtime 入口复用 Assets 插件, 请移除其 UPM 依赖声明.' }
+
 $tag = "v$version"
 $branch = 'refs/heads/upm'
 $tagRef = "refs/tags/$tag"
@@ -65,20 +73,6 @@ $previousIndex = $env:GIT_INDEX_FILE
 try {
     $env:GIT_INDEX_FILE = "$temporary.index"
     Invoke-ReleaseGit @('read-tree', "${source}:SDK")
-
-    # Assets 插件在 UPM 中没有包标识. 让已有插件的项目直接选用同一份 Runtime 子目录.
-    # 两个安装入口共用包名、版本和程序集, 只在发布树中生成子目录清单.
-    $manifest.PSObject.Properties.Remove('dependencies')
-    Set-PackageText -Path 'Runtime/package.json' -Content ($manifest | ConvertTo-Json -Depth 20)
-    Set-PackageText -Path 'Runtime/package.json.meta' -Content @'
-fileFormatVersion: 2
-guid: 8efbf8ef66ac48e0ada7665eb04cf845
-TextScriptImporter:
-  externalObjects: {}
-  userData:
-  assetBundleName:
-  assetBundleVariant:
-'@
 
     # 使用者可从发布包取到同一份下载脚本. Tools~ 下的辅助文件不参与 Unity 编译.
     $download = Invoke-ReleaseGit @('rev-parse', "${source}:Tool/AI.Scripts/Get-AdsDependencies.ps1")
