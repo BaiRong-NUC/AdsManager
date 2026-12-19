@@ -19,7 +19,8 @@ namespace LSFramework.Ads.Tracking.Events
         ShowClosed, // 平台报告正常关闭.
         RewardReceived, // 收到首次有效奖励.
         RevenuePaid, // 收到可归属到展示的收益.
-        RevenueUnmatched // 收到无法可靠归属的收益.
+        RevenueUnmatched, // 收到无法可靠归属的收益.
+        ShowClicked // 确认展示后收到一次点击, 序号从本次展示的 1 开始.
     }
 
     /// <summary>发起真实加载请求的原因.</summary>

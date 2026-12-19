@@ -15,6 +15,7 @@ namespace LSFramework.Ads.Tracking
         private readonly AdFormat _format; // 请求的广告格式.
         private readonly TimeSpan _requested; // 进入全屏互斥检查前的时间.
         private TimeSpan? _displayed; // 平台确认展示的时间.
+        private int _clickIndex; // 此次确认展示内的点击次数, 换库存或换轮均不复用.
         private (double Usd, string Network, string Precision, long ReceivedUtcMs)? _pendingRevenue; // 提前到账的首笔收益和原始时间.
         private AdEventData _data; // 只保存值快照, 不持有可复用的库存引用.
         internal string ShowId => this._data.ShowId; // 正常关闭时核对最后一笔确认展示的标识.
@@ -117,6 +118,16 @@ namespace LSFramework.Ads.Tracking
             // 统计先建立确认展示序号, 各出口随后收到同一笔原始回调的结算记录.
             if (pending is { } revenue)
                 RecordRevenue(revenue);
+        }
+
+        /// <summary>记录每次有效点击与距实际展示的时长, 沿用原始展示和加载标识.</summary>
+        internal void Click()
+        {
+            // 仅在事件副本中填写点击字段. 随后的收益、关闭事件继续使用独立的原始快照.
+            var data = this._data;
+            data.ClickIndex = ++this._clickIndex;
+            data.ShowDurationMs = (long?)(this._elapsed() - this._displayed)?.TotalMilliseconds;
+            this._tracker.Track(AdEventType.ShowClicked, this._format, data);
         }
 
         /// <summary>记录首次有效奖励.</summary>

@@ -4,6 +4,7 @@ using System.IO;
 using LSFramework.Ads.Storage.Statistics;
 using LSFramework.Ads.Storage.Tracking;
 using LSFramework.Ads.Decision.Features;
+using LSFramework.Ads.Tracking.Events;
 using LSFramework.Ads.Utils.Logging;
 #if UNITY_5_3_OR_NEWER
 using LSFramework.Ads.Tracking.Firebase;
@@ -28,8 +29,9 @@ namespace LSFramework.Ads.Tracking
         public bool LocalFiles { get; set; } // 离线模拟仅在用例显式开启时写入明细.
 #endif
         public IAdEventSink Sink { get; set; } // 自定义接收器替换默认 Firebase 出口, 防止同笔收益重复上报.
+        public Action<AdEvent> OnShowEvent { get; set; } // 游戏订阅已确认的展示、点击、正常关闭与已归属收益, 用于独立的业务统计.
         public string PolicyVersion { get; set; } // 业务提供的选档策略版本, 与单元配置和模型版本独立.
-        public Func<bool> CanSend { get; set; } = () => true; // 游戏获授权后初始化, 每次投递 Firebase 时重新检查.
+        public Func<bool> CanSend { get; set; } = () => true; // 每次投递默认 Firebase 出口或宿主展示订阅前重新检查授权和就绪状态.
         public bool LocalStatistics { get; set; } = true; // 默认恢复并更新本地推理历史.
         public IAdStatisticsStore StatisticsStore { get; set; } // 可选的宿主存储, 未指定时按格式写入 JSON.
         public Func<AdFormat, string, double?> FloorUsd { get; set; } // 本地核对的有效底价, 不参与选档.
@@ -42,6 +44,38 @@ namespace LSFramework.Ads.Tracking
 #else
         internal bool TestTraffic => true;
 #endif
+
+        /// <summary>按现有分发顺序通知宿主, 业务回调异常由 AdTracker 独立处理.</summary>
+        private sealed class ShowEventSink : IAdEventSink
+        {
+            private readonly AdTrackingOptions _options; // 每次投递重新读取游戏授权状态和订阅回调.
+
+            /// <summary>绑定此次初始化的游戏统计配置.</summary>
+            /// <param name="options">持有授权检查与业务订阅的配置.</param>
+            internal ShowEventSink(AdTrackingOptions options)
+            {
+                this._options = options;
+            }
+
+            /// <summary>只交付原展示可以确认的业务事件. 未展示即关闭的机会没有展示时长.</summary>
+            /// <param name="adEvent">已经固定真实库存、对局与展示标识的事件快照.</param>
+            public void Track(AdEvent adEvent)
+            {
+                // 正常关闭与点击需要从确认展示起计时. 收益即使晚于关闭也按原展示交付.
+                var deliver = adEvent.EventType switch
+                {
+                    AdEventType.ShowSucceeded => true,
+                    AdEventType.ShowClicked => true,
+                    AdEventType.ShowClosed => adEvent.Data.ShowDurationMs.HasValue,
+                    AdEventType.RevenuePaid => true,
+                    _ => false
+                };
+
+                // 与自定义广告出口分开检查授权, 游戏接收业务事件无需重新发送 SDK 七个点位.
+                if (deliver && this._options.CanSend?.Invoke() == true)
+                    this._options.OnShowEvent?.Invoke(adEvent);
+            }
+        }
 
         /// <summary>仅在启用本地输出时读取宿主路径.</summary>
         /// <returns>当前应用的持久化根目录.</returns>
@@ -109,6 +143,9 @@ namespace LSFramework.Ads.Tracking
                 sinks.Add(new FirebaseEventSink(FirebaseReporter.LogEvent));
             }
 #endif
+            // 宿主可在保留默认七点位或使用自定义出口时独立对接点击、关闭与渠道归因.
+            if (OnShowEvent != null)
+                sinks.Add(new ShowEventSink(this));
             return new AdTracker(utcNow, sinks.ToArray());
         }
     }

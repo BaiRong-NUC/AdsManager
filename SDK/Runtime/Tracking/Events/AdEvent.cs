@@ -54,7 +54,8 @@ namespace LSFramework.Ads.Tracking.Events
         public long? RetryDelayMs { get; set; } // 本次退避等待毫秒数.
         public long? LoadDurationMs { get; set; } // 从请求到收到加载结果的毫秒数.
         public long? CacheDurationMs { get; set; } // 就绪到占用或过期的毫秒数.
-        public long? ShowDurationMs { get; set; } // 确认展示到结束的毫秒数.
+        public long? ShowDurationMs { get; set; } // 确认展示到本次点击或结束的毫秒数.
+        public int? ClickIndex { get; set; } // 同一次展示中的点击序号, 仅点击事件有值.
         public long? ShowWaitMs { get; set; } // 业务请求到确认展示、拦截或展示前失败的毫秒数.
         public AdRejectReason? RejectReason { get; set; } // 请求未提交展示的原因.
         public int? ErrorCode { get; set; } // 平台返回的错误码.

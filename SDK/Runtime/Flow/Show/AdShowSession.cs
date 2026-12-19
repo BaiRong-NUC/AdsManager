@@ -74,6 +74,13 @@ namespace LSFramework.Ads.Flow.Show
             AdsLog.Info($"展示反馈, format={Format}, target={this._selected}, tier={this._actual}, id={AdUnitId}, placement={Placement}.");
         }
 
+        /// <summary>只在本次展示确认后、结束前记录点击. 重复点击分别计次, 关闭后不再接收.</summary>
+        public void OnAdClicked()
+        {
+            if (WasDisplayed && !IsFinished)
+                this._opportunity?.Click();
+        }
+
         /// <summary>锁定原会话的首笔有效收益, 仅在平台已确认展示时结算, 允许确认后迟到.</summary>
         /// <param name="usd">平台回报的单次美元收入.</param>
         /// <param name="network">胜出渠道.</param>
