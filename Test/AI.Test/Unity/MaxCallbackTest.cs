@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using LSFramework.Ads.Flow;
@@ -6,6 +7,7 @@ using LSFramework.Ads.Flow.Show;
 using LSFramework.Ads.Platform.Contracts;
 using LSFramework.Ads.Platform.Max;
 using LSFramework.Ads.Test.Simulated;
+using LSFramework.Ads.Tests.AI.Test.Scheduling;
 using LSFramework.Ads.Tests.AI.Test.Tracking;
 using LSFramework.Ads.Tests.Support;
 using LSFramework.Ads.Tracking;
@@ -110,6 +112,107 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
                 TestAssert.That(callbacks.IsEmpty && other.IsEmpty && MaxSdkCallbacks.OnSdkInitializedEvent == null &&
                     sink.Events.Count == count, "退出后仍保留 MAX 订阅或消费了迟到事件.");
             }
+        }
+
+        /// <summary>模拟 MAX 先隐藏后发奖, 同时核对无奖关闭、原展示时长和全屏互斥.</summary>
+        internal static void RewardAfterHidden()
+        {
+            foreach (var grant in new[] { true, false })
+            {
+                // 手动推进帧边界. 先交付实收, 验证原有的收益关联被消费后仍能核对奖励的素材和渠道.
+                var frame = new TaskCompletionSource<bool>();
+                var waits = 0;
+                using var platform = new MaxFullScreenPlatform(() =>
+                {
+                    waits++;
+                    return frame.Task;
+                });
+                using var clock = new ManualScheduler();
+                var sink = new RecordingAdEventSink();
+                using var flow = new AdFlow(new AdFlowConfig(rewardedIds: ["rv"]), platform, platform,
+                    platform.IsReady, scheduler: clock, tracker: new AdTracker(sink));
+                platform.Initialize(flow, flow.PreloadOnSdkReady);
+                var callbacks = MaxSdkCallbacks.Rewarded;
+                var info = new MaxSdkBase.AdInfo
+                {
+                    AdUnitIdentifier = "rv", Placement = "Revive", CreativeIdentifier = "current", NetworkName = "Test"
+                };
+                var results = new List<AdShowResult>();
+                callbacks.OnAdLoadedEvent("rv", info);
+                TestAssert.That(flow.TryShowRewarded("Revive", results.Add), "激励展示未提交.");
+                callbacks.OnAdDisplayedEvent("rv", info);
+                callbacks.OnAdRevenuePaidEvent("rv", info);
+                clock.AdvanceBy(TimeSpan.FromSeconds(3));
+
+                // 首次隐藏立即记录真实时长. 重复关闭、失败、点击和第二次请求都不能提前结束原会话.
+                callbacks.OnAdHiddenEvent("rv", info);
+                callbacks.OnAdHiddenEvent("rv", info);
+                callbacks.OnAdDisplayFailedEvent("rv", new MaxSdkBase.ErrorInfo(), info);
+                callbacks.OnAdClickedEvent("rv", info);
+                var blocked = new List<AdShowResult>();
+                TestAssert.That(!flow.TryShowRewarded("Busy", blocked.Add) && blocked.Single() == AdShowResult.Failed &&
+                    sink.Events.Last().Data.RejectReason == AdRejectReason.FullScreenBusy && waits == 1 && results.Count == 0,
+                    "等待补奖时重复排队、过早回调或释放了全屏权.");
+                var closed = sink.Events.Single(item => item.EventType == AdEventType.ShowClosed);
+                TestAssert.That(closed.Data.ShowDurationMs == 3000 && sink.Events.All(item => item.EventType != AdEventType.ShowClicked),
+                    "展示时长或点击越过了隐藏时刻.");
+
+                // 在下一帧结算前混入其他版位、单元、素材和渠道的旧奖励. 只有本次匹配的奖励允许锁定一次.
+                callbacks.OnAdReceivedRewardEvent("rv", default, new MaxSdkBase.AdInfo { Placement = "Other" });
+                callbacks.OnAdReceivedRewardEvent("other", default, info);
+                callbacks.OnAdReceivedRewardEvent("rv", default, new MaxSdkBase.AdInfo { CreativeIdentifier = "old" });
+                callbacks.OnAdReceivedRewardEvent("rv", default, new MaxSdkBase.AdInfo { NetworkName = "Other" });
+                if (grant)
+                {
+                    callbacks.OnAdReceivedRewardEvent("rv", default, info);
+                    callbacks.OnAdReceivedRewardEvent("rv", default, info);
+                }
+                TestAssert.That(results.Count == 0, "补奖期间提前交付结果.");
+
+                // 推进一帧后再投递过期奖励. 每场展示只产生一个结果、一次关闭和一次补货.
+                clock.AdvanceBy(TimeSpan.FromMilliseconds(17));
+                frame.SetResult(true);
+                callbacks.OnAdReceivedRewardEvent("rv", default, info);
+                callbacks.OnAdHiddenEvent("rv", info);
+                var rewards = sink.Events.Where(item => item.EventType == AdEventType.RewardReceived).ToArray();
+                TestAssert.That(results.Single() == (grant ? AdShowResult.Rewarded : AdShowResult.Dismissed) &&
+                    rewards.Length == (grant ? 1 : 0) && rewards.All(item => item.Data.ShowId == closed.Data.ShowId) &&
+                    sink.Events.Count(item => item.EventType == AdEventType.ShowClosed) == 1 &&
+                    sink.Events.Count(item => item.EventType == AdEventType.LoadRequested) == 2,
+                    $"隐藏后的奖励、关闭或补货归属错误, grant={grant}.");
+            }
+        }
+
+        /// <summary>等待任务异常时恢复游戏, 退出后到达的旧任务不能结算到新一轮.</summary>
+        internal static void RewardWaitLifecycle()
+        {
+            // 绑定真实适配器. 第一场等待失败, 第二场等待期间退出, 两场使用同一单元和版位.
+            var failedFrame = new TaskCompletionSource<bool>();
+            var exitFrame = new TaskCompletionSource<bool>();
+            var frames = new Queue<Task>([failedFrame.Task, exitFrame.Task]);
+            var platform = new MaxFullScreenPlatform(frames.Dequeue);
+            using var flow = new AdFlow(new AdFlowConfig(rewardedIds: ["rv"]), platform, platform, platform.IsReady);
+            platform.Initialize(flow, flow.PreloadOnSdkReady);
+            var callbacks = MaxSdkCallbacks.Rewarded;
+            var info = new MaxSdkBase.AdInfo { AdUnitIdentifier = "rv", Placement = "Booster" };
+            var results = new List<AdShowResult>();
+            callbacks.OnAdLoadedEvent("rv", info);
+            TestAssert.That(flow.TryShowRewarded("Booster", results.Add), "首场激励未提交.");
+            callbacks.OnAdDisplayedEvent("rv", info);
+            callbacks.OnAdHiddenEvent("rv", info);
+            failedFrame.SetException(new InvalidOperationException("模拟单帧调度异常."));
+            TestAssert.That(results.Single() == AdShowResult.Dismissed, "等待异常未按已确认的关闭结果收尾.");
+
+            // 恢复后可以重用原单元. 退出时解除静态订阅, 已捕获的委托和旧任务都不得再通知游戏.
+            callbacks.OnAdLoadedEvent("rv", info);
+            TestAssert.That(flow.TryShowRewarded("Booster", results.Add), "等待异常未释放展示权.");
+            callbacks.OnAdDisplayedEvent("rv", info);
+            callbacks.OnAdHiddenEvent("rv", info);
+            var delayed = callbacks.OnAdReceivedRewardEvent;
+            platform.Dispose();
+            delayed("rv", default, info);
+            exitFrame.SetResult(true);
+            TestAssert.That(results.Count == 1 && callbacks.IsEmpty, "退出后仍收到旧会话的奖励或关闭.");
         }
     }
 }

@@ -166,6 +166,10 @@ namespace LSFramework.Ads.Tests
             Run("双格式展示互斥与提示后失效", AdSdkHostTest.ShowAfterPreview);
             Run("宿主点击、关闭和收入归属", AdSdkHostTest.ShowEvents);
             Run("MAX 单格式订阅与单元隔离", MaxCallbackTest.SingleFormat);
+            // 激励结果在会话结束时只交付一次, 覆盖先隐藏后发奖、重复回调及退出时仍有等待任务.
+            Run("公开入口激励结算与重入", AdSdkHostTest.RewardedResults);
+            Run("MAX 隐藏后单帧补奖与提前关闭", MaxCallbackTest.RewardAfterHidden);
+            Run("MAX 激励等待异常与退出", MaxCallbackTest.RewardWaitLifecycle);
             Run("内置模型绑定与自定义覆盖", EcpmEntryTest.Binding);
             Run("公开入口双格式模型推理与重启", EcpmEntryTest.BothFormats);
             Run("公开入口内置模型待结算与迟到实收", EcpmEntryTest.PendingRevenue);

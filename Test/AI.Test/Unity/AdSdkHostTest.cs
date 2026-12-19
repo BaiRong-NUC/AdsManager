@@ -88,6 +88,44 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
                 Equals(game.Rows.Last().Data["reject_reason"], "NoInventory"), "提示后失效未重新复核或重复结束.");
         }
 
+        /// <summary>从公开入口区分无效请求、已获奖和主动关闭, 结果回调中可重新展示.</summary>
+        internal static void RewardedResults()
+        {
+            // 单次请求只有一份结果. 空版位、无库存分别立即失败.
+            using var game = new ProbeGame();
+            game.Config.RewardedIds = ["rv"];
+            game.Start();
+            var results = new List<AdShowResult>();
+            TestAssert.That(!AdsManager.TryShowRewarded(" ", results.Add) && !AdsManager.TryShowRewarded("Revive", results.Add) &&
+                results.SequenceEqual([AdShowResult.Failed, AdShowResult.Failed]), "无效请求或无货未返回失败.");
+
+            // 确认奖励后仍要等关闭. 关闭通知内复用同一单元并模拟游戏逻辑抛错, 原会话不得再次结束.
+            var flow = game.Flow;
+            flow.OnAdLoaded(AdFormat.REWARDED, "rv");
+            var restarted = false;
+            var first = game.Show(AdFormat.REWARDED, result =>
+            {
+                results.Add(result);
+                flow.OnAdLoaded(AdFormat.REWARDED, "rv");
+                restarted = AdsManager.TryShowRewarded("Revive", results.Add);
+                throw new InvalidOperationException("模拟游戏处理奖励后抛错.");
+            });
+            first.OnDisplayed();
+            first.OnRewardReceived();
+            TestAssert.That(results.Count == 2, "确认奖励时提前通知了游戏.");
+            first.OnAdClosed();
+            first.OnAdClosed();
+            first.OnRewardReceived();
+            TestAssert.That(restarted && results.Count == 3 && results.Last() == AdShowResult.Rewarded,
+                "结算未释放全屏权、重复发奖或阻止了重入展示.");
+
+            // 第二场主动关闭, 最终结果必须属于它自己的请求.
+            var second = game.Presenter.Requests.Last();
+            second.OnDisplayed();
+            second.OnAdClosed();
+            TestAssert.That(results.Count == 4 && results.Last() == AdShowResult.Dismissed, "第二场提前退出被误判为获奖或失败.");
+        }
+
         /// <summary>同一笔加载经过展示、点击、关闭和跨轮结算时保持原关联, 宿主异常不能打断广告流程.</summary>
         internal static void ShowEvents()
         {
