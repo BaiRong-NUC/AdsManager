@@ -152,7 +152,7 @@ flowchart TD
 | 发单 | `LoadRequested` → `LoadSucceeded` / `LoadFailed` | 复用请求不重复计数，等待中的请求还没有结果 |
 | 维护 | `LoadRetryScheduled`、`LoadRetryCancelled`、`InventoryExpired` | 安排重试不等于已经再次请求 |
 | [展示机会](../../SDK/Runtime/Tracking/AdShowOpportunity.cs) | `ShowRequested` → `ShowRejected` 或 `ShowSubmitted` | 提交时绑定已占用的实际单元与 `LoadId`，被拒时不伪造库存 |
-| 展示会话 | `ShowSucceeded`、`ShowClicked`、`ShowFailed`、`ShowClosed`、`RewardReceived` | 点击事件单独保留本次 `ClickIndex` 与自确认起的 `ShowDurationMs`，关闭计时独立 |
+| 展示会话 | `ShowSucceeded`、`ShowClicked`、`ShowFailed`、`ShowClosed`、`RewardReceived` | 点击事件单独保留 `ClickIndex` 与 `ShowDurationMs`。`ShowClosed` 计时截止在隐藏时刻，单帧内补报的 `RewardReceived` 可晚于关闭，同属原 `ShowId` |
 | 收益 | `RevenuePaid`、`RevenueUnmatched` | 未匹配的收益不能分给最近一次展示 |
 
 **对外映射**只看[数据组协议](../Analyzes/广告埋点对接.md)。内部保留多个 ID，不要求数据组接收全部内部字段。

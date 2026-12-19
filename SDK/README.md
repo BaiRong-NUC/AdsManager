@@ -1,4 +1,6 @@
-# AdsManager 1.0.0
+# AdsManager
+
+本文按当前源码说明游戏接口。激励单回调处于未发布状态，安装示例中的 `v1.0.0` 是此前的测试快照。[变更记录](CHANGELOG.md)
 
 ## 安装
 
@@ -60,7 +62,40 @@ AdsManager.UpdateGameContext(new AdShowContext { LevelId = "12", UnitId = "round
 AdsManager.TryShowInterstitial("GameWin");
 ```
 
-`Init` 返回成功表示已接受启动请求，库存还需等待 MAX 加载。激励使用 `RewardedIds` 和 `TryShowRewarded(placement, onReward, onClose)`，仅在 `onReward` 发奖。默认启用本地统计和梯度加载失败退档。
+`Init` 返回成功表示已接受启动请求，库存还需等待 MAX 加载。激励使用 `RewardedIds`，通过 `TryShowRewarded(placement, onResult)` 接收一次最终结果。默认启用本地统计和梯度加载失败退档。
+
+### 激励结果
+
+`AdShowResult` 位于 `LSFramework.Ads.Flow.Show`。以复活为例，游戏在请求前锁定按钮，在 `onResult` 中恢复操作并处理结果。以下业务方法由游戏提供。
+
+```csharp
+// 被拦截时回调可能同步到达, 因此先锁定按钮.
+SetReviveButtonEnabled(false);
+AdsManager.TryShowRewarded("Revive", result =>
+{
+    SetReviveButtonEnabled(true);
+    switch (result)
+    {
+        case AdShowResult.Rewarded:
+            RevivePlayer();
+            break;
+        case AdShowResult.Dismissed:
+            // 玩家提前关闭, 留在当前页面.
+            break;
+        case AdShowResult.Failed:
+            ShowAdNotReady();
+            break;
+    }
+}, rewardType: "revive");
+```
+
+| 结果 | 交付条件 |
+| --- | --- |
+| `Rewarded` | 收到本次展示的有效奖励，等展示结束后交付一次。奖励一经确认，后到的展示失败仍按已获奖处理 |
+| `Dismissed` | 已确认展示并正常关闭，等到下一帧仍未收到匹配的奖励 |
+| `Failed` | 未初始化、无效版位、格式停用、全屏忙、无库存，或未获奖时遇到展示失败、调用异常、未确认展示即关闭 |
+
+`TryShowRewarded` 的返回值仅表示平台 `Show` 是否正常返回。发奖和页面恢复统一由 `onResult` 处理。MAX 先隐藏时，SDK 在隐藏当帧记录关闭和时长，再保留原会话到下一帧接收补奖。等待期间插屏和激励共用的全屏权仍被占用。SDK 释放展示权后通知游戏，结果回调中可以发起下一次展示。
 
 ### 游戏与 SDK 的交接
 
@@ -70,12 +105,12 @@ AdsManager.TryShowInterstitial("GameWin");
 | 进入关卡调用 `UpdateGameContext` | 每次进入生成新的 `UnitId`，同一关卡可沿用 `LevelId` 和 `Flag`。离开传 `null` 清空。单次展示传 `context` 可覆盖本次对局 |
 | `IsInterstitialReady()` 或 `IsRewardedReady()` | 从主线程预览全屏权和实际库存，任一可用的梯度或 Base 都能返回 `true`。查询只读，允许重复调用 |
 | `TryPreloadInterstitial()` 或 `TryPreloadRewarded()` | 发出新请求时返回 `true`，命中库存或复用在途请求时返回 `false` |
-| 游戏按进度决定版位并调用 `TryShow` 系列方法 | 平台 Show 正常返回时为 `true`。请求被拒时也会交付 `onClose`，游戏在回调中恢复操作一次。奖励仅在 `onReward` 交付 |
+| 游戏按进度决定版位并调用 `TryShow` 系列方法 | 插屏通过 `onClose` 恢复操作。激励通过 `onResult` 区分获奖、提前关闭和失败，只有 `Rewarded` 才发奖 |
 | 切换前后台或退出 | 回到前台复核库存。失焦时 `FlushTracking()` 保存本地数据，退出时取消任务、解除平台绑定、关闭本地接收器。自定义 `Sink` 由游戏管理 |
 
 ### 展示提示与全屏互斥
 
-插屏和激励都通过 `AdsManager` 展示。激励展示期间，`IsInterstitialReady()` 返回 `false`，实际调用 `TryShowInterstitial` 会记录 `FullScreenBusy` 并通知本次 `onClose`。激励关闭或展示失败后，SDK 自动释放展示权。插屏展示期间对激励执行同样的检查。
+插屏和激励都通过 `AdsManager` 展示。激励展示和等待补奖期间，`IsInterstitialReady()` 返回 `false`，实际调用 `TryShowInterstitial` 会记录 `FullScreenBusy` 并通知本次 `onClose`。插屏展示期间请求激励会收到 `Failed`。
 
 1. 游戏根据关卡、购买状态和间隔确定一次有效的展示机会。用 `IsInterstitialReady()` 决定是否播放提示动画。启动中、格式停用、全屏忙或没有可用库存时返回 `false`。
 2. 有提示时在动画结束后提交，无提示时立即提交。每次业务机会调用一次 `TryShowInterstitial(placement, onClose)`，SDK 在提交时重新选库存。无库存会记录 `NoInventory`，只查询后直接跳过会漏记这次机会。
@@ -163,19 +198,19 @@ AdsManager.Init(config);
 | `ShowClosed` | 上述关联、`ShowDurationMs` | 已确认展示的首次正常关闭，时长可为 0 |
 | `RevenuePaid` | 上述关联、`RevenueId`、`RevenueUsd`、`Network`、`Precision` | 确认展示和首笔可归属的实收均到达，允许真实零值与关闭后到账 |
 
-`LoadId` 对应实际库存的 `ad_unique_id`。游戏可将点击和关闭映射到自己的 `ls_ad_click`、`ls_ad_hidden`，用 `RevenuePaid` 接渠道归因和业务收入累计。SDK 的 `ad_impression` 由七点位出口统一发送一次。`onClose` 负责恢复游戏，独立于授权和统计订阅。[事件字段与归属](../Docs/Analyzes/广告埋点对接.md#游戏侧展示订阅)
+`LoadId` 对应实际库存的 `ad_unique_id`。游戏可将点击和关闭映射到自己的 `ls_ad_click`、`ls_ad_hidden`，用 `RevenuePaid` 接渠道归因和业务收入累计。SDK 的 `ad_impression` 由七点位出口统一发送一次。插屏 `onClose` 和激励 `onResult` 独立于统计授权及订阅。[事件字段与归属](../Docs/Analyzes/广告埋点对接.md#游戏侧展示订阅)
 
 ### 七个自动上报点位
 
 展示提交、提交后失败及已归属收益分别保留本次展示的 `decision_id` 和库存来源的 `load_decision_id`。异步预测期间 Base 可以先加载或展示，按当时已知的来源填写关联键。换轮或退出后丢弃旧预测。展示机会还记录本轮是否首次选库存、实际复核结果和基准兜底原因。
 
-激励发奖和结束通知各自最多一次。实收取原会话首笔有效金额，含真实零元。早到金额等平台确认展示后结算，未确认就关闭或失败时清除。确认后即使已经换轮，迟到收入仍归原机会。[双格式公开入口验收](../Docs/Analyzes/插屏主动上探V1任务表.md#138-离线验收结果)
+激励最终结果与实收分别结算。实收取原会话首笔有效金额，含真实零元。早到金额等平台确认展示后结算，未确认就关闭或失败时清除。确认后即使已经换轮，迟到收入仍归原机会。[双格式公开入口验收](../Docs/Analyzes/插屏主动上探V1任务表.md#138-离线验收结果)
 
 `Tracking.LocalStatistics` 默认开启。SDK 在 `Application.persistentDataPath/AdsStatistics/` 下分别保存 `INTER.json` 和 `REWARDED.json`，本地统计存档首版为 `Version=1`。启动时按格式恢复，缺少有效存档的格式从空历史开始，收到新数据后写入首版结构。
 
 `AdsManager.Statistics.Read(AdFormat.INTER)` 和 `Read(AdFormat.REWARDED)` 分别返回对应格式的快照。`RecentShows` 按确认展示倒序返回最近三笔，`IsSettled` 区分待结算和已收零元。`RecentEcpm` 取最近十笔已结算价格。切换国家时继续使用同格式历史。
 
-激励展示时可直接传 `AdsManager.TryShowRewarded("Booster", onReward, onClose, rewardType: "magic")`。沿用当前对局，`rewardType` 仅覆盖本次展示的 `AdShowContext.RewardType`。插屏和未提供奖励类型的激励不发送 `reward_type`。`ad_platform` 固定为 `AppLovin`，格式读取 `ad_format`。
+激励展示时可直接传 `AdsManager.TryShowRewarded("Booster", onResult, rewardType: "magic")`。沿用当前对局，`rewardType` 仅覆盖本次展示的 `AdShowContext.RewardType`。插屏和未提供奖励类型的激励不发送 `reward_type`。`ad_platform` 固定为 `AppLovin`，格式读取 `ad_format`。
 
 `AdsManager.Init(config)` 默认自动绑定七个广告点位。每轮正式选档发送 `ls_ad_decision` 和 `ls_ad_snapshot`，真实加载发送 `ls_ad_request` 和 `ls_ad_load`，每次业务展示请求及其状态变化发送 `ls_ad_opportunity`。`ls_fail_display` 记录无库存或提交后失败。可归属的 MAX 收益只发送一次 `ad_impression`，沿用原展示的 `show_id` 和真实库存的 `ad_unique_id`。
 

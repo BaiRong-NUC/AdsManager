@@ -1,5 +1,10 @@
 # 更新记录
 
+## 未发布
+
+- `TryShowRewarded` 改用 `Action<AdShowResult> onResult`，调用方将原奖励逻辑放到 `Rewarded` 分支，分别处理 `Dismissed` 和 `Failed`。每次请求只交付一个结果。[激励结果](README.md#激励结果)
+- MAX 已确认展示的激励先隐藏时，等到下一帧接收原会话的奖励。隐藏时记录真实展示时长，结算后释放全屏权并通知游戏。
+
 ## 1.0.0
 
 ### 接入与平台

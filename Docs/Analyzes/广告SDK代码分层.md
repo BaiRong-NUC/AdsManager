@@ -20,7 +20,7 @@ flowchart TD
     Host -->|预加载、就绪预览、展示请求| Flow[Flow · 备货与展示]
     Flow -.库存预览与展示提交结果.-> Host
     Host -.就绪状态与提交结果.-> Game
-    Flow -.奖励与结束回调.-> Game
+    Flow -.插屏结束或激励最终结果.-> Game
     Host -->|按格式传入开关、单元表和价格分界| Config[AdFlowConfig / AdUnitConfig]
     Config -->|有效梯度与底价顺序确认| Decision[Decision · 选档]
     Host -->|初始化时选择预测入口| Bind{显式设置 Model？}
@@ -94,8 +94,8 @@ flowchart TD
 
 | 模块 | 输入 | 输出 |
 | --- | --- | --- |
-| [AdsManager](../../SDK/README.md#初始化与展示) | 游戏配置、对局、版位、生命周期 | 初始化、库存预览、预加载与展示请求，向游戏转交奖励和结束通知 |
-| [Flow](../Layers/Flow.md) | 版位、选档结果、库存估值与平台回调 | 备货请求、按价值选库存、展示会话、奖励与结束通知 |
+| [AdsManager](../../SDK/README.md#初始化与展示) | 游戏配置、对局、版位、生命周期 | 初始化、库存预览、预加载与展示请求，提供 Unity 单帧等待并向游戏转交结果 |
+| [Flow](../Layers/Flow.md) | 版位、选档结果、库存估值与平台回调 | 备货请求、按价值选库存、展示会话、插屏结束或激励最终结果 |
 | [Decision](../Layers/Decision.md) | 19 项特征、价格分界、单元表 | 参考价、原始目标、唯一后备档和当前单元 ID |
 | [Inventory](../Layers/Inventory.md) | 备货需求、就绪查询、加载结果 | 按格式串行发单与计次、跨轮复用库存、失败通知、维护任务 |
 | [Tracking](../Layers/Tracking.md) | 决策、加载、展示和收益 | 带关联 ID 的事件，分发给已配置的接收器 |
@@ -153,6 +153,8 @@ sequenceDiagram
 插屏和激励共用一个 `AdShowFlow`。`IsInterstitialReady()` 和 `IsRewardedReady()` 只预览现有库存，`TryShow` 记录机会并复核全屏状态和库存。MAX 适配器只订阅已启用的格式，在解析响应前核对已登记的单元。[展示提示与全屏互斥](../../SDK/README.md#展示提示与全屏互斥)
 
 `IAdLoader.Load` 统一接收格式、单元和 `LoadId`，库存根据平台的 `ReturnsLoadId` 校验成功与失败回调。[平台时序](../Layers/Platform.md#平台接口)
+
+MAX 激励先隐藏时，适配器通过 `AdsManager` 提供的 `Awaitable.NextFrameAsync()` 等待一帧。`AdShowSession` 在隐藏时记录 `ShowClosed`，在结算时根据首次有效奖励及关闭原因返回 `Rewarded`、`Dismissed` 或 `Failed`。游戏只处理一次 `onResult`。[激励结果](../../SDK/README.md#激励结果)
 
 MAX 适配器按会话匹配收入，`AdShowSession` 只接收首笔有效回调，`AdShowOpportunity` 等展示确认与金额都到达后分发一次 `RevenuePaid`。未确认即关闭或失败时，平台释放待匹配记录，统计清理该 `ShowId`。已确认的迟到收入沿用原对局和库存。[展示时序](../Layers/Flow.md#展示顺序)
 

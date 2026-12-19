@@ -11,14 +11,15 @@
 | 确认展示 | 原会话确认展示，记录可用的素材和渠道线索 | `Show` 正常返回不能代替本回调 |
 | 点击 | 对应会话的 `OnAdClicked()` | 仅在确认展示后到首次结束前有效，多次点击逐次编号 |
 | 展示失败 | 取回原会话，传递错误码、错误说明、渠道和估值 | 使用失败回调当时可见的信息 |
-| 奖励、关闭 | 转交匹配的激励或插屏会话 | 关闭不代替奖励，解绑后才通知游戏 |
+| 奖励 | 校验单元、版位及双方可用的素材和渠道，原激励会话锁定首次有效奖励 | 已收到收益的会话仍保留展示时的素材与渠道 |
+| 隐藏 | 插屏直接关闭。已展示且未获奖的激励先记录关闭，等下一帧结算 | 只接受原会话的补奖，重复隐藏不会延长等待 |
 | 收益 | 美元金额、渠道、精度 | 匹配原会话或转入未归属收益，不得重复确认 |
 
 ## 平台接口
 
 [Git 安装](../../SDK/README.md#安装)通过 UPM 清单解析依赖，已有 `Assets` 插件的项目直接引用 `Runtime`。离线 ZIP 内置 MAX 和 Firebase Analytics。`AdsManager.asmdef` 引用 `MaxSdk.Scripts`，默认上报使用 `Firebase.Analytics.dll`。MAX 已初始化时，`IsInitialized()` 通过后直接启动备货。`AdFlow.HandlesFormat` 决定初始化和退出时要绑定、解绑的 MAX 事件。`AdFlow.OwnsUnit` 核对本次运行已登记的格式与单元，`AdInfo.AdUnitIdentifier` 有值时还须与回调单元一致。
 
-插屏和激励由 `AdShowFlow` 统一管理。选库存或展示期间，重复展示请求记录 `FullScreenBusy`。关闭和失败均由原会话释放展示权。[展示顺序](Flow.md#展示顺序)
+插屏和激励由 `AdShowFlow` 统一管理。选库存、展示或等待补奖期间，重复展示请求记录 `FullScreenBusy`。MAX 使用 Unity 的 `Awaitable.NextFrameAsync()` 等待下一帧，调度异常时按原会话已有的奖励状态结束。退出后清除会话绑定，延迟任务核对原实例后才可执行。释放展示权后交付游戏结果。[展示顺序](Flow.md#展示顺序)
 
 [IAdLoader](../../SDK/Runtime/Platform/Contracts/IAdLoader.cs) 统一使用 `Load(format, adUnitId, loadId)`。每笔真实请求取得独立标识。`ReturnsLoadId` 描述平台回调能力，成功和失败使用同一校验规则。`IAdPresenter` 接收已绑定的 `AdShowSession`。`OnAdDisplayFailed` 接收可空错误码、说明和平台信息。
 

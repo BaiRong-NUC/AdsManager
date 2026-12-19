@@ -67,17 +67,22 @@ flowchart TD
     Base & PreferBase & PreferTier --> Reserve{取得一份库存？}
     Reserve -->|否| Reject
     Reserve -->|是| Show[绑定展示决策与实际库存来源并调用一次 Show]
-    Show -->|激励奖励| Reward[沿用原版位和奖励用途发奖一次]
+    Show -->|激励奖励| Reward[锁定首次有效奖励]
     Show -->|首笔有效收益| Amount[保留原始金额和到账时间]
     Show -->|确认展示| Display[记录展示序号]
     Display -->|结束前每次点击| Click[绑定实际 LoadId、点击序号和展示时长]
     Amount & Display -->|两项到齐| Income[按原展示及库存计收一次]
-    Show -->|正常关闭| Close[释放占用并推进决策]
+    Show -->|正常关闭| Hidden{MAX 激励已展示且未收到奖励？}
+    Hidden -->|是| Wait[记录关闭和时长，保留全屏权至下一帧]
+    Wait -->|收到匹配奖励| Reward
+    Wait -->|下一帧| Close[释放占用并推进决策]
+    Hidden -->|否| Close
     Show -->|展示失败或调用异常| Fail[释放占用，常规补货或结束上探]
     Close & Fail -->|未确认展示| Drop[清除暂存金额与待匹配记录]
-    Close --> End[通知游戏结束]
-    Fail --> End
-    Reject --> End
+    Reward -.奖励状态.-> Result[按奖励与结束原因结算]
+    Close & Fail & Reject --> Result
+    Result -->|插屏| End[调用 onClose]
+    Result -->|激励| Notify[通过 onResult 交付一次 Rewarded、Dismissed 或 Failed]
 ```
 
 ## 会话边界
@@ -87,11 +92,12 @@ flowchart TD
 | 申请展示 | 冻结本次 `AdShowContext`，防止重入，再由 [Inventory](Inventory.md) 复核就绪状态。无库存记录 `is_ready=0`，取得库存则绑定真实 `LoadId` 供失败或迟到收益使用 |
 | 调用平台 | 先固定 `ShowId`、当前目标和实际库存来源，再调用 `Show`。同步回调也能找到原会话 |
 | 确认展示 | `ShowSubmitted` 表示即将调用平台，`ShowSucceeded` 记录平台确认展示 |
-| 点击 | 自首次 `ShowSucceeded` 起，到本次会话首次结束为止，按收到的点击回调分别生成 `ShowClicked` |
-| 奖励与关闭 | 激励会话结束前收到首次有效奖励时发奖一次。首次结束单独通知游戏一次 |
+| 点击 | 自首次 `ShowSucceeded` 起，到首次隐藏或展示失败为止，按收到的点击回调分别生成 `ShowClicked` |
+| 奖励与关闭 | 激励收到首次有效奖励时锁定 `Rewarded`，结束后交付。MAX 激励已展示且先隐藏时，允许下一帧结算前补奖，仍无奖励则交付 `Dismissed` |
+| 激励失败 | 请求被拦截、未确认展示就关闭、展示失败或调用异常时交付 `Failed`。此前已有有效奖励时优先兑现 `Rewarded` |
 | 展示失败 | 同一机会只提交一次。常规轮恢复当前需求，跨轮库存失败时按新目标补货。上探轮结束并恢复常规需求 |
 | 收益 | 首笔有效收入先到时暂存，确认展示后结算。已确认后关闭或失败仍保留迟到收益入口。无法定位原会话时单列 `RevenueUnmatched` |
 
-`AdPreloadFlow` 按已采用的决策 ID 判断首次进入选库存的请求。无库存也算首次，启动中、格式停用和全屏忙在这一步之前结束。`AdReservation` 把已有复核结果交给 `AdShowOpportunity`，未检查的单元保留未知。`Finish` 只接受第一个终态，先释放库存和全屏展示权，再通知游戏。这样游戏在 `onClose` 内发起新请求时，原会话的重复回调不会释放新会话。
+`AdPreloadFlow` 按已采用的决策 ID 判断首次进入选库存的请求。无库存也算首次，启动中、格式停用和全屏忙在这一步之前结束。`AdReservation` 把已有复核结果交给 `AdShowOpportunity`，未检查的单元保留未知。`Finish` 只结算一次，先释放库存和全屏展示权，再通知游戏。游戏可以在插屏 `onClose` 或激励 `onResult` 内发起新请求，原会话的重复回调不会释放新会话。
 
 **排查入口**：被拦截查 `ShowRejected` 的原因；已调用平台后失败查 `ShowFailed`。两者不能都计入平台展示失败率。数据组的事件映射见[埋点协议](../Analyzes/广告埋点对接.md)。
