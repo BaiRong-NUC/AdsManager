@@ -15,33 +15,8 @@ namespace LSFramework.Ads.Flow.Show
         private readonly AdLifecycleEvents _events; // 两种格式共享的机会采集入口.
         private AdShowSession _currentShow; // 用于判断全屏展示权的最近一次会话.
         private bool _isReserving; // 平台查询可能同步重入, 选库存期间也要保护全屏权.
-        private ExternalFullScreen _external; // 仍由游戏管理的全屏广告持有的本次占用凭据.
 
-        public bool IsFullScreenBusy => this._isReserving || this._external != null || this._currentShow?.IsFinished == false;
-
-        /// <summary>用独立凭据释放游戏侧展示权, 迟到的重复关闭不能释放下一次展示.</summary>
-        private sealed class ExternalFullScreen : IDisposable
-        {
-            private AdShowFlow _owner; // 首次释放后解除对当前运行周期的引用.
-
-            /// <summary>绑定本次申请所属的展示流程.</summary>
-            /// <param name="owner">通过全屏互斥检查的流程.</param>
-            internal ExternalFullScreen(AdShowFlow owner)
-            {
-                this._owner = owner;
-            }
-
-            /// <summary>游戏在关闭、失败或放弃展示时从主线程释放, 重复释放无副作用.</summary>
-            public void Dispose()
-            {
-                if (this._owner == null)
-                    return;
-
-                // 凭据只关联创建它的流程, 退出后到达的关闭回调不会影响新流程.
-                this._owner._external = null;
-                this._owner = null;
-            }
-        }
+        public bool IsFullScreenBusy => this._isReserving || this._currentShow?.IsFinished == false;
 
         /// <summary>将全屏展示流程连接到平台适配器.</summary>
         /// <param name="presenter">负责调用 SDK 并转交本次展示回调的平台适配器.</param>
@@ -56,17 +31,6 @@ namespace LSFramework.Ads.Flow.Show
         internal AdShowFlow(IAdPresenter presenter, AdLifecycleEvents events) : this(presenter)
         {
             this._events = events;
-        }
-
-        /// <summary>让游戏自行展示的广告参与同一把全屏锁, 不接管它的库存和埋点.</summary>
-        /// <returns>成功时由本次调用方保管并释放的凭据, 忙时为空.</returns>
-        internal IDisposable AcquireExternalFullScreen()
-        {
-            if (IsFullScreenBusy)
-                return null;
-
-            this._external = new ExternalFullScreen(this);
-            return this._external;
         }
 
         /// <summary>在游戏准备转场时检查全屏权和库存. 查询完成后立即允许正式展示重新选择.</summary>

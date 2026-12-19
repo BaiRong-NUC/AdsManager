@@ -142,15 +142,6 @@ namespace LSFramework.Ads
         /// <returns>全屏空闲且激励的基准或梯度经平台确认可用时为真.</returns>
         public static bool IsRewardedReady() => _flow?.IsReady(AdFormat.REWARDED) == true;
 
-        /// <summary>游戏自行展示全屏广告前在主线程申请占用, 与 SDK 插屏和激励互斥.</summary>
-        /// <param name="lease">成功时由游戏在关闭、失败或放弃展示时调用 Dispose 的凭据. 失败时为空.</param>
-        /// <returns>已初始化且本次取得全屏权时为真.</returns>
-        public static bool TryAcquireExternalFullScreen(out IDisposable lease)
-        {
-            lease = _flow?.AcquireExternalFullScreen();
-            return lease != null;
-        }
-
         /// <summary>进入关卡时尝试预加载激励, 已在途或就绪时复用原库存.</summary>
         /// <returns>此次实际发出新加载请求时为 true.</returns>
         public static bool TryPreloadRewarded()
@@ -225,15 +216,7 @@ namespace LSFramework.Ads
         private static bool EndUnavailableRequest(string placement, Action onClose)
         {
             AdsLog.Warn($"全屏展示未开始, initialized={_flow != null}, placement={placement}.");
-            try
-            {
-                onClose?.Invoke();
-            }
-            catch (Exception exception)
-            {
-                AdsLog.Error($"游戏关闭回调异常, placement={placement}. {exception}");
-            }
-
+            AdShowSession.NotifyClosed(onClose, placement);
             return false;
         }
 

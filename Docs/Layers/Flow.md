@@ -56,11 +56,7 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    External[游戏自管全屏广告] -->|申请占用| Lock[AdShowFlow · 全屏展示权]
-    Lock -.本次凭据或拒绝.-> External
-    External -->|终态释放本次凭据| Lock
-    Lock -->|占用状态| Check
-    Request[业务请求展示] --> Check{格式启用且全屏空闲？}
+    Request[游戏请求插屏或激励] --> Check{格式启用且全屏空闲？}
     Check -->|否| Reject[拒绝本次请求]
     Check -->|是| First[正式决策首次机会标记]
     First --> Ready{梯度已就绪？}

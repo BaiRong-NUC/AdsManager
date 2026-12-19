@@ -88,10 +88,6 @@ namespace LSFramework.Ads.Flow
         /// <returns>该格式有可用库存且全屏空闲时为真.</returns>
         internal bool IsReady(AdFormat format) => !this._disposed && this._showFlow.IsReady(PreloadFor(format));
 
-        /// <summary>让尚未迁移的游戏广告参与跨格式互斥.</summary>
-        /// <returns>流程可接受本次外部占用时返回释放凭据, 否则为空.</returns>
-        internal IDisposable AcquireExternalFullScreen() => this._disposed ? null : this._showFlow.AcquireExternalFullScreen();
-
         /// <summary>按已冻结的单元配置定位备货流程, 未配置的格式不参与平台订阅.</summary>
         /// <param name="format">待查询的广告格式.</param>
         /// <returns>此格式实际创建的备货流程, 停用或不支持时为空.</returns>
@@ -121,7 +117,7 @@ namespace LSFramework.Ads.Flow
         /// <returns>存在对应的备货流程时为真.</returns>
         internal bool HandlesFormat(AdFormat format) => PreloadFor(format) != null;
 
-        /// <summary>按格式与单元隔离游戏的其他 MAX 回调, 收益迟到时库存仍有登记.</summary>
+        /// <summary>核对本次运行已登记的格式和单元, 关闭后仍可匹配迟到的收益.</summary>
         /// <param name="format">MAX 事件所属格式.</param>
         /// <param name="id">平台回传的单元标识.</param>
         /// <returns>当前运行周期实际登记过该单元且流程仍有效时为真.</returns>

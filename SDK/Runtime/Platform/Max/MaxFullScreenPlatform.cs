@@ -40,7 +40,7 @@ namespace LSFramework.Ads.Platform.Max
             this._onReady = onReady;
             MaxSdkCallbacks.OnSdkInitializedEvent += OnInitialized;
 
-            // 宿主可以只迁移一种格式. 避免订阅仍由游戏负责的加载、发奖和收益回调.
+            // 只绑定已配置单元的格式, 退出时按同一配置解除订阅.
             if (flow.HandlesFormat(AdFormat.REWARDED))
             {
                 MaxSdkCallbacks.Rewarded.OnAdDisplayedEvent += OnRewardedDisplayed;
@@ -246,7 +246,7 @@ namespace LSFramework.Ads.Platform.Max
         /// <param name="info">收入, 渠道, 素材和版位信息.</param>
         private void RecordRevenue(AdFormat format, string id, MaxSdkBase.AdInfo info)
         {
-            // 同格式下游戏可能还持有其他单元. 外部收入不能进入本 SDK 的未归属收入或消耗等待记录.
+            // 收益可能晚于关闭, 先核对本次运行登记的单元, 再匹配待结算记录.
             if (!OwnsCallback(format, id, info))
                 return;
 
@@ -434,10 +434,7 @@ namespace LSFramework.Ads.Platform.Max
         /// <param name="info">用于核对展示版位的广告信息.</param>
         private void ReportDisplayFailure(AdFormat format, string id, MaxSdkBase.ErrorInfo error, MaxSdkBase.AdInfo info)
         {
-            // 外部失败由对应管理器处理. 本 SDK 的重复回调保留诊断, 但不能清理其他会话.
-            if (!OwnsCallback(format, id, info))
-                return;
-
+            // 与正常关闭共用一次会话匹配, 重复或迟到的失败不能结束其他展示.
             var session = TakeSession(format, id, info);
             if (session == null)
             {

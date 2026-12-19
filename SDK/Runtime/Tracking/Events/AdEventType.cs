@@ -15,12 +15,12 @@ namespace LSFramework.Ads.Tracking.Events
         ShowRejected, // 提交平台前请求被拦截.
         ShowSubmitted, // 即将调用平台展示接口.
         ShowSucceeded, // 平台确认实际展示.
+        ShowClicked, // 确认展示后收到一次点击, 同次展示从 1 开始计数.
         ShowFailed, // 平台展示失败或调用抛错.
         ShowClosed, // 平台报告正常关闭.
         RewardReceived, // 收到首次有效奖励.
         RevenuePaid, // 收到可归属到展示的收益.
-        RevenueUnmatched, // 收到无法可靠归属的收益.
-        ShowClicked // 确认展示后收到一次点击, 序号从本次展示的 1 开始.
+        RevenueUnmatched // 收到无法可靠归属的收益.
     }
 
     /// <summary>发起真实加载请求的原因.</summary>

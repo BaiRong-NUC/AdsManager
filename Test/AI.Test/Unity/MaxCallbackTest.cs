@@ -11,15 +11,15 @@ using LSFramework.Ads.Tracking.Events;
 
 namespace LSFramework.Ads.Tests.AI.Test.Unity
 {
-    /// <summary>用内存 MAX 静态回调检验实际发布的适配器, 覆盖只接管一种格式时的游戏共存场景.</summary>
+    /// <summary>用内存 MAX 静态回调检验 SDK 的格式订阅与会话归属.</summary>
     internal static class MaxCallbackTest
     {
-        /// <summary>逐个启用插屏和激励, 核对跨管理器分流、原会话绑定及退出解绑.</summary>
+        /// <summary>逐个启用插屏和激励, 核对单元匹配、原会话绑定及退出解绑.</summary>
         internal static void SingleFormat()
         {
             foreach (var format in new[] { AdFormat.INTER, AdFormat.REWARDED })
             {
-                // 从已初始化的 MAX 启动. 每次只配置一种格式, 另一种交给旧管理器.
+                // 从已初始化的 MAX 启动. 每次只配置一种格式, 另一种应当没有任何订阅.
                 var interstitial = format == AdFormat.INTER;
                 var unit = interstitial ? "sdk-inter" : "sdk-reward";
                 var config = interstitial ? new AdFlowConfig(interstitialIds: [unit]) : new AdFlowConfig(rewardedIds: [unit]);
@@ -32,7 +32,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
                 TestAssert.That(other.IsEmpty && !callbacks.IsEmpty && MaxSdk.LoadedUnit == unit,
                     "停用格式被绑定或已初始化的 MAX 未触发首轮加载.");
 
-                // 宿主其他单元与当前单元同格式. 误投的加载、失败和收益都必须在读取平台详情前过滤.
+                // 回放同一格式下单元标识不匹配的加载、失败和收益, 验证库存和收入归属.
                 var channelError = new MaxSdkBase.ErrorInfo
                 {
                     Code = MaxSdkBase.ErrorCode.InvalidAdUnitId,

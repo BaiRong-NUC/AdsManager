@@ -8,13 +8,13 @@ using LSFramework.Ads.Tracking.Events;
 
 namespace LSFramework.Ads.Tests.AI.Test.Unity
 {
-    /// <summary>从公开入口复现游戏展示提示、混用旧管理器和独立收益归因的调用顺序.</summary>
+    /// <summary>通过游戏公开入口验证展示提示、双格式互斥和收益归属.</summary>
     internal static class AdSdkHostTest
     {
         /// <summary>只有实际提交才消耗首次机会, 重复查询、暂时失效和平台异常均不能触发补货.</summary>
         internal static void Readiness()
         {
-            // 双格式各自备货. 平台查询可以同步重入, 重入的查询和外部全屏申请都须被拦住.
+            // 双格式各自备货. 库存未就绪前, 两个预览入口均返回 false.
             using var game = new ProbeGame();
             game.ConfigureBothFormats();
             game.Config.Model = _ => Task.FromResult<double?>(6);
@@ -24,16 +24,19 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
             game.Start();
             TestAssert.That(!AdsManager.IsInterstitialReady() && !AdsManager.IsRewardedReady(), "加载中被误判为就绪.");
 
-            // 先只交付梯度, 平台一次否认后恢复. 若预览错误释放了库存, 恢复后将无法再次查询成功.
+            // 插屏只交付梯度, 激励交付基准. 若预览错误释放了库存, 平台恢复后将无法再次查询成功.
             game.Flow.OnAdLoaded(AdFormat.INTER, units[1]);
+            game.Flow.OnAdLoaded(AdFormat.REWARDED, game.Units(AdFormat.REWARDED)[0]);
             game.IsReady = (_, _) => false;
             var rowCount = game.Rows.Count;
             var requestCount = game.Loader.Requests.Count;
             TestAssert.That(!AdsManager.IsInterstitialReady(), "平台明确否认时提示了广告.");
             game.Clock.AdvanceBy(TimeSpan.Zero);
-            game.IsReady = (_, _) =>
+            // 插屏查询中再次预览有货的激励, 只有重入保护生效时才会返回 false.
+            game.IsReady = (format, _) =>
             {
-                reentered |= AdsManager.IsRewardedReady() || AdsManager.TryAcquireExternalFullScreen(out _);
+                if (format == AdFormat.INTER)
+                    reentered |= AdsManager.IsRewardedReady();
                 return true;
             };
             TestAssert.That(AdsManager.IsInterstitialReady() && AdsManager.IsInterstitialReady() &&
@@ -43,13 +46,12 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
             game.IsReady = (_, id) => id == units[1] ? throw new InvalidOperationException("模拟梯度就绪查询异常.") : true;
             TestAssert.That(!AdsManager.IsInterstitialReady(), "查询异常且 Base 在途时误判就绪.");
             game.Flow.OnAdLoaded(AdFormat.INTER, units[0]);
-            game.Flow.OnAdLoaded(AdFormat.REWARDED, game.Units(AdFormat.REWARDED)[0]);
             TestAssert.That(AdsManager.IsInterstitialReady() && AdsManager.IsRewardedReady() && !reentered,
                 "基准兜底、激励预览或同步重入保护异常.");
             var show = game.Show(AdFormat.INTER);
             var submitted = game.Rows.Last(row => row.Name == "ls_ad_opportunity").Data;
             TestAssert.That(show.AdUnitId == units[0] && Equals(submitted["is_first_opportunity"], 1L) &&
-                !AdsManager.IsRewardedReady() && !AdsManager.TryAcquireExternalFullScreen(out _), "公开预览抢占了首次机会或允许跨格式重叠.");
+                !AdsManager.IsRewardedReady(), "公开预览抢占了首次机会或允许跨格式重叠.");
 
             // 关闭后释放全屏权, 未消费的梯度和激励库存还可以继续使用.
             game.IsReady = (_, _) => true;
@@ -58,34 +60,31 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
             TestAssert.That(AdsManager.IsRewardedReady() && AdsManager.IsInterstitialReady(), "上轮保留的库存无法预览.");
         }
 
-        /// <summary>模拟只接管插屏, 游戏激励关闭后重复回调以及插屏在提示期间失效.</summary>
-        internal static void ExternalFullScreen()
+        /// <summary>激励展示期间拦截插屏, 关闭后允许提示, 真正提交时再次核对库存.</summary>
+        internal static void ShowAfterPreview()
         {
-            // 游戏进入时仅配置插屏. 外部激励自行取还全屏权, 未启用的 SDK 激励不能就绪.
+            // 同一次初始化启用两种格式, 让两个入口都持有可展示的基准库存.
             using var game = new ProbeGame();
             game.Config.InterstitialIds = ["base"];
-            TestAssert.That(!AdsManager.TryAcquireExternalFullScreen(out _), "初始化前允许了外部全屏占用.");
+            game.Config.RewardedIds = ["reward"];
             game.Start();
             game.Flow.OnAdLoaded(AdFormat.INTER, "base");
-            TestAssert.That(AdsManager.IsInterstitialReady() && !AdsManager.IsRewardedReady(), "单格式预览错误.");
+            game.Flow.OnAdLoaded(AdFormat.REWARDED, "reward");
+            TestAssert.That(AdsManager.IsInterstitialReady() && AdsManager.IsRewardedReady(), "双格式基准预览错误.");
 
-            // 旧广告展示期间真实请求应记为全屏忙. 首次释放后立即开始第二条, 旧回调不得解除新占用.
+            // 激励先展示. 插屏预览和正式请求都应被拦住, 仅正式请求记录一次全屏忙并结束.
+            var rewarded = game.Show(AdFormat.REWARDED);
+            rewarded.OnDisplayed();
             var closed = 0;
-            TestAssert.That(AdsManager.TryAcquireExternalFullScreen(out var first), "首次外部占用失败.");
-            TestAssert.That(!AdsManager.IsInterstitialReady() && !AdsManager.TryAcquireExternalFullScreen(out _) &&
-                !AdsManager.TryShowInterstitial("GameWin", () => closed++) && closed == 1 &&
-                Equals(game.Rows.Last().Data["reject_reason"], "FullScreenBusy"), "旧激励未与新插屏互斥.");
-            first.Dispose();
-            TestAssert.That(AdsManager.TryAcquireExternalFullScreen(out var second), "归还后未恢复全屏权.");
-            first.Dispose();
-            TestAssert.That(!AdsManager.IsInterstitialReady(), "旧关闭回调释放了新的外部占用.");
-            second.Dispose();
+            TestAssert.That(!AdsManager.IsInterstitialReady() && !AdsManager.TryShowInterstitial("GameWin", () => closed++) &&
+                closed == 1 && Equals(game.Rows.Last().Data["reject_reason"], "FullScreenBusy"), "激励展示期间未拦截插屏.");
 
-            // 游戏已开始转场, 到真正提交时平台报告过期. 此次有且仅有一次无库存机会和结束通知.
-            TestAssert.That(AdsManager.IsInterstitialReady(), "外部广告结束后未恢复预览.");
+            // 激励关闭后允许插屏提示. 提示期间平台库存失效, 再次提交须结束请求且不能调用平台展示.
+            rewarded.OnAdClosed();
+            TestAssert.That(AdsManager.IsInterstitialReady(), "激励关闭后未恢复插屏预览.");
             game.IsReady = (_, _) => false;
             TestAssert.That(!AdsManager.TryShowInterstitial("GameWin", () => closed++) && closed == 2 &&
-                game.Presenter.Requests.Count == 0 && game.Rows.Count(row => row.Name == "ls_fail_display") == 1 &&
+                game.Presenter.Requests.Count == 1 && game.Rows.Count(row => row.Name == "ls_fail_display") == 1 &&
                 Equals(game.Rows.Last().Data["reject_reason"], "NoInventory"), "提示后失效未重新复核或重复结束.");
         }
 
