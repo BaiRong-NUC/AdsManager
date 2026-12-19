@@ -16,7 +16,7 @@
 
 ## 平台接口
 
-[完整 SDK 包](../../SDK/README.md#完整-sdk-包)内置 MAX 和 Firebase Analytics。`AdsManager.asmdef` 引用 `MaxSdk.Scripts`，默认上报使用 `Firebase.Analytics.dll`。MAX 已初始化时，`IsInitialized()` 通过后直接启动备货。`AdFlow.HandlesFormat` 决定初始化和退出时要绑定、解绑的 MAX 事件。`AdFlow.OwnsUnit` 核对本次运行已登记的格式与单元，`AdInfo.AdUnitIdentifier` 有值时还须与回调单元一致。
+[Git 安装](../../SDK/README.md#安装)通过 UPM 清单解析依赖，已有 `Assets` 插件的项目直接引用 `Runtime`。离线 ZIP 内置 MAX 和 Firebase Analytics。`AdsManager.asmdef` 引用 `MaxSdk.Scripts`，默认上报使用 `Firebase.Analytics.dll`。MAX 已初始化时，`IsInitialized()` 通过后直接启动备货。`AdFlow.HandlesFormat` 决定初始化和退出时要绑定、解绑的 MAX 事件。`AdFlow.OwnsUnit` 核对本次运行已登记的格式与单元，`AdInfo.AdUnitIdentifier` 有值时还须与回调单元一致。
 
 插屏和激励由 `AdShowFlow` 统一管理。选库存或展示期间，重复展示请求记录 `FullScreenBusy`。关闭和失败均由原会话释放展示权。[展示顺序](Flow.md#展示顺序)
 

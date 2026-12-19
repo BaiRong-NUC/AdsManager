@@ -1,10 +1,11 @@
 # 更新记录
 
-## 1.0.0（未发布）
+## 1.0.0
 
 ### 接入与平台
 
-- 完整 SDK 内置 MAX 9.7.1、Firebase Analytics 和 Firebase App 13.4.0、EDM4U 1.2.190。MAX 按启用格式订阅，已登记的同格式单元才接收平台回调。[完整 SDK 包](README.md#完整-sdk-包)
+- Git 版通过 `upm` 分支和 `v1.0.0` 标签安装。新项目按需下载 MAX 9.7.1、Firebase Analytics 和 Firebase App 13.4.0、EDM4U 1.2.190，已有 `Assets` 插件时使用 `?path=/Runtime`。离线 ZIP 内置四个依赖。[安装方式](README.md#安装)
+- MAX 按启用格式订阅，已登记的同格式单元才接收平台回调。
 - `IsInterstitialReady()` 和 `IsRewardedReady()` 只读预览库存，正式提交时复核全屏状态和实际库存。
 - 在 Unity 主线程调用 `AdsManager.Init(config)`，用 `UpdateGameContext` 提供关卡与对局信息。插屏与激励共用全屏展示权，激励只在首次有效奖励回调时发奖。[接入示例](README.md#初始化与展示)
 - MAX 按格式、单元和在途状态核验加载回调，`InvalidAdUnitId` 会在本次运行禁用无效单元。

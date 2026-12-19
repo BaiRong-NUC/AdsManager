@@ -8,7 +8,7 @@ Unity 全屏广告管理器。激励和插屏分别备货，共用全屏展示�
 
 | 问题 | 当前行为 | 说明 |
 | --- | --- | --- |
-| 如何安装？ | 将完整 SDK ZIP 解压到 Unity 项目根目录。包内含 MAX 9.7.1、Firebase Analytics 13.4.0 和相关依赖 | [Unity 包](SDK/README.md#安装) |
+| 如何安装？ | Ant 等已有 `Assets` 插件的项目通过 `?path=/Runtime#v1.0.0` 引入。新项目先下载官方依赖，再用 `#v1.0.0` 引入 | [Git 地址及安装步骤](SDK/README.md#安装) |
 | 如何安排展示提示？ | 用 `IsInterstitialReady()`、`IsRewardedReady()` 预览库存。提交展示时 SDK 重新复核库存，并统一处理插屏与激励互斥 | [展示提示与全屏互斥](SDK/README.md#展示提示与全屏互斥) |
 | 配很多个 ID 会全部加载吗？ | 每轮最多请求两个梯度，首档明确加载失败后才发第二档。跨轮等待上一笔终态，成功就复用 | [Flow](Docs/Layers/Flow.md) |
 | 如何选档？ | 先按预测价冻结常规档 N。常规走 N → 相邻低一档 → Base。实收连跌且满足条件时上探 H → N → Base | [Decision](Docs/Layers/Decision.md) |
@@ -18,9 +18,31 @@ Unity 全屏广告管理器。激励和插屏分别备货，共用全屏展示�
 | 能恢复上次收益吗？ | 本地统计存档 v1 按格式恢复最近三次确认展示、待结算关联与最近十笔已结算价格 | [Storage](Docs/Layers/Storage.md) |
 | 如何取得训练数据？ | 训练端直接查询 Firebase 导出的 BigQuery 事件，按 `decision_id` 生成一轮一行的 Parquet。本地 JSONL 供调试 | [SDK 接入](SDK/README.md#决策快照与本地调试) · [训练读取](Training/README.md) |
 
-## 导出完整 SDK
+## 通过 Git 安装
 
-在仓库根目录使用 PowerShell 7.2 或更高版本和 `tar` 运行[导出脚本](Tool/AI.Scripts/Export-AdsSdk.ps1)。首次导出从 AppLovin 和 Google 下载官方 UPM 包，按 SHA-256 校验后缓存到 `TMP/AdsSdk/PluginSources`。再次导出可复用已校验的缓存。
+Gitee 和阿里云 Codeup 共用 `upm` 分支与版本标签。已有 MAX、Firebase 和 EDM4U 的 Ant 工程直接使用 [Runtime 地址](SDK/README.md#项目已通过-assets-安装插件)。新项目用 PowerShell 7.2 或更高版本运行以下命令，按输出顺序从 Package Manager 安装四个 `.tgz`，再添加 [SDK 根包地址](SDK/README.md#新项目或使用-upm-管理插件的项目)。
+
+```powershell
+./Tool/AI.Scripts/Get-AdsDependencies.ps1 -Destination D:/Unity/AdsDependencies
+```
+
+下载脚本从 AppLovin 和 Google 官方源获取依赖，按 SHA-256 校验并复用本地缓存。Unity 项目引用 `.tgz` 时应选择长期保存的位置。
+
+## 发布 SDK
+
+[发布脚本](Tool/AI.Scripts/Publish-AdsUpm.ps1)从已提交的 `SDK/` 生成独立 `upm` 分支，并以 [package.json](SDK/package.json) 的版本创建 `v版本号` 标签。根包声明第三方依赖，`Runtime` 子目录复用项目已安装的插件。发布树仅包含 SDK、文档、模型和依赖下载脚本。
+
+```powershell
+git fetch origin --tags
+./Tool/AI.Scripts/Publish-AdsUpm.ps1
+./Tool/AI.Scripts/Publish-AdsUpm.ps1 -Push
+```
+
+第一条脚本命令生成本地分支和标签，`-Push` 将二者一起推送至 `origin` 配置的各个推送地址。相同版本内容一致时复用原提交。更新发布内容时，先更新 SDK 版本、安装示例与变更记录并提交，再运行脚本。发布前可通过 `git remote get-url --push --all origin` 检查目标。
+
+### 离线交付
+
+使用 `tar` 和[导出脚本](Tool/AI.Scripts/Export-AdsSdk.ps1)生成带齐依赖的 ZIP。首次导出将官方 UPM 包缓存到 `TMP/AdsSdk/PluginSources`。
 
 ```powershell
 ./Tool/AI.Scripts/Export-AdsSdk.ps1

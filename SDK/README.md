@@ -2,15 +2,44 @@
 
 ## 安装
 
+打开 Unity 的 **Window → Package Manager → + → Install package from git URL**。根据项目的插件位置选择下方一个地址。两种入口均使用 `com.lsframework.ads`，包含同一份运行时代码、程序集和内置模型。Gitee 使用 HTTPS，阿里云 Codeup 使用已配置仓库读取权限的 SSH 密钥。
+
+### 项目已通过 Assets 安装插件
+
+Ant 在 `Assets/MaxSdk`、`Assets/Firebase` 和 `Assets/ExternalDependencyManager` 中已有下表所列插件。`?path=/Runtime` 直接复用游戏的 `MaxSdk.Scripts` 和 `Firebase.Analytics.dll`，无需重复安装。
+
+```text
+https://gitee.com/BaiRong-NUC/AdsManager.git?path=/Runtime#v1.0.0
+ssh://git@codeup.aliyun.com/67ce6fd9e77e9167fa2fc500/admanager/AdsManager.git?path=/Runtime#v1.0.0
+```
+
+### 新项目或使用 UPM 管理插件的项目
+
+[包清单](package.json)声明 MAX 和 Firebase Analytics 两项直接依赖。首次接入时，按下表顺序下载缺少的官方 `.tgz`，用 **Install package from tarball** 逐项安装。Unity 通过项目清单引用本地包，安装后保留这些文件。团队成员和构建机应使用项目约定的相对路径。
+
+| 顺序 | 依赖 | 官方安装包 |
+| --- | --- | --- |
+| 1 | External Dependency Manager for Unity | [1.2.190](https://dl.google.com/games/registry/unity/com.google.external-dependency-manager/com.google.external-dependency-manager-1.2.190.tgz) |
+| 2 | Firebase App | [13.4.0](https://dl.google.com/games/registry/unity/com.google.firebase.app/com.google.firebase.app-13.4.0.tgz) |
+| 3 | Firebase Analytics | [13.4.0](https://dl.google.com/games/registry/unity/com.google.firebase.analytics/com.google.firebase.analytics-13.4.0.tgz) |
+| 4 | AppLovin MAX | [9.7.1](https://unity.packages.applovin.com/com.applovin.mediation.ads/-/com.applovin.mediation.ads-9.7.1.tgz) |
+
+也可以用 PowerShell 7.2 或更高版本运行[依赖下载脚本](../Tool/AI.Scripts/Get-AdsDependencies.ps1)，一次下载并校验全部四个包。已安装这些 UPM 包的项目直接添加下列任一 Git 地址。
+
+```text
+https://gitee.com/BaiRong-NUC/AdsManager.git#v1.0.0
+ssh://git@codeup.aliyun.com/67ce6fd9e77e9167fa2fc500/admanager/AdsManager.git#v1.0.0
+```
+
+`#v1.0.0` 固定版本。跟随发布分支时将后缀改为 `#upm`，在 Package Manager 中更新 Git 依赖后核对 `Packages/packages-lock.json` 中的 `hash`。
+
 ### 完整 SDK 包
 
-`AdsManager-1.0.0.zip` 内置 MAX 9.7.1、Firebase Analytics 13.4.0、Firebase App 13.4.0 和 External Dependency Manager for Unity 1.2.190。直接依赖的版本由 [package.json](package.json) 指定。
+需要离线导入时，将 `AdsManager-1.0.0.zip` 解压到包含 `Assets`、`Packages` 和 `ProjectSettings` 的项目根目录。Unity 从 `Packages/` 识别 AdsManager 和四个内嵌依赖包。每个插件只保留一份。
 
-1. 关闭 Unity，将 ZIP 解压到包含 `Assets`、`Packages` 和 `ProjectSettings` 的项目根目录。Unity 会从 `Packages/` 自动识别 AdsManager 和四个内嵌依赖包。
-2. 若项目已安装同名插件，每个插件只保留一份。已有同版本 MAX、Firebase 和 EDM4U 的项目可从 ZIP 仅取 `Packages/com.lsframework.ads/`。游戏使用自定义程序集时添加 `AdsManager` 引用。
-3. 在游戏项目中配置 MAX SDK Key、所用广告网络、Firebase 平台配置文件及用户授权。移动端原生依赖由 EDM4U、Gradle 和 CocoaPods 按目标平台解析。
+### 项目配置
 
-若游戏已启动 MAX，在其初始化成功后调用 `AdsManager.Init(config)` 即可直接开始备货。
+游戏使用自定义程序集时添加 `AdsManager` 引用。配置 MAX SDK Key、广告网络、Firebase 平台配置文件及用户授权。移动端原生依赖由 EDM4U 和平台构建工具解析。若游戏已启动 MAX，在其初始化成功后调用 `AdsManager.Init(config)` 即可直接开始备货。
 
 ## 初始化与展示
 
