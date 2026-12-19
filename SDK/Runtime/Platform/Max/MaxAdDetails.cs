@@ -1,7 +1,9 @@
-#if UNITY_5_3_OR_NEWER
 using System;
 using LSFramework.Ads.Utils.Logging;
 using LSFramework.Ads.Platform.Contracts;
+#if !UNITY_5_3_OR_NEWER
+using LSFramework.Ads.Test.Simulated;
+#endif
 
 namespace LSFramework.Ads.Platform.Max
 {
@@ -60,4 +62,3 @@ namespace LSFramework.Ads.Platform.Max
         }
     }
 }
-#endif

@@ -1,10 +1,12 @@
-#if UNITY_5_3_OR_NEWER
 using System;
 using System.Collections.Generic;
 using LSFramework.Ads.Flow;
 using LSFramework.Ads.Flow.Show;
 using LSFramework.Ads.Utils.Logging;
 using LSFramework.Ads.Platform.Contracts;
+#if !UNITY_5_3_OR_NEWER
+using LSFramework.Ads.Test.Simulated;
+#endif
 
 namespace LSFramework.Ads.Platform.Max
 {
@@ -14,9 +16,9 @@ namespace LSFramework.Ads.Platform.Max
         private AdFlow _flow; // 接收平台加载结果的核心流程.
         private Action _onReady; // MAX 就绪后通知宿主启动预加载的回调.
         private AdShowSession _session; // 接收当前全屏展示事件的会话.
-        private readonly List<RevenueBinding> _awaitingRevenue = new(); // 等待收益回调的原展示记录, 包括已关闭会话.
+        private readonly List<RevenueBinding> _awaitingRevenue = new List<RevenueBinding>(); // 等待收益回调的原展示记录, 包括已关闭会话.
         private const int MaxPendingPerUnit = 32; // 单个广告单元最多保留的待归因会话数.
-        private readonly Dictionary<(AdFormat, string), int> _unmatched = new(); // 超出保留上限后各单元仍待排空的收益事件数.
+        private readonly Dictionary<(AdFormat, string), int> _unmatched = new Dictionary<(AdFormat, string), int>(); // 超出保留上限后各单元仍待排空的收益事件数.
         public bool ReturnsLoadId => false; // MAX 加载回调只提供单元和平台信息, SDK 的请求键由库存持有.
 
         private sealed class RevenueBinding
@@ -37,19 +39,29 @@ namespace LSFramework.Ads.Platform.Max
             this._flow = flow;
             this._onReady = onReady;
             MaxSdkCallbacks.OnSdkInitializedEvent += OnInitialized;
-            MaxSdkCallbacks.Rewarded.OnAdDisplayedEvent += OnRewardedDisplayed;
-            MaxSdkCallbacks.Rewarded.OnAdRevenuePaidEvent += OnRewardedRevenue;
-            MaxSdkCallbacks.Rewarded.OnAdLoadedEvent += OnLoaded;
-            MaxSdkCallbacks.Rewarded.OnAdLoadFailedEvent += OnLoadFailed;
-            MaxSdkCallbacks.Rewarded.OnAdReceivedRewardEvent += OnReward;
-            MaxSdkCallbacks.Rewarded.OnAdHiddenEvent += OnHidden;
-            MaxSdkCallbacks.Rewarded.OnAdDisplayFailedEvent += OnDisplayFailed;
-            MaxSdkCallbacks.Interstitial.OnAdDisplayedEvent += OnInterstitialDisplayed;
-            MaxSdkCallbacks.Interstitial.OnAdRevenuePaidEvent += OnInterstitialRevenue;
-            MaxSdkCallbacks.Interstitial.OnAdLoadedEvent += OnInterstitialLoaded;
-            MaxSdkCallbacks.Interstitial.OnAdLoadFailedEvent += OnInterstitialLoadFailed;
-            MaxSdkCallbacks.Interstitial.OnAdHiddenEvent += OnInterstitialHidden;
-            MaxSdkCallbacks.Interstitial.OnAdDisplayFailedEvent += OnInterstitialDisplayFailed;
+
+            // 宿主可以只迁移一种格式. 避免订阅仍由游戏负责的加载、发奖和收益回调.
+            if (flow.HandlesFormat(AdFormat.REWARDED))
+            {
+                MaxSdkCallbacks.Rewarded.OnAdDisplayedEvent += OnRewardedDisplayed;
+                MaxSdkCallbacks.Rewarded.OnAdClickedEvent += OnRewardedClicked;
+                MaxSdkCallbacks.Rewarded.OnAdRevenuePaidEvent += OnRewardedRevenue;
+                MaxSdkCallbacks.Rewarded.OnAdLoadedEvent += OnLoaded;
+                MaxSdkCallbacks.Rewarded.OnAdLoadFailedEvent += OnLoadFailed;
+                MaxSdkCallbacks.Rewarded.OnAdReceivedRewardEvent += OnReward;
+                MaxSdkCallbacks.Rewarded.OnAdHiddenEvent += OnHidden;
+                MaxSdkCallbacks.Rewarded.OnAdDisplayFailedEvent += OnDisplayFailed;
+            }
+            if (flow.HandlesFormat(AdFormat.INTER))
+            {
+                MaxSdkCallbacks.Interstitial.OnAdDisplayedEvent += OnInterstitialDisplayed;
+                MaxSdkCallbacks.Interstitial.OnAdClickedEvent += OnInterstitialClicked;
+                MaxSdkCallbacks.Interstitial.OnAdRevenuePaidEvent += OnInterstitialRevenue;
+                MaxSdkCallbacks.Interstitial.OnAdLoadedEvent += OnInterstitialLoaded;
+                MaxSdkCallbacks.Interstitial.OnAdLoadFailedEvent += OnInterstitialLoadFailed;
+                MaxSdkCallbacks.Interstitial.OnAdHiddenEvent += OnInterstitialHidden;
+                MaxSdkCallbacks.Interstitial.OnAdDisplayFailedEvent += OnInterstitialDisplayFailed;
+            }
 
             // 复用游戏已初始化的 SDK, 首次接入则等待 MAX 自己的就绪通知.
             if (MaxSdk.IsInitialized())
@@ -163,6 +175,15 @@ namespace LSFramework.Ads.Platform.Max
             RecordDisplay(AdFormat.REWARDED, id, info);
         }
 
+        /// <summary>将当前激励的每次有效点击交给原展示会话.</summary>
+        /// <param name="id">MAX 返回的激励单元.</param>
+        /// <param name="info">用于匹配本次展示版位的信息.</param>
+        private void OnRewardedClicked(string id, MaxSdkBase.AdInfo info)
+        {
+            if (MatchesSession(AdFormat.REWARDED, id, info))
+                this._session.OnAdClicked();
+        }
+
         /// <summary>按格式转交 MAX 收益回调.</summary>
         /// <param name="id">实际广告单元 ID.</param>
         /// <param name="info">MAX 本次展示信息.</param>
@@ -177,6 +198,15 @@ namespace LSFramework.Ads.Platform.Max
         private void OnInterstitialDisplayed(string id, MaxSdkBase.AdInfo info)
         {
             RecordDisplay(AdFormat.INTER, id, info);
+        }
+
+        /// <summary>将当前插屏的每次有效点击交给原展示会话.</summary>
+        /// <param name="id">MAX 返回的插屏单元.</param>
+        /// <param name="info">用于匹配本次展示版位的信息.</param>
+        private void OnInterstitialClicked(string id, MaxSdkBase.AdInfo info)
+        {
+            if (MatchesSession(AdFormat.INTER, id, info))
+                this._session.OnAdClicked();
         }
 
         /// <summary>按格式转交 MAX 收益回调.</summary>
@@ -216,6 +246,10 @@ namespace LSFramework.Ads.Platform.Max
         /// <param name="info">收入, 渠道, 素材和版位信息.</param>
         private void RecordRevenue(AdFormat format, string id, MaxSdkBase.AdInfo info)
         {
+            // 同格式下游戏可能还持有其他单元. 外部收入不能进入本 SDK 的未归属收入或消耗等待记录.
+            if (!OwnsCallback(format, id, info))
+                return;
+
             // 无效金额不能消耗待结算关联, 同一展示仍可能收到有效收入.
             if (info == null || !(info.Revenue >= 0 && info.Revenue <= double.MaxValue))
             {
@@ -294,7 +328,7 @@ namespace LSFramework.Ads.Platform.Max
         /// <param name="info">MAX 回传的广告信息.</param>
         private void OnLoaded(string id, MaxSdkBase.AdInfo info)
         {
-            this._flow.OnAdLoaded(AdFormat.REWARDED, id, null, MaxAdDetails.Read(info, info?.WaterfallInfo));
+            ReportLoaded(AdFormat.REWARDED, id, info);
         }
 
         /// <summary>交回失败单元和原因, 由库存层处理重试.</summary>
@@ -339,7 +373,17 @@ namespace LSFramework.Ads.Platform.Max
         /// <param name="info">MAX 返回的广告信息.</param>
         private void OnInterstitialLoaded(string id, MaxSdkBase.AdInfo info)
         {
-            this._flow.OnAdLoaded(AdFormat.INTER, id, null, MaxAdDetails.Read(info, info?.WaterfallInfo));
+            ReportLoaded(AdFormat.INTER, id, info);
+        }
+
+        /// <summary>仅为本流程登记过的单元读取竞价响应, 加载批次仍由库存核验.</summary>
+        /// <param name="format">回调订阅对应的格式.</param>
+        /// <param name="id">加载完成的单元标识.</param>
+        /// <param name="info">当前加载的渠道信息及响应容器.</param>
+        private void ReportLoaded(AdFormat format, string id, MaxSdkBase.AdInfo info)
+        {
+            if (OwnsCallback(format, id, info))
+                this._flow.OnAdLoaded(format, id, null, MaxAdDetails.Read(info, info?.WaterfallInfo));
         }
 
         /// <summary>插屏加载失败时将失败原因交给对应的加载流程.</summary>
@@ -356,10 +400,14 @@ namespace LSFramework.Ads.Platform.Max
         /// <param name="error">本次加载返回的错误及渠道响应.</param>
         private void ReportLoadFailure(AdFormat format, string id, MaxSdkBase.ErrorInfo error)
         {
+            // 失败回调没有 AdInfo, 只按订阅格式和单元判断归属.
+            if (!OwnsCallback(format, id, null))
+                return;
+
             AdsLog.Warn($"MAX 加载失败, format={format}, adUnitId={id}, code={error?.Code}.");
             // 只有 MAX 明确拒绝该单元才禁用它, 缺少错误详情时继续执行正常的失败策略.
             this._flow.OnAdLoadFailed(format, id, error?.Message, error?.Code != MaxSdkBase.ErrorCode.InvalidAdUnitId,
-                error == null ? (int?)null : (int)error.Code, info: MaxAdDetails.Read(null, error?.WaterfallInfo));
+                (int?)error?.Code, info: MaxAdDetails.Read(null, error?.WaterfallInfo));
         }
 
         /// <summary>关闭已匹配的插屏会话并由备货流程安排补货.</summary>
@@ -386,7 +434,10 @@ namespace LSFramework.Ads.Platform.Max
         /// <param name="info">用于核对展示版位的广告信息.</param>
         private void ReportDisplayFailure(AdFormat format, string id, MaxSdkBase.ErrorInfo error, MaxSdkBase.AdInfo info)
         {
-            // 重复事件或其他单元的事件不能清理当前展示的收益记录.
+            // 外部失败由对应管理器处理. 本 SDK 的重复回调保留诊断, 但不能清理其他会话.
+            if (!OwnsCallback(format, id, info))
+                return;
+
             var session = TakeSession(format, id, info);
             if (session == null)
             {
@@ -395,9 +446,18 @@ namespace LSFramework.Ads.Platform.Max
             }
 
             // TakeSession 已经解绑原会话, 核心结束回调中可以立即开始另一场展示.
-            session.OnAdDisplayFailed(error == null ? (int?)null : (int)error.Code, error?.Message,
+            session.OnAdDisplayFailed((int?)error?.Code, error?.Message,
                 MaxAdDetails.Read(info, null));
         }
+
+        /// <summary>先按实际登记的格式和单元分流, 平台提供第二个单元标识时要求两者一致.</summary>
+        /// <param name="format">MAX 静态事件所属格式.</param>
+        /// <param name="id">回调参数中的广告单元.</param>
+        /// <param name="info">可选的广告信息, 加载失败时为空.</param>
+        /// <returns>本流程仍持有该单元且回调标识一致时为真.</returns>
+        private bool OwnsCallback(AdFormat format, string id, MaxSdkBase.AdInfo info) =>
+            this._flow?.OwnsUnit(format, id) == true &&
+            (string.IsNullOrEmpty(info?.AdUnitIdentifier) || info.AdUnitIdentifier == id);
 
         /// <summary>按格式、单元和平台提供的版位核对当前会话.</summary>
         /// <param name="format">回调所属格式.</param>
@@ -407,7 +467,7 @@ namespace LSFramework.Ads.Platform.Max
         private bool MatchesSession(AdFormat format, string id, MaxSdkBase.AdInfo info)
         {
             var session = this._session;
-            return session != null && session.Format == format && session.AdUnitId == id &&
+            return session != null && session.Format == format && session.AdUnitId == id && OwnsCallback(format, id, info) &&
                 (string.IsNullOrEmpty(info?.Placement) || session.Placement == info.Placement);
         }
 
@@ -433,20 +493,32 @@ namespace LSFramework.Ads.Platform.Max
         /// <summary>退出游戏或初始化中断时解除 MAX 静态事件订阅.</summary>
         public void Dispose()
         {
+            // 与启动时使用相同的格式判断. 即使启动中断, 已完成的订阅也能逐一移除.
             MaxSdkCallbacks.OnSdkInitializedEvent -= OnInitialized;
-            MaxSdkCallbacks.Rewarded.OnAdDisplayedEvent -= OnRewardedDisplayed;
-            MaxSdkCallbacks.Rewarded.OnAdRevenuePaidEvent -= OnRewardedRevenue;
-            MaxSdkCallbacks.Rewarded.OnAdLoadedEvent -= OnLoaded;
-            MaxSdkCallbacks.Rewarded.OnAdLoadFailedEvent -= OnLoadFailed;
-            MaxSdkCallbacks.Rewarded.OnAdReceivedRewardEvent -= OnReward;
-            MaxSdkCallbacks.Rewarded.OnAdHiddenEvent -= OnHidden;
-            MaxSdkCallbacks.Rewarded.OnAdDisplayFailedEvent -= OnDisplayFailed;
-            MaxSdkCallbacks.Interstitial.OnAdDisplayedEvent -= OnInterstitialDisplayed;
-            MaxSdkCallbacks.Interstitial.OnAdRevenuePaidEvent -= OnInterstitialRevenue;
-            MaxSdkCallbacks.Interstitial.OnAdLoadedEvent -= OnInterstitialLoaded;
-            MaxSdkCallbacks.Interstitial.OnAdLoadFailedEvent -= OnInterstitialLoadFailed;
-            MaxSdkCallbacks.Interstitial.OnAdHiddenEvent -= OnInterstitialHidden;
-            MaxSdkCallbacks.Interstitial.OnAdDisplayFailedEvent -= OnInterstitialDisplayFailed;
+            if (this._flow?.HandlesFormat(AdFormat.REWARDED) == true)
+            {
+                MaxSdkCallbacks.Rewarded.OnAdDisplayedEvent -= OnRewardedDisplayed;
+                MaxSdkCallbacks.Rewarded.OnAdClickedEvent -= OnRewardedClicked;
+                MaxSdkCallbacks.Rewarded.OnAdRevenuePaidEvent -= OnRewardedRevenue;
+                MaxSdkCallbacks.Rewarded.OnAdLoadedEvent -= OnLoaded;
+                MaxSdkCallbacks.Rewarded.OnAdLoadFailedEvent -= OnLoadFailed;
+                MaxSdkCallbacks.Rewarded.OnAdReceivedRewardEvent -= OnReward;
+                MaxSdkCallbacks.Rewarded.OnAdHiddenEvent -= OnHidden;
+                MaxSdkCallbacks.Rewarded.OnAdDisplayFailedEvent -= OnDisplayFailed;
+            }
+            if (this._flow?.HandlesFormat(AdFormat.INTER) == true)
+            {
+                MaxSdkCallbacks.Interstitial.OnAdDisplayedEvent -= OnInterstitialDisplayed;
+                MaxSdkCallbacks.Interstitial.OnAdClickedEvent -= OnInterstitialClicked;
+                MaxSdkCallbacks.Interstitial.OnAdRevenuePaidEvent -= OnInterstitialRevenue;
+                MaxSdkCallbacks.Interstitial.OnAdLoadedEvent -= OnInterstitialLoaded;
+                MaxSdkCallbacks.Interstitial.OnAdLoadFailedEvent -= OnInterstitialLoadFailed;
+                MaxSdkCallbacks.Interstitial.OnAdHiddenEvent -= OnInterstitialHidden;
+                MaxSdkCallbacks.Interstitial.OnAdDisplayFailedEvent -= OnInterstitialDisplayFailed;
+            }
+
+            // 已排队的静态回调即使迟到, 也无法再匹配旧流程或清理新会话.
+            this._flow = null;
             this._onReady = null;
             this._awaitingRevenue.Clear();
             this._unmatched.Clear();
@@ -454,4 +526,3 @@ namespace LSFramework.Ads.Platform.Max
         }
     }
 }
-#endif
