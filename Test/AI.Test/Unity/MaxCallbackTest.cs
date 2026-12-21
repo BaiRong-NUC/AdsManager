@@ -23,7 +23,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
         {
             foreach (var format in new[] { AdFormat.INTER, AdFormat.REWARDED })
             {
-                // 从已初始化的 MAX 启动. 每次只配置一种格式, 另一种应当没有任何订阅.
+                // 模拟生命周期已经放行首载. 每次只配置一种格式, 另一种应当没有任何订阅.
                 var interstitial = format == AdFormat.INTER;
                 var unit = interstitial ? "sdk-inter" : "sdk-reward";
                 var config = interstitial ? new AdFlowConfig(interstitialIds: [unit]) : new AdFlowConfig(rewardedIds: [unit]);
@@ -32,7 +32,8 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
                 var sink = new RecordingAdEventSink();
                 var platform = new MaxFullScreenPlatform(() => Task.CompletedTask);
                 using var flow = new AdFlow(config, platform, platform, platform.IsReady, tracker: new AdTracker(sink));
-                platform.Initialize(flow, flow.PreloadOnSdkReady);
+                platform.Bind(flow);
+                flow.PreloadOnSdkReady();
                 TestAssert.That(other.IsEmpty && !callbacks.IsEmpty && MaxSdk.LoadedUnit == unit,
                     "停用格式被绑定或已初始化的 MAX 未触发首轮加载.");
 
@@ -131,7 +132,8 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
                 var sink = new RecordingAdEventSink();
                 using var flow = new AdFlow(new AdFlowConfig(rewardedIds: ["rv"]), platform, platform,
                     platform.IsReady, scheduler: clock, tracker: new AdTracker(sink));
-                platform.Initialize(flow, flow.PreloadOnSdkReady);
+                platform.Bind(flow);
+                flow.PreloadOnSdkReady();
                 var callbacks = MaxSdkCallbacks.Rewarded;
                 var info = new MaxSdkBase.AdInfo
                 {
@@ -192,7 +194,8 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
             var frames = new Queue<Task>([failedFrame.Task, exitFrame.Task]);
             var platform = new MaxFullScreenPlatform(frames.Dequeue);
             using var flow = new AdFlow(new AdFlowConfig(rewardedIds: ["rv"]), platform, platform, platform.IsReady);
-            platform.Initialize(flow, flow.PreloadOnSdkReady);
+            platform.Bind(flow);
+            flow.PreloadOnSdkReady();
             var callbacks = MaxSdkCallbacks.Rewarded;
             var info = new MaxSdkBase.AdInfo { AdUnitIdentifier = "rv", Placement = "Booster" };
             var results = new List<AdShowResult>();

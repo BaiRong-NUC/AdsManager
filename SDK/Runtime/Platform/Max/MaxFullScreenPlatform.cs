@@ -14,8 +14,6 @@ namespace LSFramework.Ads.Platform.Max
     {
         private readonly Func<Task> _nextFrame; // 由宿主提供真实的下一帧, 离线测试可单步推进.
         private IAdPlatformCallbacks _callbacks; // 接收平台加载结果和未归属收益的回调接口.
-        private Action _onReady; // 兼容旧 Initialize 入口时等待 MAX 就绪的预加载回调.
-        private MaxSdkLifecycle _lifecycle; // 兼容 Initialize 入口自行创建的生命周期, 新运行时由外部持有.
         private ShowBinding _current; // 即使收益先到, 仍保留当前展示的素材和渠道以校验奖励归属.
         private readonly List<ShowBinding> _awaitingRevenue = new List<ShowBinding>(); // 等待收益回调的原展示记录, 包括已关闭会话.
         private const int MaxPendingPerUnit = 32; // 单个广告单元最多保留的待归因会话数.
@@ -104,7 +102,7 @@ namespace LSFramework.Ads.Platform.Max
             if (this._callbacks != null)
                 throw new InvalidOperationException("MAX 全屏适配器已经绑定其他流程.");
 
-            // 只绑定一次格式事件, 生命周期由 AdSdkRuntime 或兼容 Initialize 入口独立管理.
+            // 仅绑定启用格式的事件. MAX 的生命周期完全由统一运行时持有.
             this._callbacks = flow;
 
             // 只绑定已配置单元的格式, 退出时按同一配置解除订阅.
@@ -129,34 +127,6 @@ namespace LSFramework.Ads.Platform.Max
                 MaxSdkCallbacks.Interstitial.OnAdHiddenEvent += OnInterstitialHidden;
                 MaxSdkCallbacks.Interstitial.OnAdDisplayFailedEvent += OnInterstitialDisplayFailed;
             }
-        }
-
-        /// <summary>兼容旧测试入口, 绑定格式事件后自行创建 MAX 生命周期并在就绪时启动预加载.</summary>
-        /// <param name="flow">接收平台事件的核心流程.</param>
-        /// <param name="onReady">MAX 就绪后启动首轮预加载的回调.</param>
-        public void Initialize(IAdPlatformCallbacks flow, Action onReady)
-        {
-            // 新运行时直接调用 Bind 并由 AdSdkRuntime 推进 +10/+5 帧, 不经过此兼容入口.
-            this.Bind(flow);
-            if (this._lifecycle != null)
-                return;
-
-            this._onReady = onReady;
-            this._lifecycle = new MaxSdkLifecycle(TimeSpan.Zero);
-            this._lifecycle.Changed += this.OnLifecycleChanged;
-            this._lifecycle.Start();
-        }
-
-        /// <summary>兼容入口收到 MAX 就绪通知时仅启动一次预加载.</summary>
-        private void OnLifecycleChanged()
-        {
-            if (this._lifecycle?.IsReady != true)
-                return;
-
-            // 先取走回调, 重复状态通知不会再次启动宿主.
-            var ready = this._onReady;
-            this._onReady = null;
-            ready?.Invoke();
         }
 
         /// <summary>按格式请求对应的全屏广告单元.</summary>
@@ -665,17 +635,8 @@ namespace LSFramework.Ads.Platform.Max
                 MaxSdkCallbacks.Interstitial.OnAdDisplayFailedEvent -= OnInterstitialDisplayFailed;
             }
 
-            // 兼容入口自建的生命周期由适配器解除订阅并关闭等待超时.
-            if (this._lifecycle != null)
-            {
-                this._lifecycle.Changed -= this.OnLifecycleChanged;
-                this._lifecycle.Dispose();
-                this._lifecycle = null;
-            }
-
             // 已排队的静态回调即使迟到, 也无法再匹配旧流程或清理新会话.
             this._callbacks = null;
-            this._onReady = null;
             this._awaitingRevenue.Clear();
             this._unmatched.Clear();
             this._current = null;

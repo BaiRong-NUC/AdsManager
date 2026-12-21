@@ -5,8 +5,8 @@ using LSFramework.Ads.Utils.Logging;
 
 namespace LSFramework.Ads.Tracking.Analytics
 {
-    /// <summary>全屏和 Banner 共用的美元累计器. 旧链路也可使用同一算法兼容原有存档.</summary>
-    public sealed class AdRevenueAccumulator
+    /// <summary>全屏和 Banner 共用的美元累计器, 支持读取历史余额.</summary>
+    internal sealed class AdRevenueAccumulator
     {
         private readonly IAdKeyValueStore _store; // 只保存尚未提交的余额.
         private readonly string _key; // 当前应用的存档键.
@@ -17,7 +17,7 @@ namespace LSFramework.Ads.Tracking.Analytics
         /// <param name="store">与宿主原版本共用的键值存储.</param>
         /// <param name="key">原有未结算余额的存档键.</param>
         /// <param name="thresholdUsd">单次合计事件的触发金额, 默认沿用 Ant 的 0.01 USD.</param>
-        public AdRevenueAccumulator(IAdKeyValueStore store, string key, double thresholdUsd = 0.01d)
+        internal AdRevenueAccumulator(IAdKeyValueStore store, string key, double thresholdUsd = 0.01d)
         {
             this._store = store ?? throw new ArgumentNullException(nameof(store));
             if (string.IsNullOrWhiteSpace(key))
@@ -46,7 +46,7 @@ namespace LSFramework.Ads.Tracking.Analytics
         /// <summary>在主线程追加一笔已归属实收, 达到阈值时先同步清零再返回待提交金额.</summary>
         /// <param name="usd">单次收入, 零值不增加余额, 非法金额忽略.</param>
         /// <returns>本次阈值事件的美元金额, 未达到阈值时为空.</returns>
-        public double? Add(double usd)
+        internal double? Add(double usd)
         {
             if (!(usd > 0 && usd <= double.MaxValue))
                 return null;

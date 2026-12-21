@@ -41,26 +41,26 @@ namespace LSFramework.Ads.Lifecycle
             IAttributionPlatform attribution, IAdKeyValueStore store, Func<AdSdkState> state,
             out UnityFirebaseReporter reporter)
         {
-            // 自定义接收器替换包括兼容收入在内的完整广告出口, 游戏的主动事件仍可独立投递.
+            // 自定义接收器替换包括补充收入在内的完整广告出口, 游戏的主动事件仍可独立投递.
             var options = config.Tracking;
             reporter = new UnityFirebaseReporter(() => state().FirebaseReady && options.CanSend?.Invoke() == true, firebase);
             if (options.Sink != null)
                 return options.Sink;
 #if !UNITY_5_3_OR_NEWER
-            // 普通 .NET 测试沿用无隐式采集的入口. 显式配置兼容收入时向内存平台验证完整链路.
-            if (config.LegacyAdRevenue == null)
+            // 普通 .NET 测试沿用无隐式采集的入口. 显式配置补充收入时向内存平台验证完整链路.
+            if (config.Revenue == null)
                 return null;
 #endif
             var output = new FirebaseEventSink(reporter.LogEvent);
-            var legacy = config.LegacyAdRevenue;
-            if (legacy == null)
+            var revenue = config.Revenue;
+            if (revenue == null)
                 return output;
 
             try
             {
                 // 归因平台允许独立就绪, Firebase 尚未成功时仍可记录当前已归属的正收入.
-                var accumulator = new AdRevenueAccumulator(store, legacy.BalanceKey, legacy.ThresholdUsd);
-                output.AdditionalRevenue = new LegacyAdRevenueMapper(reporter, (unit, network, placement, usd) =>
+                var accumulator = new AdRevenueAccumulator(store, revenue.BalanceKey, revenue.ThresholdUsd);
+                output.AdditionalRevenue = new AdRevenueMapper(reporter, (unit, network, placement, usd) =>
                 {
                     if (state().AttributionReady && options.CanSend?.Invoke() == true)
                         attribution.TrackRevenue(unit, network, placement, usd);

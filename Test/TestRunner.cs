@@ -60,8 +60,8 @@ namespace LSFramework.Ads.Tests
             Run("Banner 失败、重试与释放", BannerFlowTest.FailureIsolation);
             Run("Banner 刷新与收入", BannerFlowTest.RevenuePerRefresh);
             Run("Banner 公开入口", BannerFlowTest.PublicEntry);
-            Run("Taichi 阈值与旧余额", LegacyRevenueTest.ThresholdAndRestart);
-            Run("全屏与 Banner 收入映射", LegacyRevenueTest.RevenueOutputs);
+            Run("Taichi 阈值与旧余额", AdRevenueTest.ThresholdAndRestart);
+            Run("全屏与 Banner 收入映射", AdRevenueTest.RevenueOutputs);
 
             // 先核对 SDK 内的真实模型资源, 再执行推理和广告流程测试.
             Run("内置模型身份与结构", EcpmModelReaderTest.Bundled);

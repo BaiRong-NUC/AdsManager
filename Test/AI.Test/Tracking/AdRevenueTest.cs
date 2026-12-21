@@ -13,7 +13,7 @@ using LSFramework.Ads.Tracking.Events;
 namespace LSFramework.Ads.Tests.AI.Test.Tracking
 {
     /// <summary>在本地验证全屏、Banner 和旧存档的统一收入路径, 每一端只接收本端允许的实收.</summary>
-    internal static class LegacyRevenueTest
+    internal static class AdRevenueTest
     {
         /// <summary>复现同一进程连续收入导致的阈值重复累计, 并覆盖跨启动的存档和金额格式.</summary>
         internal static void ThresholdAndRestart()
@@ -38,7 +38,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
         internal static void RevenueOutputs()
         {
             // 从实际出口装配入口开始. 本地替身只记录内存事件, 测试自己决定两个平台何时就绪.
-            var config = new AdsConfig { LegacyAdRevenue = new LegacyAdRevenueConfig() };
+            var config = new AdsConfig { Revenue = new AdRevenueConfig() };
             var firebase = new SimulatedFirebasePlatform();
             var attribution = new SimulatedAttributionPlatform();
             var store = new MemoryKeyValueStore();
@@ -64,14 +64,14 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
             config.Tracking.CanSend = () => false;
             banner.TrackBannerRevenue("bn", "bar", "BnNet", 0.1);
             var totals = firebase.Events.Where(item => item.Name == "Total_Ads_Revenue_001").ToArray();
-            var legacy = firebase.Events.Where(item => item.Name == "Ad_Impression_Revenue").ToArray();
+            var taichi = firebase.Events.Where(item => item.Name == "Ad_Impression_Revenue").ToArray();
             var impressions = firebase.Events.Where(item => item.Name == "ad_impression").ToArray();
-            TestAssert.That(impressions.Length == 4 && legacy.Length == 4 && totals.Length == 1 &&
+            TestAssert.That(impressions.Length == 4 && taichi.Length == 4 && totals.Length == 1 &&
                 totals[0].Parameters["value"].Equals(0.011) && store.GetString("tmp_value") == "0.002",
                 "标准收益、Taichi 或全屏与 Banner 共享余额错误.");
             TestAssert.That(impressions[0].Parameters["ad_unique_id"].Equals("load") &&
-                impressions[0].Parameters["flag"].Equals("daily") && !legacy[0].Parameters.ContainsKey("flag") &&
-                legacy[2].Parameters["reward_type"].Equals("coin") && legacy[1].Parameters["ad_format"].Equals("BANNER"),
+                impressions[0].Parameters["flag"].Equals("daily") && !taichi[0].Parameters.ContainsKey("flag") &&
+                taichi[2].Parameters["reward_type"].Equals("coin") && taichi[1].Parameters["ad_format"].Equals("BANNER"),
                 "旧收入字段和标准点位关联键混用.");
             TestAssert.That(attribution.Revenues.Count == 3 && attribution.Revenues[0].Usd.Equals(0.03) &&
                 attribution.Revenues[1].Placement == "bar" && attribution.Revenues[2].Unit == "unit",

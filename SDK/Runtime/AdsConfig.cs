@@ -27,7 +27,7 @@ namespace LSFramework.Ads
         public AdProbeConfig RewardedProbe { get; } = new AdProbeConfig(); // 激励独立的上探开关和地区底价确认.
         public AdProbeConfig InterstitialProbe { get; } = new AdProbeConfig(); // 插屏独立的上探开关和地区底价确认.
         public AdTrackingOptions Tracking { get; } = new AdTrackingOptions(); // 初始化时绑定的采集选项.
-        public LegacyAdRevenueConfig LegacyAdRevenue { get; set; } // 可选的原有 Taichi 及 Adjust 收益兼容配置.
+        public AdRevenueConfig Revenue { get; set; } // 可选的 Taichi 与 Adjust 收入上报配置.
         public BannerConfig Banner { get; set; } // 可选的单 Banner, 未配置时停用且不创建原生视图.
         public FirebaseConfig Firebase { get; set; } = new FirebaseConfig(); // SDK 托管的 Firebase App、Analytics、Remote Config 与 Crashlytics 配置.
         public AttributionConfig Attribution { get; set; } = new AttributionConfig(); // SDK 托管的归因初始化、属性映射与业务回调.

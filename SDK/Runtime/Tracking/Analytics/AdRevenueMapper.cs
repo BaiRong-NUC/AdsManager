@@ -6,7 +6,7 @@ using LSFramework.Ads.Utils.Logging;
 namespace LSFramework.Ads.Tracking.Analytics
 {
     /// <summary>从同一笔已归属实收派生原有 Taichi 与 Adjust 输出, 标准 ad_impression 仍由 FirebaseEventSink 唯一发送.</summary>
-    internal sealed class LegacyAdRevenueMapper
+    internal sealed class AdRevenueMapper
     {
         private readonly UnityFirebaseReporter _firebase; // 与标准点位共用就绪条件和发送出口.
         private readonly Action<string, string, string, double> _adjust; // 由运行时绑定的归因收入出口.
@@ -16,7 +16,7 @@ namespace LSFramework.Ads.Tracking.Analytics
         /// <param name="firebase">当前运行的 Analytics 出口.</param>
         /// <param name="adjust">归因收入出口, 内部动态判断归因平台就绪状态.</param>
         /// <param name="accumulator">以旧版存档恢复的累计器.</param>
-        internal LegacyAdRevenueMapper(UnityFirebaseReporter firebase, Action<string, string, string, double> adjust,
+        internal AdRevenueMapper(UnityFirebaseReporter firebase, Action<string, string, string, double> adjust,
             AdRevenueAccumulator accumulator)
         {
             this._firebase = firebase;
@@ -47,13 +47,13 @@ namespace LSFramework.Ads.Tracking.Analytics
             }
 
             // 沿用游戏原有 Taichi 参数白名单. 广告平台字段过去使用格式值, 标准点位保留 AppLovin.
-            var legacy = new Dictionary<string, object> { ["ad_platform"] = row["ad_format"] };
-            foreach (var key in LegacyFields)
+            var taichi = new Dictionary<string, object> { ["ad_platform"] = row["ad_format"] };
+            foreach (var key in TaichiFields)
             {
                 if (row.TryGetValue(key, out var value))
-                    legacy.Add(key, value);
+                    taichi.Add(key, value);
             }
-            if (!this._firebase.TryLogEvent("Ad_Impression_Revenue", legacy))
+            if (!this._firebase.TryLogEvent("Ad_Impression_Revenue", taichi))
                 return;
 
             // 只累计本次实际受理的金额, 被就绪条件丢弃的收入不得进入以后的阈值事件.
@@ -67,7 +67,7 @@ namespace LSFramework.Ads.Tracking.Analytics
             });
         }
 
-        private static readonly string[] LegacyFields =
+        private static readonly string[] TaichiFields =
         {
             "ad_source", "ad_format", "ad_unit_name", "value", "currency",
             "unit_id", "level_id", "reward_type", "placement"
