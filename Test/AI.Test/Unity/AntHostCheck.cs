@@ -38,9 +38,13 @@ public static class AntHostCheck
         Check(config.RewardedIds.Length == 1 && config.RewardedBoundaries == null && !config.RewardedProbe.Enabled &&
             !string.IsNullOrWhiteSpace(config.Banner.AdUnitId) && config.Banner.Height.Equals(100f), "激励或 Banner 配置错误.");
 #if UNITY_ANDROID
+        // 与 .NET 的单元回放和训练导出样本逐项对齐, 防止同样数量的 ID 换序或单个分界漂移.
+        var expected = new LSFramework.Ads.AdsConfig();
+        LSFramework.Ads.Tests.AI.Test.Unity.AntInterstitialFixture.ApplyAndroidInterstitial(expected);
         var bands = config.InterstitialBoundaries;
         Check(config.InterstitialIds.Length == 11 && config.InterstitialIds.Distinct().Count() == 11 &&
-            bands.Length == 9 && bands[0] > 0 && bands.Zip(bands.Skip(1), (left, right) => left < right).All(x => x) &&
+            config.InterstitialIds.SequenceEqual(expected.InterstitialIds) &&
+            bands.SequenceEqual(expected.InterstitialBoundaries) &&
             config.InterstitialProbe.Enabled && config.InterstitialProbe.ConfirmAscendingFloors("US") &&
             !config.InterstitialProbe.ConfirmAscendingFloors("JP"), "Android 插屏梯度或国家限制错误.");
 #elif UNITY_IOS

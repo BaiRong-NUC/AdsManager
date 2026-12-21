@@ -1,5 +1,6 @@
 """验证样本配对、SDK 档位边界和验证集选型."""
 
+import json
 import unittest
 
 import numpy as np
@@ -32,11 +33,18 @@ class EvaluationTests(unittest.TestCase):
     def test_boundaries(self) -> None:
         """每个分界的前一个浮点数仍属低档, 正好相等则进入高档."""
         edges = config("ecpm")["boundaries"]
-        source = (ROOT.parent / "SDK/Runtime/AdsConfig.cs").read_text(encoding="utf-8")
-        self.assertIn(", ".join(map(str, edges)), source)
+        # 与 C# 模型回归共用同一交付样本. 前两笔是零价与固定对照价, 之后依次为全部价格分界.
+        sample_path = ROOT.parent / "Test/AI.Test/Decision/EcpmExamples.json"
+        sample = json.loads(sample_path.read_text(encoding="utf-8"))
+        self.assertEqual(sample["prices"], [0.0, 7.0, *edges])
+        self.assertEqual(tiers(np.asarray(sample["prices"]), edges).tolist(), sample["tiers"])
+
+        # 用各分界左邻的浮点数和等值样本验证档位方向, 同时区分无预测与真实零价.
         self.assertEqual(tiers(np.array([np.nan, 0.0, 7.0]), edges).tolist(), [1, 2, 3])
         self.assertEqual(tiers(np.nextafter(edges, 0.0), edges).tolist(), list(range(2, 11)))
         self.assertEqual(tiers(np.asarray(edges), edges).tolist(), list(range(3, 12)))
+
+        # 构造两次高估, 其中一次跨两档. 以所有有价格的样本作为指标分母.
         result = tier_metrics(np.array([7.0, 7.0, 7.0]), np.array([7.0, 11.0, 16.0]), edges)
         self.assertEqual(result, {"hit": 1 / 3, "over": 2 / 3, "over_two": 1 / 3})
 

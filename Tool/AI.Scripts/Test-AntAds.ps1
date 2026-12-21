@@ -125,6 +125,8 @@ foreach ($folder in 'Assets', 'Packages', 'ProjectSettings', 'GooglePackages') {
 robocopy "$repo/SDK" $sdkCopy /E /R:1 /W:1 /XJ /NFL /NDL /NJH /NJS /NP
 if ($LASTEXITCODE -ge 8) { throw '复制 SDK 失败.' }
 Copy-Item -LiteralPath "$repo/Test/AI.Test/Unity/AntAdsImportCheck.cs" -Destination "$game/Assets/Editor/AntAdsImportCheck.cs"
+# 让宿主实际配置与离线模型回放使用同一份预期表, 测试文件只复制到独立工程.
+Copy-Item -LiteralPath "$repo/Test/AI.Test/Unity/AntInterstitialFixture.cs" -Destination "$game/Assets/AntInterstitialFixture.cs"
 Copy-Item -LiteralPath "$repo/Test/AI.Test/Unity/AntHostCheck.cs" -Destination "$game/Assets/AntHostCheck.cs"
 Test-AntPackageLock $game $sdkCopy
 

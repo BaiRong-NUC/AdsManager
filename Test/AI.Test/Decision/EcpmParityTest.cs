@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Runtime.Serialization.Json;
 using System.Text.Json;
 using LSFramework.Ads.Decision.Data;
@@ -47,6 +48,12 @@ namespace LSFramework.Ads.Tests.AI.Test.Decision
             // 对照表另含所有等值边界. 价格分界属于格式的单元表, 模型只返回美元价格.
             var prices = file.RootElement.GetProperty("prices");
             var tiers = file.RootElement.GetProperty("tiers");
+            // 交付样本的开头是 0 和 7 两个对照价, 余下各项要与宿主回放的分界逐项一致.
+            var boundaries = prices.EnumerateArray().Skip(2).Select(value => value.GetDouble());
+            TestAssert.That(config.InterstitialBoundaries.SequenceEqual(boundaries), "插屏回放与训练导出的价格分界不一致.");
+            TestAssert.That(prices.GetArrayLength() == tiers.GetArrayLength(), "交付样本价格与预期档位数量不匹配.");
+
+            // 再核对 SDK 实际查档, 避免数值匹配但等值分界的方向发生变化.
             for (var index = 0; index < prices.GetArrayLength(); index++)
                 TestAssert.That((int)flow.Interstitial.TierFor(prices[index].GetDouble()) == tiers[index].GetInt32(),
                     $"与 Python 对照表的第 {index} 个边界不一致.");
