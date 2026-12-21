@@ -7,6 +7,7 @@ using LSFramework.Ads.Decision.Data;
 using LSFramework.Ads.Decision.Model;
 using LSFramework.Ads.Flow;
 using LSFramework.Ads.Flow.Show;
+using LSFramework.Ads.Platform.Contracts;
 using LSFramework.Ads.Storage.Statistics;
 using LSFramework.Ads.Test.Simulated;
 using LSFramework.Ads.Tests.AI.Test.Flow;
@@ -113,7 +114,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
         /// <param name="close">插屏请求的结束通知.</param>
         /// <param name="rewardType">本次激励的用途, 插屏忽略.</param>
         /// <returns>新提交给本地模拟平台的唯一会话.</returns>
-        internal AdShowSession Show(AdFormat format, Action<AdShowResult> onResult = null, Action close = null, string rewardType = null)
+        internal IAdPresentation Show(AdFormat format, Action<AdShowResult> onResult = null, Action close = null, string rewardType = null)
         {
             var count = Presenter.Requests.Count;
             var accepted = format == AdFormat.INTER

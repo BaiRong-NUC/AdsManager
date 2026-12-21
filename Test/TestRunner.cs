@@ -45,6 +45,7 @@ namespace LSFramework.Ads.Tests
             Run("Adjust 未就绪事件门禁", InitializationTest.AttributionEventWaitsForFirebaseAndDoesNotReplay);
             Run("格式配置独立降级", InitializationTest.InvalidUnitsStayLocal);
             Run("MAX 已初始化配置恢复", InitializationTest.RecoverInvalidExistingMax);
+            Run("MAX 订阅期间同步就绪", ImmediateMaxPlatform.ReadyDuringSubscription);
             Run("MAX 复用配置", InitializationTest.MaxReuseUsesExistingConfiguration);
             Run("MAX 初始化超时与迟到成功", InitializationTest.MaxInitializationTimeoutAndLateSuccess);
             Run("MAX 失败回调与后续成功", InitializationTest.MaxFailedCallbackAllowsLaterSuccess);

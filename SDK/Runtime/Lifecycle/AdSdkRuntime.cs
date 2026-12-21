@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using LSFramework.Ads.Decision.Data;
+using LSFramework.Ads.Platform.Contracts;
 using LSFramework.Ads.Flow;
 using LSFramework.Ads.Platform.Attribution;
 using LSFramework.Ads.Platform.Firebase;
@@ -29,15 +31,6 @@ namespace LSFramework.Ads.Lifecycle
         /// <summary>当前初始化与平台就绪状态快照.</summary>
         public AdSdkState State => this._state;
 
-        /// <summary>Firebase App 是否已就绪, 供默认广告出口动态判断是否允许发送.</summary>
-        internal bool IsFirebaseReady => this._firebase.IsReady;
-
-        /// <summary>MAX 是否实际返回过非空地区, 决定是否覆盖宿主模型输入中的地区.</summary>
-        internal bool HasMaxCountryCode => this._max.HasCountryCode;
-
-        /// <summary>MAX 规范化后的地区代码, 仅在 HasMaxCountryCode 为真时作为模型输入.</summary>
-        internal string MaxCountryCode => this._max.CountryCode;
-
         /// <summary>初始化受理后立即存在的流程, 仅用于记录 MAX 就绪前的展示机会.</summary>
         internal AdFlow PendingFlow => this._flow;
 
@@ -48,6 +41,7 @@ namespace LSFramework.Ads.Lifecycle
         /// <param name="config">宿主启动配置, 运行时复制其中平台配置后冻结使用.</param>
         /// <param name="flow">本次运行的广告流程, 在 MAX 就绪前不开放展示.</param>
         /// <param name="platform">可选的全屏平台资源, 由运行时统一释放.</param>
+        /// <param name="maxPlatform">本次初始化使用的 MAX 平台契约.</param>
         /// <param name="firebasePlatform">Firebase 平台适配器.</param>
         /// <param name="attributionPlatform">归因平台适配器.</param>
         /// <param name="frameScheduler">按帧推进初始化步骤的调度器.</param>
@@ -58,6 +52,7 @@ namespace LSFramework.Ads.Lifecycle
             AdsConfig config,
             AdFlow flow,
             IDisposable platform,
+            IMaxSdkPlatform maxPlatform,
             IFirebasePlatform firebasePlatform,
             IAttributionPlatform attributionPlatform,
             IFrameScheduler frameScheduler,
@@ -103,7 +98,7 @@ namespace LSFramework.Ads.Lifecycle
                 attributionConfig,
                 (name, value) => this._firebase.SetUserProperty(name, value),
                 logAttributionEvent);
-            this._max = new MaxSdkLifecycle(config.MaxInitializationTimeout, timeoutScheduler);
+            this._max = new MaxSdkLifecycle(maxPlatform, config.MaxInitializationTimeout, timeoutScheduler);
 
             this._firebase.Changed += this.OnFirebaseChanged;
             this._attribution.Changed += this.OnAttributionChanged;
@@ -252,7 +247,7 @@ namespace LSFramework.Ads.Lifecycle
                 this._firebase.RemoteConfigApplied,
                 this._attribution.IsReady,
                 maxReady,
-                maxReady ? this._max.CountryCode : "UNKNOWN",
+                maxReady ? AdCountry.Normalize(this._max.CountryCode) : "UNKNOWN",
                 maxReady ? this._max.ConsentFlowGeography : AdConsentFlowGeography.Unknown,
                 maxReady ? this._max.AppTrackingStatus : AdAppTrackingStatus.Unknown,
                 this._firebase.Error,
@@ -286,7 +281,7 @@ namespace LSFramework.Ads.Lifecycle
         /// <summary>比较两个状态快照是否需要触发宿主回调.</summary>
         /// <param name="left">上一次发布的快照.</param>
         /// <param name="right">本次构造的快照.</param>
-        /// <returns>任一字段变化时为 true.</returns>
+        /// <returns>全部状态和错误字段相等时为 true.</returns>
         private static bool StatesEqual(AdSdkState left, AdSdkState right)
         {
             return left.FirebaseReady == right.FirebaseReady
@@ -302,7 +297,7 @@ namespace LSFramework.Ads.Lifecycle
                 && string.Equals(left.MaxError, right.MaxError, StringComparison.Ordinal);
         }
 
-        /// <summary>停止帧步骤如下并释放平台适配器、流程和调度器, 允许下一轮重新初始化.</summary>
+        /// <summary>停止帧步骤并释放平台适配器、流程和调度器, 允许下一轮重新初始化.</summary>
         public void Dispose()
         {
             if (this._disposed)

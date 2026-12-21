@@ -6,7 +6,7 @@ using LSFramework.Ads.Decision.Configuration;
 using LSFramework.Ads.Decision.Data;
 using LSFramework.Ads.Decision.Features;
 using LSFramework.Ads.Flow;
-using LSFramework.Ads.Flow.Show;
+using LSFramework.Ads.Platform.Contracts;
 using LSFramework.Ads.Tests.AI.Test.Decision;
 using LSFramework.Ads.Tests.AI.Test.Preload;
 using LSFramework.Ads.Tests.AI.Test.Scheduling;
@@ -74,7 +74,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Flow
         /// <param name="baseline">是否在第三次展示前就准备好基准.</param>
         /// <param name="settle">是否在关闭前交付第三笔收益.</param>
         /// <returns>第三次普通展示的会话, 可用于模拟迟到收益.</returns>
-        internal AdShowSession CloseThird(bool baseline = true, bool settle = true)
+        internal IAdPresentation CloseThird(bool baseline = true, bool settle = true)
         {
             if (baseline)
                 Flow.OnAdLoaded(Format, "base");

@@ -17,12 +17,12 @@ namespace LSFramework.Ads.Flow.Show
     }
 
     /// <summary>一次平台展示的参数和回调入口. 每次展示创建新实例, 即使两次使用同一个 Ad Unit.</summary>
-    public sealed class AdShowSession
+    public sealed class AdShowSession : IAdPresentation
     {
         private readonly AdUnitInventory _unit; // 本次展示实际占用的库存.
         private readonly AdPreloadFlow _preload; // 会话结束后接收结果的备货流程.
         private Action<AdShowResult> _onResult; // 本次请求唯一的业务结果回调, 终态时取走.
-        internal bool WasDisplayed { get; private set; } // 确认展示后即使结束时报告失败, 仍允许匹配迟到收益.
+        public bool WasDisplayed { get; private set; } // 确认展示后即使结束时报告失败, 仍允许匹配迟到收益.
         private bool _revenueReceived; // 首笔有效收益到达后即锁定, 防止重复回调替换零值或重入计收.
         private bool _rewarded; // 即使没有业务回调也只记录一次奖励.
         private readonly AdShowOpportunity _opportunity; // 本次请求的关联快照, 允许关闭后回传收益.
@@ -32,10 +32,10 @@ namespace LSFramework.Ads.Flow.Show
         public AdFormat Format => this._unit.Format;
         public string AdUnitId => this._unit.AdUnitId;
         public string Placement { get; } // 本次请求的业务版位.
-        internal string LoadedCreative { get; } // 本次实际库存的素材标识, 展示权释放后保持不变.
-        internal string LoadedNetwork { get; } // 本次实际库存的网络, 缺失时等待展示确认补齐.
+        public string LoadedCreative { get; } // 本次实际库存的素材标识, 展示权释放后保持不变.
+        public string LoadedNetwork { get; } // 本次实际库存的网络, 缺失时等待展示确认补齐.
         internal bool IsFinished { get; private set; } // 是否已处理首次结束事件.
-        internal bool IsWaitingForReward { get; private set; } // MAX 已报告关闭, 单帧内仅接收原会话的奖励和收益.
+        public bool IsWaitingForReward { get; private set; } // MAX 已报告关闭, 单帧内仅接收原会话的奖励和收益.
 
         /// <summary>在调用平台之前绑定本次占用的单元、业务版位和奖励处理.</summary>
         /// <param name="unit">本次实际选中并已占用的单元.</param>
@@ -95,7 +95,7 @@ namespace LSFramework.Ads.Flow.Show
         /// <param name="network">本次回调的广告网络.</param>
         /// <param name="precision">平台收入精度.</param>
         /// <param name="receivedUtcMs">提前到账的原始时间, 为空时由采集时钟读取.</param>
-        internal void OnRevenuePaid(double usd, string network, string precision, long? receivedUtcMs)
+        public void OnRevenuePaid(double usd, string network, string precision, long? receivedUtcMs)
         {
             // 未确认就结束的会话不会再获得展示确认. 非法金额不能消耗后续有效回调的机会.
             if (this._revenueReceived || (IsFinished && !WasDisplayed) || !(usd >= 0 && usd <= double.MaxValue))
@@ -125,7 +125,7 @@ namespace LSFramework.Ads.Flow.Show
 
         /// <summary>已确认展示的激励先收到关闭时, 在真实关闭时刻记账并暂留全屏权.</summary>
         /// <returns>需要由平台在下一帧结束原会话时为 true, 已获奖或未展示时立即结束.</returns>
-        internal bool TryBeginRewardWait()
+        public bool TryBeginRewardWait()
         {
             if (Format != AdFormat.REWARDED || !WasDisplayed || this._rewarded || IsFinished || IsWaitingForReward)
                 return false;

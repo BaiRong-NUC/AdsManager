@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Threading;
 using LSFramework.Ads.Decision.Model;
 using LSFramework.Ads.Flow;
-using LSFramework.Ads.Flow.Show;
 using LSFramework.Ads.Tracking;
 using LSFramework.Ads.Utils.Logging;
 using LSFramework.Ads.Platform.Contracts;
@@ -78,7 +77,7 @@ namespace LSFramework.Ads.Test.Simulated
 
         /// <summary>消耗实际选中的广告, 分两次主线程调度模拟奖励和关闭.</summary>
         /// <param name="session">核心为本次展示绑定的单元、版位和回调.</param>
-        public void Show(AdShowSession session)
+        public void Show(IAdPresentation session)
         {
             // 平台库存只能消耗一次, 缺货交由流程层按展示异常释放本次占用.
             if (!this._ready.Remove((session.Format, session.AdUnitId)))

@@ -1,9 +1,9 @@
 using System;
 using System.Collections.Generic;
 using LSFramework.Ads.Flow;
-using LSFramework.Ads.Flow.Show;
 using LSFramework.Ads.Lifecycle;
 using LSFramework.Ads.Platform.Contracts;
+using LSFramework.Ads.Platform.Max;
 using LSFramework.Ads.Storage.KeyValue;
 using LSFramework.Ads.Test.Simulated;
 using LSFramework.Ads.Tests.AI.Test.Scheduling;
@@ -112,7 +112,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Lifecycle
     {
         /// <summary>忽略展示请求, 本次用例只核对预加载时序.</summary>
         /// <param name="session">展示会话.</param>
-        public void Show(AdShowSession session)
+        public void Show(IAdPresentation session)
         {
         }
     }
@@ -197,6 +197,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Lifecycle
                 config,
                 flow,
                 null,
+                new MaxSdkPlatform(),
                 this.Firebase,
                 this.Attribution,
                 this.Frames,

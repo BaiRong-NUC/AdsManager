@@ -5,6 +5,7 @@ using LSFramework.Ads.Decision.Model;
 using LSFramework.Ads.Flow;
 using LSFramework.Ads.Flow.Show;
 using LSFramework.Ads.Lifecycle;
+using LSFramework.Ads.Platform.Max;
 using LSFramework.Ads.Storage.KeyValue;
 using LSFramework.Ads.Storage.Tracking;
 using LSFramework.Ads.Utils.Logging;
@@ -13,7 +14,6 @@ using LSFramework.Ads.Utils.Scheduling;
 using System.Threading.Tasks;
 using LSFramework.Ads.Platform.Adjust;
 using LSFramework.Ads.Platform.Firebase;
-using LSFramework.Ads.Platform.Max;
 using LSFramework.Ads.Tracking.Firebase;
 #else
 using LSFramework.Ads.Test.Simulated;
@@ -203,6 +203,7 @@ namespace LSFramework.Ads
                     config,
                     flow,
                     platform,
+                    new MaxSdkPlatform(),
                     new FirebasePlatform(),
                     new AdjustPlatform(),
                     frameScheduler,
@@ -312,6 +313,7 @@ namespace LSFramework.Ads
                     config,
                     flow,
                     null,
+                    new MaxSdkPlatform(),
                     new SimulatedFirebasePlatform(),
                     new SimulatedAttributionPlatform(),
                     frameScheduler,

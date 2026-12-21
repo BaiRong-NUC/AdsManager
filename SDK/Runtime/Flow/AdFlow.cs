@@ -13,7 +13,7 @@ using LSFramework.Ads.Platform.Contracts;
 namespace LSFramework.Ads.Flow
 {
     /// <summary>宿主的广告流程入口. 展示请求和平台加载回调须在同一调度线程上交付.</summary>
-    public sealed class AdFlow : IDisposable
+    public sealed class AdFlow : IAdPlatformCallbacks, IDisposable
     {
         private readonly AdPreloader _preloader; // 两种格式共用的加载与结果分发入口.
         private readonly AdPreloadFlow _rewarded; // 激励备货与展示选择.
@@ -115,13 +115,13 @@ namespace LSFramework.Ads.Flow
         /// <summary>MAX 仅为本次初始化实际启用的格式绑定静态事件.</summary>
         /// <param name="format">待绑定的广告格式.</param>
         /// <returns>存在对应的备货流程时为真.</returns>
-        internal bool HandlesFormat(AdFormat format) => PreloadFor(format) != null;
+        public bool HandlesFormat(AdFormat format) => PreloadFor(format) != null;
 
         /// <summary>核对本次运行已登记的格式和单元, 关闭后仍可匹配迟到的收益.</summary>
         /// <param name="format">MAX 事件所属格式.</param>
         /// <param name="id">平台回传的单元标识.</param>
         /// <returns>当前运行周期实际登记过该单元且流程仍有效时为真.</returns>
-        internal bool OwnsUnit(AdFormat format, string id) =>
+        public bool OwnsUnit(AdFormat format, string id) =>
             !this._disposed && this._preloader.Inventory.TryGet(format, id, out _);
 
 #if UNITY_5_3_OR_NEWER

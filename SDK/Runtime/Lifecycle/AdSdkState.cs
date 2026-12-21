@@ -1,3 +1,5 @@
+using LSFramework.Ads.Platform.Contracts;
+
 namespace LSFramework.Ads.Lifecycle
 {
     /// <summary>AdsManager 初始化与平台就绪状态的不可变快照.</summary>

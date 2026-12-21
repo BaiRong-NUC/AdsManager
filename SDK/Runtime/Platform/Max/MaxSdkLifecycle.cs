@@ -1,17 +1,15 @@
 using System;
-using LSFramework.Ads.Decision.Data;
-using LSFramework.Ads.Lifecycle;
+using LSFramework.Ads.Platform.Contracts;
 using LSFramework.Ads.Utils.Logging;
 using LSFramework.Ads.Utils.Scheduling;
-#if !UNITY_5_3_OR_NEWER
-using LSFramework.Ads.Test.Simulated;
-#endif
 
 namespace LSFramework.Ads.Platform.Max
 {
     /// <summary>管理 MAX 初始化或复用, 并保存国家码、Consent Flow 地理区域和 iOS ATT 状态.</summary>
     public sealed class MaxSdkLifecycle : IDisposable
     {
+        private readonly IMaxSdkPlatform _platform; // 只访问本次注入的查询、订阅与启动入口.
+        private bool _released; // 成功和退出共享一次退订, 兼容非幂等平台.
         private readonly TimeSpan _timeout; // 等待 OnSdkInitializedEvent 的最长时间, 小于等于零时关闭超时.
         private readonly IScheduler _timeoutScheduler; // 将超时回调投递回主线程的调度器, 可为空.
         private IDisposable _timeoutTask; // 当前等待 MAX 初始化回调的超时任务.
@@ -25,11 +23,8 @@ namespace LSFramework.Ads.Platform.Max
         /// <summary>MAX 初始化失败或超时原因, 成功时为空.</summary>
         public string Error { get; private set; }
 
-        /// <summary>MAX 返回并规范化后的地区代码, 未返回有效地区时为 UNKNOWN.</summary>
-        public string CountryCode { get; private set; } = "UNKNOWN";
-
-        /// <summary>MAX 是否实际返回过非空地区文本, 供模型输入区分未知与未提供.</summary>
-        internal bool HasCountryCode { get; private set; }
+        /// <summary>MAX 提供的原始地区代码, 规范化由运行时发布状态时完成.</summary>
+        public string CountryCode { get; private set; }
 
         /// <summary>MAX 返回的 Consent Flow 用户地理区域.</summary>
         public AdConsentFlowGeography ConsentFlowGeography { get; private set; } = AdConsentFlowGeography.Unknown;
@@ -40,11 +35,21 @@ namespace LSFramework.Ads.Platform.Max
         /// <summary>MAX 就绪或失败状态发生变化时触发.</summary>
         public event Action Changed;
 
-        /// <summary>绑定等待上限和可选的超时调度器.</summary>
-        /// <param name="timeout">等待 MAX 初始化回调的最长时间, 小于等于零时关闭超时.</param>
-        /// <param name="timeoutScheduler">主线程超时调度器, 为空时不登记超时.</param>
+        /// <summary>提供独立调用时沿用的默认 MAX 适配器.</summary>
+        /// <param name="timeout">等待就绪的最长时间.</param>
+        /// <param name="timeoutScheduler">可选的超时调度器.</param>
         public MaxSdkLifecycle(TimeSpan timeout, IScheduler timeoutScheduler = null)
+            : this(new MaxSdkPlatform(), timeout, timeoutScheduler)
         {
+        }
+
+        /// <summary>接收宿主组装的平台和调度器, 无需访问任何 MAX 静态对象.</summary>
+        /// <param name="platform">当前运行独享的 MAX 平台适配器.</param>
+        /// <param name="timeout">等待就绪的最长时间, 小于等于零时关闭超时.</param>
+        /// <param name="timeoutScheduler">可选的超时调度器.</param>
+        public MaxSdkLifecycle(IMaxSdkPlatform platform, TimeSpan timeout, IScheduler timeoutScheduler = null)
+        {
+            this._platform = platform ?? throw new ArgumentNullException(nameof(platform));
             this._timeout = timeout;
             this._timeoutScheduler = timeoutScheduler;
         }
@@ -57,14 +62,17 @@ namespace LSFramework.Ads.Platform.Max
                 return;
             this._started = true;
 
-            // 订阅必须早于初始化, 以便外部已初始化或同步回调时都能拿到配置.
-            MaxSdkCallbacks.OnSdkInitializedEvent += this.OnSdkInitialized;
             try
             {
+                // 先绑定再查询, 即便适配器在绑定时同步发布就绪, 也只会开放一次流程.
+                this._platform.Subscribe(this.OnSdkInitialized);
+                if (this._disposed || this._ready)
+                    return;
+
                 // 宿主或其他模块已经初始化时只读回配置, 不再次调用 InitializeSdk.
-                if (MaxSdk.IsInitialized())
+                if (this._platform.IsInitialized)
                 {
-                    var existing = MaxSdk.GetSdkConfiguration();
+                    var existing = this._platform.GetConfiguration();
                     this.ApplyConfiguration(existing, "Reuse");
                     // 其他模块可能仍在提交最终配置, 无效时保留订阅, 只接受一次后续成功.
                     return;
@@ -84,7 +92,7 @@ namespace LSFramework.Ads.Platform.Max
                 }
 
                 AdsLog.Info("发起 MAX SDK 初始化.");
-                MaxSdk.InitializeSdk();
+                this._platform.Initialize();
             }
             catch (Exception exception)
             {
@@ -94,7 +102,7 @@ namespace LSFramework.Ads.Platform.Max
 
         /// <summary>处理 MAX 初始化回调, 成功时冻结环境信息并解除订阅.</summary>
         /// <param name="configuration">MAX 回传的设备配置.</param>
-        private void OnSdkInitialized(MaxSdkBase.SdkConfiguration configuration)
+        private void OnSdkInitialized(MaxSdkConfiguration configuration)
         {
             if (this._disposed || this._ready)
                 return;
@@ -105,32 +113,29 @@ namespace LSFramework.Ads.Platform.Max
         /// <summary>保存有效配置并通知状态变化, 超时后迟到成功同样走此入口.</summary>
         /// <param name="configuration">MAX 返回的配置.</param>
         /// <param name="mode">本次配置来自复用还是新初始化, 仅用于日志.</param>
-        private void ApplyConfiguration(MaxSdkBase.SdkConfiguration configuration, string mode)
+        private void ApplyConfiguration(MaxSdkConfiguration configuration, string mode)
         {
-            if (this._disposed)
+            if (this._disposed || this._ready)
                 return;
             if (configuration == null)
             {
                 this.Fail("MAX 初始化成功回调缺少配置.");
                 return;
             }
-            if (!configuration.IsSuccessfullyInitialized)
+            if (!configuration.Success)
             {
                 this.Fail("MAX SDK 未成功初始化.");
                 return;
             }
 
-            // 成功配置落地后停止超时并解除静态订阅, 重复回调不再改变环境快照.
-            this.DisposeTimeout();
-            MaxSdkCallbacks.OnSdkInitializedEvent -= this.OnSdkInitialized;
+            // 先标记已完成再退订, 释放期间的重入通知不能覆盖本次配置.
             this._ready = true;
+            this.DisposeTimeout();
+            this.ReleasePlatform();
             this.Error = null;
-
-            var rawCountry = configuration.CountryCode;
-            this.HasCountryCode = !string.IsNullOrWhiteSpace(rawCountry);
-            this.CountryCode = AdCountry.Normalize(rawCountry);
-            this.ConsentFlowGeography = MapConsentFlowGeography(configuration.ConsentFlowUserGeography);
-            this.AppTrackingStatus = ReadTrackingStatus(configuration);
+            this.CountryCode = configuration.CountryCode;
+            this.ConsentFlowGeography = configuration.Geography;
+            this.AppTrackingStatus = configuration.TrackingStatus;
 
             AdsLog.Info($"MAX SDK 已就绪, mode={mode}, country={this.CountryCode}, " +
                 $"geography={this.ConsentFlowGeography}, att={this.AppTrackingStatus}.");
@@ -149,54 +154,21 @@ namespace LSFramework.Ads.Platform.Max
             this.NotifyChanged();
         }
 
-        /// <summary>把 MAX 地理区域枚举转换为 SDK 的厂商无关枚举.</summary>
-        /// <param name="geography">MAX 配置中的地理区域.</param>
-        /// <returns>SDK 状态使用的 Consent Flow 地理区域.</returns>
-        private static AdConsentFlowGeography MapConsentFlowGeography(MaxSdkBase.ConsentFlowUserGeography geography)
+        /// <summary>成功或退出后解除本轮订阅, 单独隔离第三方释放异常.</summary>
+        private void ReleasePlatform()
         {
-            return geography switch
+            if (this._released)
+                return;
+            this._released = true;
+            try
             {
-                MaxSdkBase.ConsentFlowUserGeography.Gdpr => AdConsentFlowGeography.Gdpr,
-                MaxSdkBase.ConsentFlowUserGeography.Other => AdConsentFlowGeography.Other,
-                _ => AdConsentFlowGeography.Unknown
-            };
-        }
-
-        /// <summary>读取当前平台可用的 ATT 状态, Android 构建不访问 MAX 的 iOS 专属属性.</summary>
-        /// <param name="configuration">MAX 返回的配置.</param>
-        /// <returns>SDK 状态使用的 ATT 状态.</returns>
-        private static AdAppTrackingStatus ReadTrackingStatus(MaxSdkBase.SdkConfiguration configuration)
-        {
-#if UNITY_5_3_OR_NEWER
-#if UNITY_EDITOR || UNITY_IPHONE || UNITY_IOS
-            return MapTrackingStatus(configuration.AppTrackingStatus);
-#else
-            return AdAppTrackingStatus.Unknown;
-#endif
-#else
-            return configuration.HasAppTrackingStatus
-                ? MapTrackingStatus(configuration.AppTrackingStatus)
-                : AdAppTrackingStatus.Unknown;
-#endif
-        }
-
-#if !UNITY_5_3_OR_NEWER || UNITY_EDITOR || UNITY_IPHONE || UNITY_IOS
-        /// <summary>把 MAX ATT 枚举转换为 SDK 状态枚举.</summary>
-        /// <param name="status">MAX 返回的 ATT 状态.</param>
-        /// <returns>SDK 状态使用的 ATT 状态.</returns>
-        private static AdAppTrackingStatus MapTrackingStatus(MaxSdkBase.AppTrackingStatus status)
-        {
-            return status switch
+                this._platform.Dispose();
+            }
+            catch (Exception exception)
             {
-                MaxSdkBase.AppTrackingStatus.Unavailable => AdAppTrackingStatus.Unavailable,
-                MaxSdkBase.AppTrackingStatus.NotDetermined => AdAppTrackingStatus.NotDetermined,
-                MaxSdkBase.AppTrackingStatus.Restricted => AdAppTrackingStatus.Restricted,
-                MaxSdkBase.AppTrackingStatus.Denied => AdAppTrackingStatus.Denied,
-                MaxSdkBase.AppTrackingStatus.Authorized => AdAppTrackingStatus.Authorized,
-                _ => AdAppTrackingStatus.Unknown
-            };
+                AdsLog.Warn($"MAX 初始化事件退订异常, 后续通知由当前状态拦截. {exception}");
+            }
         }
-#endif
 
         /// <summary>记录 MAX 初始化失败原因并通知状态变化.</summary>
         /// <param name="message">对外公开的失败原因.</param>
@@ -250,7 +222,7 @@ namespace LSFramework.Ads.Platform.Max
                 return;
 
             this._disposed = true;
-            MaxSdkCallbacks.OnSdkInitializedEvent -= this.OnSdkInitialized;
+            this.ReleasePlatform();
             this.DisposeTimeout();
         }
     }
