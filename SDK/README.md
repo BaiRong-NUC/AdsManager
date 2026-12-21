@@ -1,74 +1,151 @@
 # AdsManager
 
-本文按当前源码说明游戏接口。激励单回调处于未发布状态，安装示例中的 `v1.0.0` 是此前的测试快照。[变更记录](CHANGELOG.md)
+本文对应 13.9.9 源码。Ant 测试分支已用单一 `AdsManager.Init` 启动，支持插屏、激励、Banner、Firebase 和 Adjust。包清单中的 `1.0.0` 尚未重新发布，历史标签 `v1.0.0` 是早期四依赖版本。[变更记录](CHANGELOG.md)
 
 ## 安装
 
+根 [SDK/package.json](package.json) 是唯一 UPM 入口，声明并带入 MAX 9.7.1、EDM4U 1.2.190、Firebase App/Analytics/RemoteConfig/Crashlytics 13.4.0 与 Adjust 5.6.0 共 7 项依赖。原 `SDK/Runtime/package.json` 复用游戏 `Assets` 插件的入口已退役。同一套第三方插件在工程内只能保留一份解析来源。
+
 ### Ant 本地联调
 
-Ant 已在 `Assets` 安装 MAX、Firebase 和 EDM4U。联调当前源码时，在 Unity 的 **Window → Package Manager → + → Install package from disk** 选择 [SDK/Runtime/package.json](Runtime/package.json)。这个入口直接编译本地源码，复用游戏的插件。修改 SDK 后回到 Unity 刷新即可。
+联调当前源码时，按下方步骤准备依赖来源后，在 Unity 的 **Window → Package Manager → + → Install package from disk** 选择根 [SDK/package.json](package.json)。这个入口直接编译本地源码，并由包清单解析全部第三方依赖。修改 SDK 后回到 Unity 刷新即可。
 
-Ant 测试分支的 `Packages/manifest.json` 在 `dependencies` 中使用以下条目。路径从游戏的 `Packages/` 目录算起，两个仓库位置变化时重新选择本地清单。
+Ant 已完成以下迁移。其他工作副本可以用同一清单核对安装。
 
-```text
-"com.lsframework.ads": "file:../../../../../C#/AdsManager/SDK/Runtime"
+1. 让 UPM 提供 MAX、Adjust、EDM4U 及 Firebase 四件套的脚本与原生库。清理 `Assets` 中相同插件的实现、重复资源和静态库时，保留游戏自己的 `Assets/MaxSdk/Resources/AppLovinSettings.asset`、`Assets/Adjust/Resources/AdjustSettings.asset`、`Assets/MaxSdk/Mediation/` 下的 18 组网络声明、`Assets/MaxSdk/AppLovin/Editor/Dependencies.xml` 中的 UMP 4.0.0 及对应 `.meta`。同时保留 `Assets/google-services.json`、项目自己的 iOS `GoogleService-Info.plist`（如有）和 `ProjectSettings/AppLovinInternalSettings.json`。
+2. Google 官方 Unity scoped registry 已不可用（`https://unityregistry-pa.googleapis.com` 返回 404）。将 5 个 Google 官方 `.tgz`（EDM4U 与 Firebase App/Analytics/RemoteConfig/Crashlytics 13.4.0）放到工程根目录的 `GooglePackages/`，与 `Packages/` 同级，并在清单中用 `file:../GooglePackages/...` 引用。该目录不能放在 `Packages/` 内，否则 Unity 会把它当作缺少 `package.json` 的内嵌包。
+3. 在 `Packages/manifest.json` 配置 AppLovin 与 OpenUPM 两个 scoped registry，并把 `com.lsframework.ads` 改为引用根 `SDK` 目录。路径从游戏的 `Packages/` 目录算起，两个仓库位置变化时重新选择本地清单。
+
+```json
+{
+  "scopedRegistries": [
+    {
+      "name": "AppLovin",
+      "url": "https://unity.packages.applovin.com/",
+      "scopes": ["com.applovin"]
+    },
+    {
+      "name": "OpenUPM",
+      "url": "https://package.openupm.com",
+      "scopes": ["com.adjust.sdk"]
+    }
+  ],
+  "dependencies": {
+    "com.google.external-dependency-manager": "file:../GooglePackages/com.google.external-dependency-manager-1.2.190.tgz",
+    "com.google.firebase.analytics": "file:../GooglePackages/com.google.firebase.analytics-13.4.0.tgz",
+    "com.google.firebase.app": "file:../GooglePackages/com.google.firebase.app-13.4.0.tgz",
+    "com.google.firebase.crashlytics": "file:../GooglePackages/com.google.firebase.crashlytics-13.4.0.tgz",
+    "com.google.firebase.remote-config": "file:../GooglePackages/com.google.firebase.remote-config-13.4.0.tgz",
+    "com.lsframework.ads": "file:../../../../../C#/AdsManager/SDK"
+  }
+}
 ```
 
-在 `Packages/packages-lock.json` 中核对 `com.lsframework.ads` 的 `source` 为 `local`、`depth` 为 `0`、`dependencies` 为空对象。联调时 Unity 编译本地工作区中的文件，包括未提交的修改。
+在 `Packages/packages-lock.json` 中核对 `com.lsframework.ads` 的 `source` 为 `local`、`depth` 为 `0` 且 `dependencies` 列出 7 项声明；5 个 Google 包的 `source` 为 `local-tarball`，`com.applovin.mediation.ads` 与 `com.adjust.sdk` 的 `source` 为 `registry`。每个第三方包只有一条解析记录，且版本与根包声明一致。成员和构建机需保留同一份 `GooglePackages/`；联调时 Unity 编译本地工作区中的文件，包括未提交的修改。
 
 ### Git 安装
 
-打开 Unity 的 **Window → Package Manager → + → Install package from git URL**。根据项目的插件位置选择下方一个地址。两种入口均使用 `com.lsframework.ads`，包含同一份运行时代码、程序集和内置模型。Gitee 使用 HTTPS，阿里云 Codeup 使用已配置仓库读取权限的 SSH 密钥。
-
-#### 项目已通过 Assets 安装插件
-
-Ant 在 `Assets/MaxSdk`、`Assets/Firebase` 和 `Assets/ExternalDependencyManager` 中已有下表所列插件。`?path=/Runtime` 直接复用游戏的 `MaxSdk.Scripts` 和 `Firebase.Analytics.dll`，无需重复安装。
+先按上一节配置五个 Google 归档与两个注册表，再在 **Package Manager → Install package from git URL** 中指定含本次代码的提交。源码仓库的包位于 `SDK/`，发布仓库的包位于根目录。以下模板中的 `<commit>` 填写对应仓库中可读取的完整提交哈希。
 
 ```text
-https://gitee.com/BaiRong-NUC/AdsManager.git?path=/Runtime#v1.0.0
-ssh://git@codeup.aliyun.com/67ce6fd9e77e9167fa2fc500/admanager/AdsManager.git?path=/Runtime#v1.0.0
+https://gitee.com/BaiRong-NUC/AdsManager.git?path=/SDK#<commit>
+ssh://git@codeup.aliyun.com/67ce6fd9e77e9167fa2fc500/admanager/AdsManager.git?path=/SDK#<commit>
 ```
 
-#### 新项目或使用 UPM 管理插件的项目
+本次已验证本机 Git 源码提交的 `?path=/SDK` 安装。远端发布后可直接用发布提交的 `#<commit>` 安装根包。安装后比对 `Packages/packages-lock.json` 的 `hash` 与 7 项 `dependencies`。
 
-[包清单](package.json)声明 MAX 和 Firebase Analytics 两项直接依赖。首次接入时，按下表顺序下载缺少的官方 `.tgz`，用 **Install package from tarball** 逐项安装。Unity 通过项目清单引用本地包，安装后保留这些文件。团队成员和构建机应使用项目约定的相对路径。
+### 官方安装包
+
+Google 的 5 个包必须使用下表 1 至 5 的官方 `.tgz`，因为官方 scoped registry 已不可用。AppLovin 与 Adjust 优先使用 scoped registry，不能访问 registry 时再下载表中 6、7 项并用 **Install package from tarball** 逐项安装。也可以运行 PowerShell 7.2 或更高版本的[依赖下载脚本](../Tool/AI.Scripts/Get-AdsDependencies.ps1)，一次下载并校验全部 7 个包；其中 Google 的 5 个 `.tgz` 放入工程根目录 `GooglePackages/`，其余两项按 registry 或 tarball 二选一。Unity 通过项目清单按版本引用本地包，安装后保留这些文件；团队成员和构建机应使用项目约定的相对路径。同一版本不要同时保留 `.tgz` 与 registry 解析结果。
 
 | 顺序 | 依赖 | 官方安装包 |
 | --- | --- | --- |
 | 1 | External Dependency Manager for Unity | [1.2.190](https://dl.google.com/games/registry/unity/com.google.external-dependency-manager/com.google.external-dependency-manager-1.2.190.tgz) |
 | 2 | Firebase App | [13.4.0](https://dl.google.com/games/registry/unity/com.google.firebase.app/com.google.firebase.app-13.4.0.tgz) |
 | 3 | Firebase Analytics | [13.4.0](https://dl.google.com/games/registry/unity/com.google.firebase.analytics/com.google.firebase.analytics-13.4.0.tgz) |
-| 4 | AppLovin MAX | [9.7.1](https://unity.packages.applovin.com/com.applovin.mediation.ads/-/com.applovin.mediation.ads-9.7.1.tgz) |
-
-也可以用 PowerShell 7.2 或更高版本运行[依赖下载脚本](../Tool/AI.Scripts/Get-AdsDependencies.ps1)，一次下载并校验全部四个包。已安装这些 UPM 包的项目直接添加下列任一 Git 地址。
-
-```text
-https://gitee.com/BaiRong-NUC/AdsManager.git#v1.0.0
-ssh://git@codeup.aliyun.com/67ce6fd9e77e9167fa2fc500/admanager/AdsManager.git#v1.0.0
-```
-
-`#v1.0.0` 固定版本。跟随发布分支时将后缀改为 `#upm`，在 Package Manager 中更新 Git 依赖后核对 `Packages/packages-lock.json` 中的 `hash`。
+| 4 | Firebase Remote Config | [13.4.0](https://dl.google.com/games/registry/unity/com.google.firebase.remote-config/com.google.firebase.remote-config-13.4.0.tgz) |
+| 5 | Firebase Crashlytics | [13.4.0](https://dl.google.com/games/registry/unity/com.google.firebase.crashlytics/com.google.firebase.crashlytics-13.4.0.tgz) |
+| 6 | AppLovin MAX | [9.7.1](https://unity.packages.applovin.com/com.applovin.mediation.ads/-/com.applovin.mediation.ads-9.7.1.tgz) |
+| 7 | Adjust | [5.6.0](https://package.openupm.com/com.adjust.sdk/-/com.adjust.sdk-5.6.0.tgz) |
 
 ### 完整 SDK 包
 
-需要离线导入时，将 `AdsManager-1.0.0.zip` 解压到包含 `Assets`、`Packages` 和 `ProjectSettings` 的项目根目录。Unity 从 `Packages/` 识别 AdsManager 和四个内嵌依赖包。每个插件只保留一份。
+使用本次源码导出的 `AdsManager-<version>.zip`，将其中 `Packages/` 合入项目。Unity 应识别 AdsManager 和七个内嵌依赖包。合入前核对同名内嵌目录、清单来源与版本，保留一份实现和游戏配置。
 
 ### 项目配置
 
-游戏使用自定义程序集时添加 `AdsManager` 引用。配置 MAX SDK Key、广告网络、Firebase 平台配置文件及用户授权。移动端原生依赖由 EDM4U 和平台构建工具解析。若游戏已启动 MAX，在其初始化成功后调用 `AdsManager.Init(config)` 即可直接开始备货。
+游戏使用自定义程序集时添加 `AdsManager` 引用。配置 MAX SDK Key、广告网络、Firebase 平台配置文件、`ProjectSettings/AppLovinInternalSettings.json` 中的 Consent Flow 选项，以及 `AdsConfig` 中的 Firebase、Remote Config 与 Adjust 配置。移动端原生依赖由 EDM4U 和平台构建工具解析。
+
+第三方 SDK 初始化统一由 `AdsManager` 完成，游戏不再调用 `FirebaseApp.CheckAndFixDependenciesAsync()`、`Adjust.InitSdk()` 或 `MaxSdk.InitializeSdk()`，也不再在业务代码直接调用 `FirebaseAnalytics`、`FirebaseRemoteConfig`、`Crashlytics` 或 `Adjust`。若宿主在 `Init` 之前已经初始化 MAX，SDK 会通过 `MaxSdk.GetSdkConfiguration()` 复用配置，不重复初始化。
+
+### 公开类型迁移
+
+下表中的命名空间均以 `LSFramework.Ads.` 开头。迁移后重新编译调用方，Unity 资源随原 `.meta` 移动。
+
+| 类型 | 原命名空间 | 当前命名空间 |
+| --- | --- | --- |
+| `AdShowContext` | `Flow.Show` | `Contracts` |
+| `AdLoadReason` | `Tracking.Events` | `Contracts` |
+| `IAdEventSink`、`IAdDecisionSnapshotSink` | `Tracking` | `Tracking.Events` |
+| `IAdStatisticsStore` | `Storage.Statistics` | `Decision.Features` |
+| `AdConsentFlowGeography`、`AdAppTrackingStatus` | `Lifecycle` | `Platform.Contracts` |
+
+`AdShowResult` 位于 `Flow.Show`。自定义展示平台通过 `IAdPresentation` 接收单次展示，MAX 加载回调用 `IAdPlatformCallbacks`。初始化统一走 `AdsManager.Init(config)`。原 `UseUsInterstitialExperiment()` 调用改为由游戏装配单元和分界，见[美国插屏实验](#美国插屏实验)。
 
 ## 初始化与展示
 
-在 Firebase 已就绪且允许采集后，从 Unity 主线程调用。上线前停用游戏里针对同一批广告的重复埋点，特别是 MAX 收益回调。
+Ant 的 `AntAppBootstrapper` 在 `LoadingHeavyWorkGate` 开放后调用 `AdsManager.Init(AntAdConfigSource.Create())`。示例中的属性提供方、实验表、令牌和回调由游戏传入。初始化使用 Unity 主线程。
 
 ```csharp
+using System.Collections.Generic;
 using LSFramework.Ads;
+using LSFramework.Ads.Contracts;
 using LSFramework.Ads.Flow.Show;
+using LSFramework.Ads.Tracking.Analytics;
+using LSFramework.Ads.Platform.Attribution;
+using LSFramework.Ads.Platform.Contracts;
+using LSFramework.Ads.Platform.Firebase;
 
-// 在同一份配置中填入插屏和激励各自的基准单元 ID. 未配置的格式停用.
+// 在同一份配置中填入插屏和激励各自的基准单元 ID, 未配置的格式停用.
 var config = new AdsConfig(
     rewardedIds: new[] { "rewarded-base-id" },
-    interstitialIds: new[] { "interstitial-base-id" });
+    interstitialIds: new[] { "interstitial-base-id" })
+{
+    Banner = new BannerConfig { AdUnitId = "banner-id" },
+    Revenue = new AdRevenueConfig(),
+    Firebase = new FirebaseConfig
+    {
+        Crashlytics = new CrashlyticsConfig { ReportUncaughtExceptionsAsFatal = true },
+        FirstVersion = new FirstVersionConfig { PlayerPrefsKey = "FirstVersion", PropertyName = "first_version" },
+        InitialUserProperties = ReadAnalyticsProperties,
+        RemoteConfig = new RemoteConfigConfig
+        {
+            Defaults = remoteDefaults,
+            CacheHours = 12,
+            Fields = remoteFields,
+            OnApplied = snapshot => ApplyGameAbValues(snapshot)
+        }
+    },
+    Attribution = new AttributionConfig
+    {
+        AppToken = adjustAppToken,
+        Environment = AttributionEnvironment.Production,
+        LogLevel = AttributionLogLevel.Info,
+        CostDataEnabled = true,
+        InitialUserProperties = ReadAdjustProperties,
+        UserPropertyBindings = new List<AttributionUserPropertyBinding>
+        {
+            new AttributionUserPropertyBinding
+            {
+                PropertyName = "campaign",
+                Field = AttributionField.Campaign,
+                DefaultValue = "null"
+            }
+        },
+        OnAttribution = info => ApplyAttribution(info)
+    },
+    OnStateChanged = state => ApplySdkState(state)
+};
 AdsManager.Init(config);
 
 // 每局开始时更新, 展示请求会保留当时的快照.
@@ -76,7 +153,33 @@ AdsManager.UpdateGameContext(new AdShowContext { LevelId = "12", UnitId = "round
 AdsManager.TryShowInterstitial("GameWin");
 ```
 
-`Init` 返回成功表示已接受启动请求，库存还需等待 MAX 加载。激励使用 `RewardedIds`，通过 `TryShowRewarded(placement, onResult)` 接收一次最终结果。默认启用本地统计和梯度加载失败退档。
+`Init` 返回 `true` 表示已受理启动请求。平台状态和库存需分别读取。通过 `AdsManager.State` 或 `AdsConfig.OnStateChanged` 读取 `FirebaseReady`、`RemoteConfigApplied`、`AttributionReady`、`MaxReady`、`CountryCode`、`ConsentFlowGeography`、`AppTrackingStatus` 和各平台错误原因。激励使用 `RewardedIds`，通过 `TryShowRewarded(placement, onResult)` 接收一次最终结果。默认启用本地统计和梯度加载失败退档。
+
+### SDK 托管初始化
+
+初始化由 `AdSdkRuntime` 按帧推进。Firebase 依赖检查失败或超时、Adjust 失败、MAX 失败或超时都不阻塞已排定的后续步骤；迟到成功只更新状态并允许之后的事件，不补发此前事件，也不重复初始化其他平台。
+
+| 时机 | SDK 执行内容 | 状态与失败处理 |
+| --- | --- | --- |
+| 第 0 帧 | 调用一次 `FirebaseApp.CheckAndFixDependenciesAsync()`，不等待结果 | 返回 `Available` 后依次配置 Crashlytics 致命异常开关、首次版本只写一次并写入用户属性，然后设置 Remote Config 默认值、拉取、激活、映射字段属性并调用一次 `OnApplied` |
+| 第 +5 帧 | 调用一次 `Adjust.InitSdk` 并注册归因回调 | 初始化调用成功即 `AttributionReady=true`；`AppToken` 缺失或调用抛错时记录 `AttributionError`，MAX 仍按 +10 帧启动 |
+| 第 +10 帧 | 先订阅 `OnSdkInitializedEvent`；MAX 已初始化则读取 `GetSdkConfiguration()` 复用，否则登记超时并调用一次 `InitializeSdk()` | 成功后保存 `CountryCode`、`ConsentFlowGeography` 和 iOS `AppTrackingStatus`；失败或超时记录 `MaxError`，迟到成功仍会更新状态 |
+| MAX 就绪后 +5 帧 | 按配置创建隐藏的 Banner，开放活动流程并为已启用的全屏格式预加载 | 展示预览与请求从此可用；初始化期间的全屏请求安全结束 |
+
+超时和次数均由配置驱动。`FirebaseConfig.DependencyTimeout` 默认 15 秒，`RemoteConfigConfig.FetchTimeout` 默认 10 秒，`AdsConfig.MaxInitializationTimeout` 默认 15 秒，小于等于零关闭对应超时。
+
+| 状态字段 | 含义 |
+| --- | --- |
+| `FirebaseReady` | Firebase App 可用，默认远程埋点与 `FirebaseReporter` 开始生效 |
+| `RemoteConfigApplied` | Remote Config 已应用远程值或回退默认值，`OnApplied` 只调用一次 |
+| `AttributionReady` | 归因平台初始化调用成功 |
+| `MaxReady` | MAX 返回有效配置，全屏流程已开放或即将开放首轮预加载 |
+| `CountryCode`、`ConsentFlowGeography`、`AppTrackingStatus` | MAX 返回的规范化国家码、Consent Flow 地理区域与 iOS ATT 状态 |
+| `FirebaseError`、`RemoteConfigError`、`AttributionError`、`MaxError` | 对应步骤的失败或降级原因，成功时为空 |
+
+Remote Config 失败、无网络或超时都会回退到 `RemoteConfigConfig.Defaults` 构造的 `RemoteConfigSnapshot`，并保持广告与 Firebase 事件可用。本进程第一次非空归因回调会同步配置的 Firebase 用户属性、按旧口径发送一次 `ls_adjust_callback`，再调用 `OnAttribution`。
+
+**Consent Flow** 是 MAX 自带的条款与隐私同意流程（Android Google UMP、iOS UMP/ATT），由 `ProjectSettings/AppLovinInternalSettings.json` 配置，在 `MaxSdk.InitializeSdk()` 后由 MAX 自动执行，不是 Firebase/Adjust 的分析采集开关。SDK 沿用初始化成功即可采集的规则。Firebase 依赖检查成功后自动采集与事件发送生效，Adjust 初始化成功后归因与事件生效；不新增分析同意弹层、`PlayerPrefs` 开关或停采调用，也不调用 `SetAnalyticsCollectionEnabled(false)`。
 
 ### 激励结果
 
@@ -115,11 +218,14 @@ AdsManager.TryShowRewarded("Revive", result =>
 
 | 游戏操作 | SDK 行为 |
 | --- | --- |
-| 在 Unity 主线程调用 `Init(config)` | 启动期间重复调用复用原配置。单元列表为空的格式停用 |
+| 在 Unity 主线程调用 `Init(config)` | 按固定帧序启动 Firebase、Adjust、MAX。重复调用复用原运行时。Base 缺失只停用相应格式，重复或空梯度、分界数量错误或无效只使该格式退回 Base |
+| 读取 `AdsManager.State` 或配置 `OnStateChanged` | 获取 Firebase、Remote Config、归因和 MAX 就绪状态、国家码、Consent Flow 地理区域、iOS ATT 状态及失败原因 |
 | 进入关卡调用 `UpdateGameContext` | 每次进入生成新的 `UnitId`，同一关卡可沿用 `LevelId` 和 `Flag`。离开传 `null` 清空。单次展示传 `context` 可覆盖本次对局 |
 | `IsInterstitialReady()` 或 `IsRewardedReady()` | 从主线程预览全屏权和实际库存，任一可用的梯度或 Base 都能返回 `true`。查询只读，允许重复调用 |
 | `TryPreloadInterstitial()` 或 `TryPreloadRewarded()` | 发出新请求时返回 `true`，命中库存或复用在途请求时返回 `false` |
 | 游戏按进度决定版位并调用 `TryShow` 系列方法 | 插屏通过 `onClose` 恢复操作。激励通过 `onResult` 区分获奖、提前关闭和失败，只有 `Rewarded` 才发奖 |
+| `IsFullScreenBusy` | 读取全屏展示和单帧补奖期间的占用状态，供游戏管理计时；SDK 在提交时再次检查 |
+| `ShowBanner()`、`HideBanner()` | 游戏按 AB、关卡和权益提交或撤销显示意图。实际显隐读 `IsBannerShowing`，界面预留高度读 `BannerHeight` |
 | 切换前后台或退出 | 回到前台复核库存。失焦时 `FlushTracking()` 保存本地数据，退出时取消任务、解除平台绑定、关闭本地接收器。自定义 `Sink` 由游戏管理 |
 
 ### 展示提示与全屏互斥
@@ -129,6 +235,12 @@ AdsManager.TryShowRewarded("Revive", result =>
 1. 游戏根据关卡、购买状态和间隔确定一次有效的展示机会。用 `IsInterstitialReady()` 决定是否播放提示动画。启动中、格式停用、全屏忙或没有可用库存时返回 `false`。
 2. 有提示时在动画结束后提交，无提示时立即提交。每次业务机会调用一次 `TryShowInterstitial(placement, onClose)`，SDK 在提交时重新选库存。无库存会记录 `NoInventory`，只查询后直接跳过会漏记这次机会。
 3. 在 `onClose` 里恢复游戏。被拦截也会收到一次结束通知，可能在 `TryShowInterstitial` 返回前同步到达。返回值供记录是否已发起展示。
+
+### Banner
+
+`BannerConfig.AdUnitId` 为空时停用。Ant 采用底部居中、透明背景、宽 330、预留高 100、`MY_PLACEMENT` 与显示时刷新。高度供 HUD 布局使用，实际素材高度由 MAX 决定。MAX 就绪后第五帧创建隐藏视图，使用平台自动首载。创建前调用 `ShowBanner()` 会保存意图并返回 `false`，加载完成后仅在仍有显示意图时出现。`HideBanner()` 会撤销意图、停止刷新并隐藏。明确加载失败后，下一次显示请求可重试。
+
+Banner 有独立的单元和收益通道，插屏或激励占用全屏权期间也可处理 Banner 回调。
 
 ## 接入预测
 
@@ -168,16 +280,18 @@ AdsManager.Init(config);
 
 ## 美国插屏实验
 
-在参与首测的游戏版本中，给 `config.ModelContext` 绑定游戏现有的输入读取方法，初始化前调用 `config.UseUsInterstitialExperiment()`。该方法在 Android 装入 [Base 和十档插屏 ID、九个分界](../Docs/Analyzes/AppLovin-MAX-广告变现策略总结.md#美国插屏单元表)，并按已提供的档位顺序为 `US` 开启插屏上探。价格 `7` 落在 `[6.856, 10.1298)`，对应 P15 单元 `7d4c0e226ab22057`。
+Ant 将单元和价格分界集中在游戏的 `AntAdUnits.Create()`。Android 插屏使用 Base、P5 至 P95 十档与九个分界。预测价 7 落在 `[6.856, 10.1298)`，对应 P15。iOS 插屏与双端激励只配 Base。数值来自[美国插屏单元表](../Docs/Analyzes/AppLovin-MAX-广告变现策略总结.md#美国插屏单元表)。
 
 ```csharp
-// 在首测版本的现有初始化代码中加入预设调用. ReadAdModelContext 由游戏提供, 返回本轮真实国家等特征.
+// 仅在 Android 传入这套十档单元, 按本轮实际国家判断能否上探.
+config.InterstitialIds = androidInterstitialIds;
+config.InterstitialBoundaries = androidBoundaries;
 config.ModelContext = ReadAdModelContext;
-config.UseUsInterstitialExperiment();
-AdsManager.Init(config);
+config.InterstitialProbe.ConfirmAscendingFloors = country => country == "US";
+config.InterstitialProbe.Enabled = true;
 ```
 
-预设按提供的 P5 至 P95 顺序确认美国梯度递增。启用前请核对 MAX 后台这十个 ID 的实际底价次序。其他地区沿用常规选档。运行中设置 `config.InterstitialProbe.Enabled = false` 后，下一次备货、回前台或展示时结束未消费的上探，已提交的会话继续结算。
+以上配置写入已有初始化流程，所有配置准备好后统一调用一次 `Init`。首测前需要对照 MAX 后台核实梯度实际底价递增。其他地区按常规流程选档。运行中关闭 `config.InterstitialProbe.Enabled` 后，下一次备货、回前台或展示时结束未消费的上探，已提交的会话继续结算。
 
 `InterstitialProbe.Enabled` 与 `RewardedProbe.Enabled` 默认分别关闭。自定义梯度时，给对应格式的 `ConfirmAscendingFloors` 绑定本地判断，输入为本轮规范化地区，只有该地区参加实验且这套梯度的实际底价严格递增时才返回 `true`。激励使用自己的 `RewardedIds` 和 `RewardedBoundaries`。配置缺失、地区未知或确认异常时走常规路径。
 
@@ -228,7 +342,7 @@ AdsManager.Init(config);
 
 `AdsManager.Init(config)` 默认自动绑定七个广告点位。每轮正式选档发送 `ls_ad_decision` 和 `ls_ad_snapshot`，真实加载发送 `ls_ad_request` 和 `ls_ad_load`，每次业务展示请求及其状态变化发送 `ls_ad_opportunity`。`ls_fail_display` 记录无库存或提交后失败。可归属的 MAX 收益只发送一次 `ad_impression`，沿用原展示的 `show_id` 和真实库存的 `ad_unique_id`。
 
-游戏决定是否采集 `ls_ad_show` 等业务事件。初始化成功后，游戏可在 Unity 主线程调用 `FirebaseReporter.LogEvent`。下例演示游戏只在 `GameWin` 插屏成功发起时记录一次业务事件。把上文的展示调用替换为以下代码，每次机会只调用一次展示接口。
+游戏决定是否采集 `ls_ad_show` 等业务事件。调用 `AdsManager.Init(config)` 后，游戏可在 Unity 主线程调用 `FirebaseReporter.LogEvent`；实际发送仍由 SDK 校验 Firebase 与宿主附加条件。默认 `FirebaseReady=true` 即允许采集，不新增分析同意开关。下例演示游戏只在 `GameWin` 插屏成功发起时记录一次业务事件。把上文的展示调用替换为以下代码，每次机会只调用一次展示接口。
 
 ```csharp
 using System.Collections.Generic;
@@ -250,13 +364,20 @@ if (AdsManager.TryShowInterstitial(placement))
 
 `TryShowInterstitial` 和 `TryShowRewarded` 返回 `false` 的原因包括无库存、全屏忙、格式停用、启动中或平台调用抛错。分析无库存时取 `ls_ad_opportunity` 的 `rejected` 且 `reject_reason=NoInventory`，确认展示时取 `displayed`。
 
-公共入口复用 `Tracking.CanSend`，业务参数由游戏传入。未初始化、退出后或未授权时丢弃事件。自定义 `Tracking.Sink` 只替换广告出口，游戏主动调用的 `FirebaseReporter.LogEvent` 仍直接走公共入口。
+公共入口由 `AdsManager` 绑定到 `UnityFirebaseReporter`，每次发送前检查 `FirebaseReady` 与 `Tracking.CanSend`。未就绪或退出后丢弃，后续不补发。`Tracking.Sink` 替换七点位及补充收入的默认广告出口，游戏主动调用 `FirebaseReporter.LogEvent` 和 `SetUserProperty` 仍使用公共入口。
 
 `ModelContext.Country` 可传二字码、三字码、英文名或简体中文名。模型与 `decision_country` 共用规范化地区代码，例如 `United States`、`USA` 和 `美国` 都转为 `US`。跳过推理或未知时填 `UNKNOWN`。策略与配置版本可通过 `Tracking.PolicyVersion`、`Tracking.ConfigVersion` 传入。
 
-动态授权可在初始化前设置 `config.Tracking.CanSend = () => firebaseReady && consentGranted`，拒绝时丢弃当前事件。SDK 不修改 Firebase 全局采集配置。配置 `Tracking.Sink` 会替换整个默认远程出口，授权检查由自定义接收器负责。本地历史与明细分别由 `LocalStatistics` 和 `LocalFiles` 控制。
+`Tracking.CanSend` 默认返回 `true`，仅是宿主附加过滤扩展点，不承担 Firebase 就绪判断。SDK 不新增分析同意弹层、持久化开关或停采调用，不修改 Firebase 全局自动采集配置；广告个性化同意由 MAX Consent Flow 与 CMP/ATT 处理。配置 `Tracking.Sink` 会替换整个默认广告出口，由自定义接收器负责发送条件与收益去重。本地历史与明细分别由 `LocalStatistics` 和 `LocalFiles` 控制。
 
 如需自定义发送方法并使用 SDK 的七点位映射，在初始化前设置 `config.Tracking.Sink = new FirebaseEventSink(log)`。`log` 接收事件名和参数字典，包括已归属的 `ad_impression`。也可以直接实现 `IAdEventSink` 消费内部事件。自定义出口负责授权和收益去重。[事件分发流程](../Docs/Layers/Tracking.md)
+
+### 收入与归因
+
+- 默认出口仅对可归属的实收发送 `ad_impression`，真实零值有效。全屏通过 `LoadId` 关联原库存，提前收入按原回调毫秒入账，迟到或重复回调须通过单元、版位、素材和渠道核对。存在多个可能会话时只留未归属诊断。
+- Banner 按本次已展示素材的首次有效收入发送 `ad_format=BANNER`，只含平台、单元、渠道、版位、金额和币种。自定义 `Tracking.Sink` 需要同时实现 `LSFramework.Ads.Tracking.IBannerRevenueSink` 才能接收 Banner 收益。
+- Ant 设置 `AdsConfig.Revenue = new AdRevenueConfig()`，同一笔收入可派生 `Ad_Impression_Revenue` 及 Adjust 正收入。Firebase 受理后的全屏与 Banner 收益共用 `tmp_value` 余额，达到 0.01 USD 后交付本轮全额并同时清零内存和存档。配置留空只使用标准出口。
+- 通关通过 `FirebaseReporter.TrackAttributionEvent(name, level)` 调用，游戏在 `AttributionConfig.ResolveEventToken` 中映射事件。SDK 沿用 `adjust_event_sent_` 存档前缀，成功投递后去重，失败可以重试。
 
 ## 决策快照与本地调试
 

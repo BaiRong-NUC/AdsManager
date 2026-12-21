@@ -1,14 +1,16 @@
 # AdsManager
 
-Unity 全屏广告管理器。激励和插屏分别备货，共用全屏展示权。每种格式可同时准备 Base 和一笔梯度。梯度在途时用 Base，梯度就绪后优先展示估值较高的库存，估值缺失或相同时优先梯度。
+Unity 广告管理器。游戏提供单元、策略和对局信息，SDK 负责 Firebase、Adjust、MAX 初始化、库存、展示与收入归属。插屏和激励分别备货并共用全屏展示权，Banner 独立管理显隐与刷新。
 
 [上报点位与本地数据](Docs/Analyzes/广告埋点对接.md) · [文档导航与代码分层](Docs/Analyzes/广告SDK代码分层.md) · [Unity 接入](SDK/README.md#初始化与展示) · [训练与推理特征](Docs/Analyzes/PixelAntsColony-数据维度对齐.md) · [上探任务表](Docs/Analyzes/插屏主动上探V1任务表.md)
+
+**Ant 联调从[接入总图与验收表](Docs/Analyzes/Ant接入新广告SDK第二阶段方案.md)开始。** `feature/ant-ads-sdk-test` 使用本地根包，启动、4 处插屏、9 处激励和 Banner 均由 AdsManager 接管。13.9.9 的验证范围是 Unity 导入、初始化和离线回放。
 
 ## 现在能做什么
 
 | 问题 | 当前行为 | 说明 |
 | --- | --- | --- |
-| 如何安装？ | Ant 联调当前源码时选择 `SDK/Runtime/package.json`。使用 Git 快照时，已有 `Assets` 插件的项目选择 `?path=/Runtime`，新项目按需安装依赖后选择根包 | [本地联调与 Git 安装](SDK/README.md#安装) |
+| 如何安装？ | Ant 引用 `SDK/package.json`。SDK 声明 7 项依赖，游戏用 5 个 Google 本地归档、AppLovin 与 OpenUPM 两个注册表解析 | [本地联调与 Git 安装](SDK/README.md#安装) |
 | 如何安排展示提示？ | 用 `IsInterstitialReady()`、`IsRewardedReady()` 预览库存。提交展示时 SDK 重新复核库存，并统一处理插屏与激励互斥 | [展示提示与全屏互斥](SDK/README.md#展示提示与全屏互斥) |
 | 配很多个 ID 会全部加载吗？ | 每轮最多请求两个梯度，首档明确加载失败后才发第二档。跨轮等待上一笔终态，成功就复用 | [Flow](Docs/Layers/Flow.md) |
 | 如何选档？ | 先按预测价冻结常规档 N。常规走 N → 相邻低一档 → Base。实收连跌且满足条件时上探 H → N → Base | [Decision](Docs/Layers/Decision.md) |
@@ -20,17 +22,19 @@ Unity 全屏广告管理器。激励和插屏分别备货，共用全屏展示�
 
 ## 通过 Git 安装
 
-Gitee 和阿里云 Codeup 共用 `upm` 分支与版本标签。已有 MAX、Firebase 和 EDM4U 的 Ant 工程直接使用 [Runtime 地址](SDK/README.md#项目已通过-assets-安装插件)。新项目用 PowerShell 7.2 或更高版本运行以下命令，按输出顺序从 Package Manager 安装四个 `.tgz`，再添加 [SDK 根包地址](SDK/README.md#新项目或使用-upm-管理插件的项目)。
+本阶段优先用[本地根包](SDK/README.md#ant-本地联调)。`v1.0.0` 记录的是早期四依赖快照。安装支持本阶段接口的源码提交时，Git URL 使用 `?path=/SDK#<提交哈希>`，并核对来源仓库中已有该提交。安装独立发布分支时直接选择包根目录。详见 [Git 安装](SDK/README.md#git-安装)。
+
+PowerShell 7.2 及以上可一次准备七个依赖归档。Ant 只引用其中五个 Google 归档，使用七个本地归档的项目按输出顺序安装。
 
 ```powershell
 ./Tool/AI.Scripts/Get-AdsDependencies.ps1 -Destination D:/Unity/AdsDependencies
 ```
 
-下载脚本从 AppLovin 和 Google 官方源获取依赖，按 SHA-256 校验并复用本地缓存。Unity 项目引用 `.tgz` 时应选择长期保存的位置。
+下载脚本按 SHA-256 校验 Google、AppLovin 和 OpenUPM 的归档，复用已校验的本地缓存。Unity 项目直接引用的归档需保存在稳定路径。
 
 ## 发布 SDK
 
-[发布脚本](Tool/AI.Scripts/Publish-AdsUpm.ps1)从已提交的 `SDK/` 生成独立 `upm` 分支，并以 [package.json](SDK/package.json) 的版本创建 `v版本号` 标签。根包声明第三方依赖，`Runtime` 子目录复用项目已安装的插件。发布树仅包含 SDK、文档、模型和依赖下载脚本。
+[发布脚本](Tool/AI.Scripts/Publish-AdsUpm.ps1)从已提交的 `SDK/` 生成独立 `upm` 分支，按[根清单](SDK/package.json)的版本创建标签。树中只含 SDK、包说明、模型与依赖下载脚本。
 
 ```powershell
 git fetch origin --tags
@@ -38,7 +42,7 @@ git fetch origin --tags
 ./Tool/AI.Scripts/Publish-AdsUpm.ps1 -Push
 ```
 
-第一条脚本命令生成本地分支和标签，`-Push` 将二者一起推送至 `origin` 配置的各个推送地址。相同版本内容一致时复用原提交。更新发布内容时，同步修改 [根包](SDK/package.json) 和 [Runtime 包](SDK/Runtime/package.json) 的版本，更新安装示例与变更记录并提交，再运行脚本。发布前可通过 `git remote get-url --push --all origin` 检查目标。
+生成本地分支和标签后，`-Push` 会推送到 `origin` 配置的各个推送地址。内容变更需先更新根清单版本、安装示例及变更记录。相同版本只复用内容一致的提交。
 
 ### 离线交付
 
@@ -48,7 +52,7 @@ git fetch origin --tags
 ./Tool/AI.Scripts/Export-AdsSdk.ps1
 ```
 
-交付文件为 `TMP/AdsManager-1.0.0.zip`。`Packages/` 下包含 AdsManager、MAX、Firebase Analytics、Firebase App 和 EDM4U 五个内嵌包。[导入验收](Docs/Analyzes/插屏主动上探V1任务表.md#139-ant-接入与首测准备)
+交付路径为 `TMP/AdsManager-<version>.zip`。`Packages/` 包含 AdsManager、MAX、Adjust、EDM4U 和 Firebase App、Analytics、Remote Config、Crashlytics 共八个内嵌包。[导入验收](Docs/Analyzes/插屏主动上探V1任务表.md#139-ant-接入与首测准备)
 
 ## 离线验证
 
@@ -62,6 +66,19 @@ dotnet run --project Test/Ads.Tests.csproj -c Release --no-build
 [测试入口](Test/TestRunner.cs)使用模拟平台和本地接收器，MAX 适配器的订阅与解绑通过内存回调回放。异常场景会主动产生告警，以断言和退出码为准。Unity 条件编译单独使用目标版本编译器与真实插件引用。[宿主适配验收](Docs/Analyzes/插屏主动上探V1任务表.md#139-ant-接入与首测准备)
 
 [双格式离线验收](Docs/Analyzes/插屏主动上探V1任务表.md#138-离线验收结果)覆盖异步换轮、串行退档、库存复用、频控和收益去重。按[训练端反读步骤](Training/README.md#从-sdk-公开入口离线反读)可直接核对 SDK 输出的七个点位与 Parquet 明细。
+
+### Ant 独立导入验收
+
+在 Windows 上用 PowerShell 7.2 及以上运行，指定实际工程和安装了相应平台支持的 Unity。验证脚本在 `TMP/` 建立独立工程，从空 Library 解析 UPM。场景不会进入 Play Mode。业务回放使用内存后端，Android 额外执行 EDM4U。
+
+```powershell
+$antProject = 'D:/Unity/UnityCode/Ant/Ant'
+$unityEditor = 'D:/Unity/UnityEditor/6000.3.30f1/Editor/Unity.exe'
+./Tool/AI.Scripts/Test-AntAds.ps1 -AntProject $antProject -UnityEditor $unityEditor -BuildTarget Android
+./Tool/AI.Scripts/Test-AntAds.ps1 -AntProject $antProject -UnityEditor $unityEditor -BuildTarget iOS
+```
+
+[验收脚本](Tool/AI.Scripts/Test-AntAds.ps1)会报告 SDK 源文件数、依赖版本、聚合网络识别结果、模型读取结果和宿主行为。iOS 标识、Firebase 配置文件、AdMob App ID 按实际存在性单列，原生构建和真机验收见[任务表](Docs/Analyzes/插屏主动上探V1任务表.md#139-ant-接入与首测准备)。
 
 ## 文档约定
 

@@ -2,11 +2,23 @@
 
 ## 未发布
 
-- 已通过 `Assets` 安装插件的项目可直接从本地 `SDK/Runtime/package.json` 引用当前源码，复用 MAX、Firebase 和 EDM4U。[Ant 本地联调](README.md#ant-本地联调)
+- Ant 接入改由启动器统一调用一次 `AdsManager.Init(config)`。单元、分界、实验映射和业务版位归游戏。原 `UseUsInterstitialExperiment()` 由游戏组装配置替代。[配置迁移](README.md#美国插屏实验)
+- `AdShowContext`、`AdLoadReason` 迁到 `Contracts`，事件订阅接口迁到 `Tracking.Events`，历史存储接口迁到 `Decision.Features`。MAX 只通过平台契约交付回调，订阅与历史数据继续沿用原 GUID 和 v1 结构。[公开类型迁移](README.md#公开类型迁移)
+- 新增独立 `BannerConfig`、`ShowBanner`、`HideBanner`、`BannerHeight` 和 `IsBannerShowing`。全屏占用可通过 `IsFullScreenBusy` 读取，含激励延迟补奖期间。
+- 新增 `AdsConfig.Revenue`。全屏与 Banner 的已归属实收共用 Taichi 余额和 Adjust 出口。累计达到阈值后清零内存与存档。通关归因使用原业务事件标记去重。[收入与归因](README.md#收入与归因)
+- 修复无效梯度影响其他格式、远程配置失败误写零值、MAX 复用失败后错过就绪、初始化帧登记异常、同版位相邻展示串奖和提前收入时间错位。提前到账先等确认，存在多笔候选时保留未归属诊断。
+
+- 根 `SDK/package.json` 成为唯一 UPM 入口，声明 MAX 9.7.1、EDM4U 1.2.190、Firebase App/Analytics/RemoteConfig/Crashlytics 13.4.0 与 Adjust 5.6.0 共 7 项依赖；`SDK/Runtime/package.json` 的 Assets 插件复用入口退役，发布、下载与导出脚本同步改为根包依赖。[安装方式](README.md#安装)
+- 新增 `Lifecycle` 层与 `AdSdkRuntime`：主线程调用 `AdsManager.Init(config)` 后，在 0 帧发起 Firebase 依赖检查（不等待）、+5 帧初始化 Adjust、累计 +10 帧初始化或复用 MAX，MAX 就绪后 +5 帧创建隐藏的 Banner 并触发已启用格式的首轮预加载。`AdsManager.State` 与 `AdsConfig.OnStateChanged` 发布 `AdSdkState`，包含各平台就绪状态、Remote Config 应用状态、国家码、Consent Flow 地理区域、iOS ATT 状态和失败原因。
+- Firebase 初始化收口 Crashlytics 开关、首次版本只写一次、初始用户属性，以及 Remote Config 默认值、缓存、拉取、激活、失败/超时默认值回退、字段属性映射和一次性 `OnApplied`。Adjust 初始化收口首次有效归因去重、用户属性同步、`ls_adjust_callback` 与 `OnAttribution`；MAX 支持复用已初始化配置。平台失败或超时不阻塞已排定步骤，迟到成功只更新状态，不补发旧事件。
+- `FirebaseReporter.LogEvent` 由运行时绑定到 `UnityFirebaseReporter`，发送前检查 `FirebaseReady` 与 `Tracking.CanSend`，未就绪或退出后丢弃且不补发；沿用初始化成功即可采集，不新增分析同意弹层、持久化开关或停采调用。
+- 新增 `Storage/KeyValue` 与 `Utils/Scheduling`：`PlayerPrefsKeyValueStore` 用于首次版本等本地键，`MemoryKeyValueStore` 用于离线测试；`UnityFrameScheduler` 按 Unity 主线程帧推进初始化，`ImmediateFrameScheduler` 在离线模拟中同步展开。
 - `TryShowRewarded` 改用 `Action<AdShowResult> onResult`，调用方将原奖励逻辑放到 `Rewarded` 分支，分别处理 `Dismissed` 和 `Failed`。每次请求只交付一个结果。[激励结果](README.md#激励结果)
 - MAX 已确认展示的激励先隐藏时，等到下一帧接收原会话的奖励。隐藏时记录真实展示时长，结算后释放全屏权并通知游戏。
 
 ## 1.0.0
+
+以下记录对应历史标签。当前版本按[根包接入说明](README.md#安装)安装。
 
 ### 接入与平台
 
