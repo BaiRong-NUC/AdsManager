@@ -6,6 +6,7 @@ using System.Text.Json;
 using LSFramework.Ads.Decision.Data;
 using LSFramework.Ads.Decision.Features;
 using LSFramework.Ads.Decision.Model;
+using LSFramework.Ads.Tests.AI.Test.Unity;
 using LSFramework.Ads.Tests.Support;
 using LSFramework.Ads.Utils.Logging;
 
@@ -18,7 +19,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Decision
         internal static void Examples()
         {
             var config = new AdsConfig();
-            config.UseUsInterstitialExperiment();
+            config.ApplyAndroidInterstitial();
             var flow = config.BuildFlowConfig();
             var model = config.ResolveModel(flow, EcpmModelAsset.Read);
             using var resource = typeof(EcpmParityTest).Assembly.GetManifestResourceStream("EcpmExamples.json");

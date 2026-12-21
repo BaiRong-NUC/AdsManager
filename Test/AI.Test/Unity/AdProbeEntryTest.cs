@@ -17,7 +17,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
         internal static void ManualRecovery()
         {
             using var game = new ProbeGame();
-            game.Config.UseUsInterstitialExperiment();
+            game.Config.ApplyAndroidInterstitial();
             game.Config.Model = _ => Task.FromResult<double?>(5.6);
             game.Start();
             game.Flow.OnAdLoaded(AdFormat.INTER, Base);
@@ -42,7 +42,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
         internal static void UsColdStart()
         {
             using var game = new ProbeGame();
-            game.Config.UseUsInterstitialExperiment();
+            game.Config.ApplyAndroidInterstitial();
             game.Start();
             TestAssert.That(game.Reads == 1 && game.Loader.Requests.Single() == (AdFormat.INTER, Base) && !AdsManager.TryPreloadRewarded(),
                 "只配置美国插屏时首轮应只请求基准.");
@@ -93,7 +93,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
             {
                 // 首测仅启用插屏, 另一组模拟未来激励单独开启. 同一模型为两个格式各选常规第一档.
                 using var game = new ProbeGame();
-                game.Config.UseUsInterstitialExperiment();
+                game.Config.ApplyAndroidInterstitial();
                 game.Config.RewardedIds = ["rv-base", "rv-low", "rv-high"];
                 game.Config.RewardedBoundaries = [7];
                 game.Config.RewardedProbe.Enabled = enableRewarded;
@@ -155,7 +155,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
         internal static void RegionAndRestart()
         {
             using var game = new ProbeGame();
-            game.Config.UseUsInterstitialExperiment();
+            game.Config.ApplyAndroidInterstitial();
             game.Config.Model = _ => Task.FromResult<double?>(5.6);
             game.Start();
             game.Flow.OnAdLoaded(AdFormat.INTER, Base);

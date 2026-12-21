@@ -51,7 +51,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
         /// <summary>使用美国插屏预设和独立的模拟激励单元, 让两个格式能在相同分界下分别触发上探.</summary>
         internal void ConfigureBothFormats()
         {
-            Config.UseUsInterstitialExperiment();
+            Config.ApplyAndroidInterstitial();
             Config.RewardedIds = ["rv-base", "rv-p5", "rv-p15", "rv-p25", "rv-p35", "rv-p45",
                 "rv-p55", "rv-p65", "rv-p75", "rv-p85", "rv-p95"];
             Config.RewardedBoundaries = Config.InterstitialBoundaries;

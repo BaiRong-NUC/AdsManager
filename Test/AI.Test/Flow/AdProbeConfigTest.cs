@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using LSFramework.Ads.Decision.Configuration;
 using LSFramework.Ads.Flow;
 using LSFramework.Ads.Tests.AI.Test.Preload;
+using LSFramework.Ads.Tests.AI.Test.Unity;
 using LSFramework.Ads.Tests.Support;
 
 namespace LSFramework.Ads.Tests.AI.Test.Flow
@@ -16,7 +17,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Flow
             // 通用 SDK 默认由游戏选择格式. 应用首测配置后, 激励的 ID 和授权仍然独立.
             var config = new AdsConfig(rewardedIds: ["reward"]);
             TestAssert.That(!config.InterstitialProbe.Enabled && !config.RewardedProbe.Enabled, "默认配置不应自动开启实验.");
-            config.UseUsInterstitialExperiment();
+            config.ApplyAndroidInterstitial();
             var ids = config.InterstitialIds;
             var bands = config.InterstitialBoundaries;
             var units = new AdUnitConfig(AdFormat.INTER, ids, bands, config.InterstitialProbe);
