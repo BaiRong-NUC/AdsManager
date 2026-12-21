@@ -13,6 +13,7 @@ namespace LSFramework.Ads.Platform.Max
     public sealed class MaxFullScreenPlatform : IAdLoader, IAdPresenter, IDisposable
     {
         private readonly Func<Task> _nextFrame; // 由宿主提供真实的下一帧, 离线测试可单步推进.
+        private readonly Func<long> _utcNow; // 提前到账的收益与其余事件共用同一 UTC 毫秒时钟.
         private IAdPlatformCallbacks _callbacks; // 接收平台加载结果和未归属收益的回调接口.
         private ShowBinding _current; // 即使收益先到, 仍保留当前展示的素材和渠道以校验奖励归属.
         private readonly List<ShowBinding> _awaitingRevenue = new List<ShowBinding>(); // 等待收益回调的原展示记录, 包括已关闭会话.
@@ -46,7 +47,8 @@ namespace LSFramework.Ads.Platform.Max
             /// <summary>暂存展示前的奖励或收入, 相同标识的重复回调只保留首次.</summary>
             /// <param name="info">本次回调信息, 奖励回调可能缺少字段.</param>
             /// <param name="usd">有效收入金额, 空值代表奖励, 真实零元仍为收入.</param>
-            internal void Defer(MaxSdkBase.AdInfo info, double? usd)
+            /// <param name="receivedUtcMs">收益到达的原始 UTC 毫秒, 奖励无需记录到账时间.</param>
+            internal void Defer(MaxSdkBase.AdInfo info, double? usd, long? receivedUtcMs)
             {
                 this.Pending ??= new List<EarlyCallback>();
                 foreach (var item in this.Pending)
@@ -68,7 +70,7 @@ namespace LSFramework.Ads.Platform.Max
                     Network = info?.NetworkName,
                     Precision = info?.RevenuePrecision,
                     Usd = usd,
-                    ReceivedUtcMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+                    ReceivedUtcMs = receivedUtcMs
                 });
             }
         }
@@ -79,14 +81,23 @@ namespace LSFramework.Ads.Platform.Max
             internal string Network; // 原广告网络.
             internal string Precision; // 收益精度.
             internal double? Usd; // 提前到达的单次实收, 奖励回调为空.
-            internal long ReceivedUtcMs; // 收益真实到达时间, 不以展示确认时间代替.
+            internal long? ReceivedUtcMs; // 收益真实到达时间, 奖励为 null.
         }
 
         /// <summary>使用宿主的帧调度处理 MAX 隐藏后才到达的激励奖励.</summary>
         /// <param name="nextFrame">在 Unity 下一帧主线程完成的等待任务.</param>
         public MaxFullScreenPlatform(Func<Task> nextFrame)
+            : this(nextFrame, () => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())
+        {
+        }
+
+        /// <summary>在组装平台时注入本次统计的时钟, 保持提前收入和普通收入的记录口径一致.</summary>
+        /// <param name="nextFrame">隐藏后等待单帧补奖的方法.</param>
+        /// <param name="utcNow">采集器使用的 UTC 毫秒提供方.</param>
+        internal MaxFullScreenPlatform(Func<Task> nextFrame, Func<long> utcNow)
         {
             this._nextFrame = nextFrame ?? throw new ArgumentNullException(nameof(nextFrame));
+            this._utcNow = utcNow ?? throw new ArgumentNullException(nameof(utcNow));
         }
 
         // MAX 用 MaxSdk 的平台相关基类提供同名静态 API, 须经 MaxSdk 调用才能随构建平台切换实现.
@@ -365,7 +376,7 @@ namespace LSFramework.Ads.Platform.Max
             // 未确认展示时只暂存, 防止旧回调先消耗新会话唯一的结算资格.
             if (!match.Session.WasDisplayed)
             {
-                match.Defer(info, info.Revenue);
+                match.Defer(info, info.Revenue, this._utcNow());
                 return;
             }
             this._awaitingRevenue.Remove(match);
@@ -431,7 +442,7 @@ namespace LSFramework.Ads.Platform.Max
 
             // 同单元连续展示时, 旧奖励可能排在新展示确认之前. 确认后再匹配并交给本会话.
             if (!this._current.Session.WasDisplayed)
-                this._current.Defer(info, null);
+                this._current.Defer(info, null, null);
             else
                 this._current.Session.OnRewardReceived();
         }

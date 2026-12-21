@@ -15,6 +15,10 @@ namespace LSFramework.Ads.Tests.AI.Test.Scheduling
         /// <summary>从零开始的模拟运行时间.</summary>
         public TimeSpan Elapsed { get; private set; }
 
+        /// <summary>将当前模拟时间作为采集器和平台共用的毫秒时钟.</summary>
+        /// <returns>从起点到本次读取的完整毫秒数.</returns>
+        internal long ReadMilliseconds() => Elapsed.Ticks / TimeSpan.TicksPerMillisecond;
+
         /// <summary>登记任务, 即使延迟为零也要等测试推进队列.</summary>
         /// <param name="delay">模拟等待时间.</param>
         /// <param name="callback">到期时执行的操作.</param>

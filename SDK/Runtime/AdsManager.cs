@@ -47,7 +47,7 @@ namespace LSFramework.Ads
             _gameContext = context;
         }
 
-        /// <summary>组装配置、平台适配器与统一运行时, 按旧 SDK 帧顺序启动初始化.</summary>
+        /// <summary>组装配置、平台适配器与统一运行时, 按固定帧顺序启动初始化.</summary>
         /// <param name="config">本次运行的广告单元、平台与采集配置.</param>
         /// <returns>已受理启动请求或已经启动时为 true, 配置无效或组装异常时为 false.</returns>
         public static bool Init(AdsConfig config)
@@ -218,7 +218,7 @@ namespace LSFramework.Ads
                 // 每个平台只创建一次适配器, 厂商初始化顺序由 AdSdkRuntime 统一管理.
                 timeoutScheduler = new Scheduler(context);
                 frameScheduler = new UnityFrameScheduler();
-                platform = new MaxFullScreenPlatform(NextFrameAsync);
+                platform = new MaxFullScreenPlatform(NextFrameAsync, config.Tracking.UtcNow);
                 flow = new AdFlow(flowConfig, platform, platform, platform.IsReady, model, timeoutScheduler, tracker);
                 platform.Bind(flow);
                 runtime = new AdSdkRuntime(

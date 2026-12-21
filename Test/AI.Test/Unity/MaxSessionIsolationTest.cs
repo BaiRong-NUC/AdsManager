@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -5,6 +6,7 @@ using LSFramework.Ads.Flow;
 using LSFramework.Ads.Flow.Show;
 using LSFramework.Ads.Platform.Max;
 using LSFramework.Ads.Test.Simulated;
+using LSFramework.Ads.Tests.AI.Test.Scheduling;
 using LSFramework.Ads.Tests.AI.Test.Tracking;
 using LSFramework.Ads.Tests.Support;
 using LSFramework.Ads.Tracking;
@@ -42,9 +44,12 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
             // 单元、版位完全相同, 只有素材和渠道可以消除歧义. 所有事件只写入本地接收器.
             const string unit = "rv";
             var sink = new RecordingAdEventSink();
-            using var platform = new MaxFullScreenPlatform(() => Task.CompletedTask);
+            using var clock = new ManualScheduler();
+            clock.AdvanceBy(TimeSpan.FromMilliseconds(100));
+            var tracker = new AdTracker(clock.ReadMilliseconds, sink);
+            using var platform = new MaxFullScreenPlatform(() => Task.CompletedTask, clock.ReadMilliseconds);
             using var flow = new AdFlow(new AdFlowConfig(rewardedIds: [unit]), platform, platform,
-                platform.IsReady, tracker: new AdTracker(sink));
+                platform.IsReady, tracker: tracker);
             platform.Bind(flow);
             flow.PreloadOnSdkReady();
             var callbacks = MaxSdkCallbacks.Rewarded;
@@ -63,6 +68,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
             // B 尚未确认展示. 旧回调应被排除, 真正属于 B 的提前回调应等待展示确认.
             callbacks.OnAdLoadedEvent(unit, identityAtLoad ? second : new MaxSdkBase.AdInfo());
             TestAssert.That(flow.TryShowRewarded("entry", results.Add), "第二条激励未提交.");
+            clock.AdvanceBy(TimeSpan.FromMilliseconds(100));
             callbacks.OnAdReceivedRewardEvent(unit, default, first);
             callbacks.OnAdRevenuePaidEvent(unit, first);
             if (early)
@@ -74,6 +80,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
                 "第二条展示确认前已记录无法归属的奖励.");
 
             // 依次重放 A 的点击、失败、隐藏. 三种回调都不能修改已确认的 B.
+            clock.AdvanceBy(TimeSpan.FromMilliseconds(100));
             callbacks.OnAdDisplayedEvent(unit, second);
             callbacks.OnAdClickedEvent(unit, first);
             callbacks.OnAdDisplayFailedEvent(unit, new MaxSdkBase.ErrorInfo(), first);
@@ -89,6 +96,10 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
                 paid.Length == 2 && paid[0].Data.LoadId != paid[1].Data.LoadId &&
                 paid[1].Data.Network == currentNetwork && paid[1].Data.RevenueUsd.Equals(0.003),
                 "旧奖励或收入串入新激励, 或本次提前收入未正确确认.");
+
+            // 提前回调和展示确认相隔 100 毫秒. 收入事件要保留收到回调的时间, 与统计使用同一时钟.
+            TestAssert.That(paid[1].TimestampUtc == (early ? 200L : 300L),
+                "提前收入未沿用采集时钟或错误地记录了确认时间.");
         }
 
         /// <summary>上一条插屏在另一条同版位插屏确认后才结算, 不能误关当前插屏.</summary>
