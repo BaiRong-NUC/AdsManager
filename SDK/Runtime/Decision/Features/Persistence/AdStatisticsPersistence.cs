@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.IO;
 using System.Threading;
 using LSFramework.Ads.Utils.Logging;
-using LSFramework.Ads.Storage.Statistics;
 
 namespace LSFramework.Ads.Decision.Features.Persistence
 {

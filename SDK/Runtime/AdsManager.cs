@@ -1,5 +1,6 @@
 using System;
 using System.Threading;
+using LSFramework.Ads.Contracts;
 using LSFramework.Ads.Decision.Features;
 using LSFramework.Ads.Decision.Model;
 using LSFramework.Ads.Flow;

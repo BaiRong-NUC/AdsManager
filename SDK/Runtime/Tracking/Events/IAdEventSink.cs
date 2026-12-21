@@ -1,6 +1,4 @@
-using LSFramework.Ads.Tracking.Events;
-
-namespace LSFramework.Ads.Tracking
+namespace LSFramework.Ads.Tracking.Events
 {
     /// <summary>自定义接收器显式订阅决策前后候选明细, 普通埋点无需实现.</summary>
     public interface IAdDecisionSnapshotSink : IAdEventSink { }

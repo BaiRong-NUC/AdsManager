@@ -1,17 +1,16 @@
 using System;
+using LSFramework.Ads.Contracts;
 using LSFramework.Ads.Decision.Data;
 using LSFramework.Ads.Tracking.Events;
 using LSFramework.Ads.Platform.Contracts;
-using LSFramework.Ads.Inventory.Loading;
-using LSFramework.Ads.Flow.Show;
 
 namespace LSFramework.Ads.Tracking
 {
     /// <summary>统一转换决策和库存事件, 不读取可变库存或参与业务决策.</summary>
-    internal sealed class AdLifecycleEvents
+    internal sealed class AdLifecycleEvents : IAdDecisionEvents
     {
         private readonly AdTracker _tracker; // 同一管理器内各格式共享的采集器.
-        internal long UtcNow => this._tracker.UtcNow; // 发单与决策共用的 UTC 毫秒时钟.
+        public long UtcNow => this._tracker.UtcNow; // 发单与决策共用的 UTC 毫秒时钟.
         private readonly Func<TimeSpan> _elapsed; // 与预加载器共用的单调时间来源.
         internal Func<AdFormat, TimeSpan, AdDecisionSnapshot> Capture { private get; set; } // 仅决策明细需要遍历库存.
         internal AdTrackingOptions StrategyOptions { private get; set; } // 广告点位的版本来源, 与完整候选订阅独立.
@@ -19,7 +18,7 @@ namespace LSFramework.Ads.Tracking
 
         /// <summary>在读取模型输入之前记录时间和版本, 避免异步预测完成时才取值.</summary>
         /// <returns>本轮的标量摘要, 是否投递由初始化时绑定的接收器决定.</returns>
-        internal AdDecisionSummary BeginDecision()
+        public AdDecisionSummary BeginDecision()
         {
             // 每轮只读取已提供的标量配置, 国家由本轮唯一一次宿主读取补充.
             return new AdDecisionSummary
@@ -35,7 +34,7 @@ namespace LSFramework.Ads.Tracking
         /// <summary>在指定业务时刻读取当时可见的特征.</summary>
         /// <param name="format">广告格式.</param>
         /// <returns>没有宿主采样入口时为空.</returns>
-        internal AdDecisionSnapshot Snapshot(AdFormat format) => Capture?.Invoke(format, this._elapsed());
+        public AdDecisionSnapshot Snapshot(AdFormat format) => Capture?.Invoke(format, this._elapsed());
 
         /// <summary>绑定已启用的采集器和耗时计算所用的时钟.</summary>
         /// <param name="tracker">事件编号与分发入口.</param>
@@ -48,7 +47,7 @@ namespace LSFramework.Ads.Tracking
 
         /// <summary>仅在正式采用候选时分配编号.</summary>
         /// <returns>本轮的决策标识.</returns>
-        internal string NewDecisionId() => this._tracker.NewDecisionId();
+        public string NewDecisionId() => this._tracker.NewDecisionId();
 
         /// <summary>仅在取得加载权后分配编号.</summary>
         /// <returns>本次请求的加载标识.</returns>
@@ -80,6 +79,14 @@ namespace LSFramework.Ads.Tracking
                 AdUnitId = unit, RevenueUsd = usd, Network = network, Precision = precision,
                 RevenueId = this._tracker.NewRevenueId()
             });
+        }
+
+        /// <inheritdoc />
+        public void Selected(AdFormat format, AdDecisionOrigin origin, AdTier target, AdDecisionSnapshot prediction,
+            double? predictedEcpm, string reason, AdDecisionSummary summary)
+        {
+            // 正式采用时仅冻结决策, 实际加载和可用性仍由库存及流程单独报告.
+            Decision(format, origin, target, prediction: prediction, predictedEcpm: predictedEcpm, reason: reason, summary: summary);
         }
 
         /// <summary>记录正式决策或它的有效结果, 允许跨轮复用旧库存.</summary>

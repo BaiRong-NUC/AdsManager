@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using LSFramework.Ads.Tracking.Events;
 using LSFramework.Ads.Decision.Features;
 using LSFramework.Ads.Platform.Attribution;
 using LSFramework.Ads.Platform.Contracts;
@@ -59,11 +60,11 @@ namespace LSFramework.Ads.Lifecycle
             {
                 // 归因平台允许独立就绪, Firebase 尚未成功时仍可记录当前已归属的正收入.
                 var accumulator = new AdRevenueAccumulator(store, legacy.BalanceKey, legacy.ThresholdUsd);
-                output.LegacyRevenue = new LegacyAdRevenueMapper(reporter, (unit, network, placement, usd) =>
+                output.AdditionalRevenue = new LegacyAdRevenueMapper(reporter, (unit, network, placement, usd) =>
                 {
                     if (state().AttributionReady && options.CanSend?.Invoke() == true)
                         attribution.TrackRevenue(unit, network, placement, usd);
-                }, accumulator);
+                }, accumulator).Track;
             }
             catch (ArgumentException exception)
             {

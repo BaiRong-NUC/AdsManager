@@ -1,4 +1,4 @@
-namespace LSFramework.Ads.Flow.Show
+namespace LSFramework.Ads.Contracts
 {
     /// <summary>展示请求时由宿主传入的业务快照, 按值绑定到本次机会.</summary>
     public struct AdShowContext

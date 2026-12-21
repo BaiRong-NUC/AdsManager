@@ -1,7 +1,7 @@
 using System.Globalization;
+using LSFramework.Ads.Contracts;
 using LSFramework.Ads.Decision.Data;
 using LSFramework.Ads.Platform.Contracts;
-using LSFramework.Ads.Flow.Show;
 
 namespace LSFramework.Ads.Tracking.Events
 {

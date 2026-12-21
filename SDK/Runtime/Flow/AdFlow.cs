@@ -1,4 +1,5 @@
 using System;
+using LSFramework.Ads.Contracts;
 using LSFramework.Ads.Decision.Model;
 using LSFramework.Ads.Flow.Preload;
 using LSFramework.Ads.Flow.Sampling;

@@ -1,4 +1,4 @@
-namespace LSFramework.Ads.Decision.Probing
+namespace LSFramework.Ads.Decision.Features
 {
     /// <summary>按格式登记真实上探, 只读统计和远程埋点都不能代替发单登记.</summary>
     internal interface IAdProbeLedger

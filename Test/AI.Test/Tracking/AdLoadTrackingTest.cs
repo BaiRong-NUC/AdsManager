@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using System.Threading.Tasks;
+using LSFramework.Ads.Contracts;
 using LSFramework.Ads.Decision.Data;
 using LSFramework.Ads.Flow;
 using LSFramework.Ads.Tests.AI.Test.Flow;

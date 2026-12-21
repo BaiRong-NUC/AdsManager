@@ -1,7 +1,7 @@
 using System;
 using LSFramework.Ads.Platform.Contracts;
 
-namespace LSFramework.Ads.Inventory.Loading
+namespace LSFramework.Ads.Contracts
 {
     /// <summary>一次真实加载的终态. 业务保留原始原因, 采集端仅映射错误码和分类.</summary>
     internal readonly struct AdLoadResult

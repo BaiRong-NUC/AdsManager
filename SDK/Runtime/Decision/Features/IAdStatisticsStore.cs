@@ -1,6 +1,4 @@
-using LSFramework.Ads.Decision.Features;
-
-namespace LSFramework.Ads.Storage.Statistics
+namespace LSFramework.Ads.Decision.Features
 {
     /// <summary>宿主提供的统计摘要存储.</summary>
     public interface IAdStatisticsStore

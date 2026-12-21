@@ -3,6 +3,7 @@ using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Text.Json.Nodes;
+using LSFramework.Ads.Contracts;
 using LSFramework.Ads.Decision.Configuration;
 using LSFramework.Ads.Decision.Data;
 using LSFramework.Ads.Decision.Features;

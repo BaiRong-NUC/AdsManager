@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using LSFramework.Ads.Contracts;
 using LSFramework.Ads.Flow.Show;
 using LSFramework.Ads.Tests.Support;
 using LSFramework.Ads.Tracking.Events;

@@ -1,9 +1,8 @@
 using System;
+using LSFramework.Ads.Contracts;
 using LSFramework.Ads.Decision.Data;
 using LSFramework.Ads.Tracking.Events;
 using LSFramework.Ads.Platform.Contracts;
-using LSFramework.Ads.Inventory.Loading;
-using LSFramework.Ads.Flow.Show;
 
 namespace LSFramework.Ads.Tracking
 {

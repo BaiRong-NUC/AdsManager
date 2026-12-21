@@ -1,10 +1,22 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.Serialization;
-using LSFramework.Ads.Decision.Features;
 
 namespace LSFramework.Ads.Decision.Data
 {
+    /// <summary>本轮模型只读取已冻结的统计标量, 无法接触可变的频控、存储和事件接收器.</summary>
+    internal interface IAdModelHistory
+    {
+        bool LatestPending { get; } // 最近一次确认展示是否仍待结算.
+        long SessionDisplayed { get; } // 本次运行已展示数.
+        long TodayDisplayed { get; } // 当前 UTC 日已展示数.
+        long Paid { get; } // 已归属的实收数.
+        long CapturedUtcMs { get; } // 决策开始时的历史观察时刻.
+        long? LastShowUtcMs { get; } // 上次确认展示时刻.
+        IReadOnlyList<KeyValuePair<long, double>> Prices { get; } // 按展示倒序排列的最近实收价格.
+    }
+
     /// <summary>推理时冻结的 19 项输入, 未知数值保留为空.</summary>
     [DataContract]
     public sealed class AdTierModelInput
@@ -46,7 +58,7 @@ namespace LSFramework.Ads.Decision.Data
         /// <param name="format">广告格式.</param>
         /// <param name="context">推理前的宿主输入.</param>
         /// <param name="statistics">当前格式的本地统计.</param>
-        internal AdTierModelInput(AdFormat format, AdModelContext context, AdStatisticsSnapshot statistics)
+        internal AdTierModelInput(AdFormat format, AdModelContext context, IAdModelHistory statistics)
         {
             Format = format;
             Country = context.Country ?? "UNKNOWN";
@@ -61,7 +73,7 @@ namespace LSFramework.Ads.Decision.Data
             // 未启用统计与已启用但没有展示的零计数不同.
             if (statistics == null)
                 return;
-            LatestPending = statistics.Confirmed.Count > 0 && !statistics.Confirmed[0].IsSettled;
+            LatestPending = statistics.LatestPending;
             SessionAdCount = statistics.SessionDisplayed;
             TodayAdCount = statistics.TodayDisplayed;
             HistoryAdCount = statistics.Paid;

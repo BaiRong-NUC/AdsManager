@@ -5,7 +5,7 @@ using System.Runtime.Serialization;
 using LSFramework.Ads.Decision.Data;
 using LSFramework.Ads.Tracking.Events;
 
-namespace LSFramework.Ads.Decision.Probing
+namespace LSFramework.Ads.Decision.Features
 {
     /// <summary>一个安装中单一格式的实际发单记录, 与同格式展示序号一起存入统计 v1.</summary>
     [DataContract]

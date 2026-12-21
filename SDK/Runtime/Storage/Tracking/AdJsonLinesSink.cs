@@ -8,7 +8,6 @@ using System.Runtime.Serialization.Json;
 using System.Threading;
 using LSFramework.Ads.Tracking.Events;
 using LSFramework.Ads.Utils.Logging;
-using LSFramework.Ads.Tracking;
 
 namespace LSFramework.Ads.Storage.Tracking
 {

@@ -1,6 +1,6 @@
 using System;
+using LSFramework.Ads.Contracts;
 using LSFramework.Ads.Inventory.Maintenance;
-using LSFramework.Ads.Inventory.Loading;
 
 namespace LSFramework.Ads.Inventory
 {

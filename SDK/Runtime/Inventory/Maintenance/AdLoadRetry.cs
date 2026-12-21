@@ -1,8 +1,8 @@
 using System;
+using LSFramework.Ads.Contracts;
 using LSFramework.Ads.Tracking;
 using LSFramework.Ads.Utils.Logging;
 using LSFramework.Ads.Utils.Scheduling;
-using LSFramework.Ads.Inventory.Loading;
 
 namespace LSFramework.Ads.Inventory.Maintenance
 {

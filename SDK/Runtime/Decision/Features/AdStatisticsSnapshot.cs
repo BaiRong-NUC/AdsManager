@@ -3,13 +3,12 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.Serialization;
 using LSFramework.Ads.Decision.Data;
-using LSFramework.Ads.Decision.Probing;
 
 namespace LSFramework.Ads.Decision.Features
 {
     /// <summary>单格式推理摘要, 只持久化跨会话需要的值.</summary>
     [DataContract]
-    public sealed class AdStatisticsSnapshot
+    public sealed class AdStatisticsSnapshot : IAdModelHistory
     {
         private const int CurrentVersion = 1; // 每种广告格式的本地统计存档版本.
         internal const int ShowWindow = 3; // 上探判定需要连续的三次同格式确认展示.
@@ -28,6 +27,10 @@ namespace LSFramework.Ads.Decision.Features
         public long SessionDisplayed { get; internal set; } // 本次运行确认展示数.
         public long CapturedUtcMs { get; internal set; } // 读取快照的时间.
         public IReadOnlyList<double> RecentEcpm => this.Prices.Select(entry => entry.Value).ToArray(); // 最新价格在前.
+
+        // 模型只读视图复用当前快照, 不复制价格数组或重新采样存档.
+        bool IAdModelHistory.LatestPending => this.Confirmed.Count > 0 && !this.Confirmed[0].IsSettled;
+        IReadOnlyList<KeyValuePair<long, double>> IAdModelHistory.Prices => this.Prices;
 
         /// <summary>拒绝错误格式、损坏的窗口或不支持的版本.</summary>
         /// <param name="format">期望格式.</param>

@@ -5,7 +5,6 @@ using LSFramework.Ads.Decision.Configuration;
 using LSFramework.Ads.Decision.Data;
 using LSFramework.Ads.Decision.Model;
 using LSFramework.Ads.Decision.Probing;
-using LSFramework.Ads.Tracking;
 using LSFramework.Ads.Tracking.Events;
 using LSFramework.Ads.Utils.Logging;
 using LSFramework.Ads.Decision.Features;
@@ -19,7 +18,7 @@ namespace LSFramework.Ads.Decision
         private readonly AdTierModel _model; // 可选的本地价格预测函数.
         private readonly IAdStatisticsReader _statistics; // 在推理前读取同格式历史.
         private readonly Func<AdModelContext> _context; // 模型独立读取宿主输入.
-        private readonly AdLifecycleEvents _events; // 可选的决策采集入口.
+        private readonly IAdDecisionEvents _events; // 可选的决策采集入口.
         private readonly Action _changed; // 采用新目标后通知流程层备货.
         private readonly Func<AdDecisionSummary, string> _checkStock; // 由流程层复核基准及两个候选, 返回跳过原因.
         private int _version; // 防止旧任务覆盖新一轮或退出后的状态.
@@ -40,7 +39,7 @@ namespace LSFramework.Ads.Decision
         /// <param name="changed">目标采用通知.</param>
         /// <param name="checkStock">仅在历史与额度符合条件时调用的库存复核入口.</param>
         internal AdDecision(AdUnitConfig config, AdTierModel model, IAdStatisticsReader statistics,
-            Func<AdModelContext> context, AdLifecycleEvents events, Action changed, Func<AdDecisionSummary, string> checkStock)
+            Func<AdModelContext> context, IAdDecisionEvents events, Action changed, Func<AdDecisionSummary, string> checkStock)
         {
             this._config = config;
             this._model = model;
@@ -252,7 +251,7 @@ namespace LSFramework.Ads.Decision
                 BackupTier = normal - 1;
 
             Origin = summary?.FreezeOrigin(this._events.NewDecisionId());
-            this._events?.Decision(
+            this._events?.Selected(
                 format,
                 Origin,
                 target,

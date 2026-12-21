@@ -1,9 +1,8 @@
 using System;
 using LSFramework.Ads.Decision.Data;
 using LSFramework.Ads.Platform.Contracts;
-using LSFramework.Ads.Tracking.Events;
 
-namespace LSFramework.Ads.Inventory.Loading
+namespace LSFramework.Ads.Contracts
 {
     /// <summary>取得库存加载权前的备货意图, 不分配请求 ID.</summary>
     internal readonly struct AdLoadPlan

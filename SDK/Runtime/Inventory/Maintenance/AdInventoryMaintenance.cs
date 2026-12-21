@@ -1,7 +1,7 @@
 using System;
+using LSFramework.Ads.Contracts;
 using LSFramework.Ads.Decision.Data;
 using LSFramework.Ads.Inventory.Loading;
-using LSFramework.Ads.Tracking.Events;
 using LSFramework.Ads.Utils.Logging;
 using LSFramework.Ads.Utils.Scheduling;
 
