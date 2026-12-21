@@ -4,14 +4,23 @@
 按 Unity 安装顺序下载 AdsManager 依赖的七个官方 UPM 包, 可独立运行.
 .PARAMETER Destination
 保存 .tgz 的目录. 默认使用当前目录下的 AdsDependencies, 已通过校验的文件直接复用.
+.PARAMETER VerifyGoogleOnly
+仅校验游戏目录内的 EDM4U 和 Firebase 四件套, 任一包缺失或损坏时立即失败, 全程不下载.
 .OUTPUTS
 依次返回 EDM4U、Firebase 四件套、MAX 和 Adjust 的本地 .tgz 绝对路径.
 #>
-param([string]$Destination = (Join-Path (Get-Location).Path 'AdsDependencies'))
+param(
+    [string]$Destination = (Join-Path (Get-Location).Path 'AdsDependencies'),
+    [switch]$VerifyGoogleOnly
+)
 
 $ErrorActionPreference = 'Stop'
 $absolutePath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Destination)
-$folder = [System.IO.Directory]::CreateDirectory($absolutePath).FullName
+$folder = if ($VerifyGoogleOnly) {
+    (Resolve-Path -LiteralPath $absolutePath).Path
+} else {
+    [System.IO.Directory]::CreateDirectory($absolutePath).FullName
+}
 
 # Firebase 四件套版本一致. MAX 9.7.1 要求 EDM4U 1.2.190, 同时满足 Firebase App 的依赖.
 # 每个摘要来自对应版本的官方原始 .tgz, 升级时与 SDK/package.json 一起核对.
@@ -26,12 +35,17 @@ $hashes = [ordered]@{
 }
 
 foreach ($file in $hashes.Keys) {
+    # 游戏可由注册表提供 MAX 和 Adjust, 只读校验时仅核对其余五个本地包.
+    if ($VerifyGoogleOnly -and $file -notlike 'com.google.*') { continue }
+
     # 文件名含版本, 同目录可保留多个 SDK 版本的依赖. 缓存损坏时重新获取该包.
     $archive = Join-Path $folder $file
     if ((Test-Path -LiteralPath $archive -PathType Leaf) -and (Get-FileHash -LiteralPath $archive).Hash -eq $hashes[$file]) {
         Write-Output $archive
         continue
     }
+
+    if ($VerifyGoogleOnly) { throw "缺少 $file 或 SHA-256 校验失败." }
 
     # MAX 使用 AppLovin 官方注册表, Adjust 使用 OpenUPM, Google 插件从官方 Unity 归档获取.
     $name = $file -replace '-\d+\.\d+\.\d+\.tgz$', ''
