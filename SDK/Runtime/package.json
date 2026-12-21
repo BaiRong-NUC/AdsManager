@@ -1,6 +1,0 @@
-{
-  "name": "com.lsframework.ads",
-  "version": "1.0.0",
-  "displayName": "LSFramework AdsManager",
-  "description": "Unity rewarded and interstitial ads with AppLovin MAX and Firebase Analytics."
-}

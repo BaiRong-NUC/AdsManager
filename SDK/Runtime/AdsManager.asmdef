@@ -1,6 +1,6 @@
 {
   "name": "AdsManager",
   "rootNamespace": "LSFramework.Ads",
-  "references": ["MaxSdk.Scripts"],
+  "references": ["AdjustSdk.Scripts", "MaxSdk.Scripts"],
   "autoReferenced": true
 }

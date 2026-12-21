@@ -1,7 +1,7 @@
 #requires -Version 7.2
 <#
 .SYNOPSIS
-从已提交的 SDK 生成轻量 upm 分支与版本标签. 第三方插件由使用者单独安装.
+从已提交的 SDK 生成轻量 upm 分支与版本标签. 第三方依赖由根包清单统一声明.
 .PARAMETER Push
 将 upm 和本次标签一起推送到 origin 配置的各个推送地址. 默认只生成本地引用.
 .OUTPUTS
@@ -51,13 +51,6 @@ if (Invoke-ReleaseGit @('status', '--porcelain', '--', 'SDK')) { throw '请先�
 $manifest = Invoke-ReleaseGit @('show', "${source}:SDK/package.json") | ConvertFrom-Json
 $version = $manifest.version
 
-# 本地联调和 Git 安装共用 Runtime 清单. 已装 Assets 插件的项目只需要 SDK 自身.
-$runtime = Invoke-ReleaseGit @('show', "${source}:SDK/Runtime/package.json") | ConvertFrom-Json
-if ($runtime.name -cne $manifest.name -or $runtime.version -cne $version) {
-    throw '请保持 SDK/Runtime/package.json 与 SDK/package.json 的包名和版本一致.'
-}
-if ($runtime.dependencies) { throw 'Runtime 入口复用 Assets 插件, 请移除其 UPM 依赖声明.' }
-
 $tag = "v$version"
 $branch = 'refs/heads/upm'
 $tagRef = "refs/tags/$tag"
@@ -103,8 +96,8 @@ if ($existing) {
     }
     if (!$local) { Invoke-ReleaseGit @('branch', 'upm', $commit) }
 } else {
-    $arguments = @('commit-tree', $tree, '-m', "📦 release(UPM): 发布 AdsManager $version 依赖版",
-        '-m', "从源码提交 $source 发布 SDK、模型与官方依赖下载脚本. 已在 Assets 安装插件的项目可直接引用 Runtime 子目录.")
+    $arguments = @('commit-tree', $tree, '-m', "📦 release(UPM): 发布 AdsManager $version 完整依赖版",
+        '-m', "从源码提交 $source 发布 SDK、模型、根包依赖声明与官方依赖下载脚本.")
     if ($parent) { $arguments += @('-p', $parent) }
     $commit = Invoke-ReleaseGit $arguments
 

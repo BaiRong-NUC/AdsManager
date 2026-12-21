@@ -1,7 +1,7 @@
 #requires -Version 7.2
 <#
 .SYNOPSIS
-导出内置 MAX、Firebase Analytics 和传递依赖的 Unity SDK.
+导出内置 MAX、EDM4U、Firebase 四件套、Adjust 和传递依赖的 Unity SDK.
 .OUTPUTS
 返回 TMP 下的完整 SDK ZIP 路径. 解压后由 Unity 从 Packages 识别各内嵌包.
 #>
@@ -35,7 +35,7 @@ try {
         $versions[$name] = $plugin.version
     }
 
-    # 按包内实际清单核对 SDK 的两个直接依赖, 防止清单升级时沿用旧下载脚本.
+    # 按包内实际清单核对 SDK 的全部直接依赖, 防止清单升级时沿用旧下载脚本.
     foreach ($dependency in $manifest.dependencies.PSObject.Properties) {
         if ($versions[$dependency.Name] -ne $dependency.Value) { throw "SDK 依赖版本不符 $($dependency.Name)." }
     }
@@ -49,7 +49,7 @@ try {
         if (!(Test-Path -LiteralPath "$manager/Runtime/$required" -PathType Leaf)) { throw "SDK 缺少 $required." }
     }
 
-    # ZIP 只含五个内嵌包, 由 Unity 在导入后生成项目自己的依赖锁文件.
+    # ZIP 只含 SDK 与七个内嵌依赖包, 由 Unity 在导入后生成项目自己的依赖锁文件.
     [System.IO.Compression.ZipFile]::CreateFromDirectory($stage, $temporary)
     [System.IO.File]::Move($temporary, $destination, $true)
     Write-Output $destination
