@@ -78,6 +78,9 @@ namespace LSFramework.Ads
         private static async Task NextFrameAsync() => await UnityEngine.Awaitable.NextFrameAsync();
 #endif
 
+        /// <summary>当前全屏展示正在占用库存或等待补奖, Banner 与此状态独立.</summary>
+        public static bool IsFullScreenBusy => _runtime?.ActiveFlow?.IsFullScreenBusy == true;
+
         /// <summary>从主线程预览插屏是否可展示, 仅供游戏安排提示动画. 真正展示时再次选库存.</summary>
         /// <returns>MAX 已开放流程且插屏基准或梯度经平台确认可用时为真.</returns>
         public static bool IsInterstitialReady() => _runtime?.ActiveFlow?.IsReady(AdFormat.INTER) == true;

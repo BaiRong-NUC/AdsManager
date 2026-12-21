@@ -112,7 +112,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
             });
             first.OnDisplayed();
             first.OnRewardReceived();
-            TestAssert.That(results.Count == 2, "确认奖励时提前通知了游戏.");
+            TestAssert.That(AdsManager.IsFullScreenBusy && results.Count == 2, "确认奖励时提前释放互斥或通知了游戏.");
             first.OnAdClosed();
             first.OnAdClosed();
             first.OnRewardReceived();
@@ -123,7 +123,8 @@ namespace LSFramework.Ads.Tests.AI.Test.Unity
             var second = game.Presenter.Requests.Last();
             second.OnDisplayed();
             second.OnAdClosed();
-            TestAssert.That(results.Count == 4 && results.Last() == AdShowResult.Dismissed, "第二场提前退出被误判为获奖或失败.");
+            TestAssert.That(!AdsManager.IsFullScreenBusy && results.Count == 4 && results.Last() == AdShowResult.Dismissed,
+                "第二场提前退出被误判为获奖、失败或未释放互斥.");
         }
 
         /// <summary>同一笔加载经过展示、点击、关闭和跨轮结算时保持原关联, 宿主异常不能打断广告流程.</summary>

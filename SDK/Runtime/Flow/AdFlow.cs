@@ -112,6 +112,9 @@ namespace LSFramework.Ads.Flow
             return this._interstitial?.TryPreload() == true;
         }
 
+        /// <summary>转交实际展示状态机的占用结果, 宿主无需维护第二份全屏锁.</summary>
+        internal bool IsFullScreenBusy => !this._disposed && this._showFlow.IsFullScreenBusy;
+
         /// <summary>MAX 仅为本次初始化实际启用的格式绑定静态事件.</summary>
         /// <param name="format">待绑定的广告格式.</param>
         /// <returns>存在对应的备货流程时为真.</returns>
