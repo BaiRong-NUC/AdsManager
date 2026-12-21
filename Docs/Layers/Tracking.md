@@ -2,7 +2,7 @@
 
 [架构总览](../Analyzes/广告SDK代码分层.md) · [AdTracker](../../SDK/Runtime/Tracking/AdTracker.cs) · [事件字段](../../SDK/Runtime/Tracking/Events/AdEvent.cs) · [事件类型](../../SDK/Runtime/Tracking/Events/AdEventType.cs)
 
-**输入**：决策、加载、库存和展示回调。**输出**：按发生顺序分发的 `AdEvent`。AdTracker 负责分发，Tracking/Firebase 负责筛选与发送。
+`AdTracker` 将决策、加载、库存和展示回调按序分发。`Tracking/Firebase` 负责七点位字段和发送条件，`Tracking/Analytics` 从同一笔已归属的实收生成补充收入。初始化时由 [AdTrackingFactory](../../SDK/Runtime/Lifecycle/AdTrackingFactory.cs) 选择一次出口。
 
 ## 七个自动上报点位
 
@@ -18,7 +18,7 @@ flowchart TD
         Flow["Flow · 流程<br/>管理展示机会和展示会话"]
         Inventory["Inventory · 库存<br/>管理加载 ID、结果和失败次数"]
         Tracking["Tracking · 事件采集<br/>关联请求、加载、展示和收益"]
-        Contracts["Tracking/IAdEventSink<br/>订阅广告事件"]
+        Contracts["Tracking/Events · IAdEventSink<br/>订阅广告事件"]
         Decision -->|预测价格与单元| Flow
         Decision -->|目标与选档结果| Tracking
         Flow -->|Base 独立、梯度串行| Inventory
@@ -28,8 +28,9 @@ flowchart TD
     end
 
     Host --> Flow
-    MAX -->|加载结果| Inventory
-    MAX -->|展示结果、点击与收益| Flow
+    MAX -.IAdPlatformCallbacks 加载结果.-> Flow
+    Flow -->|原单元的加载终态| Inventory
+    MAX -.IAdPresentation 展示、点击与收益.-> Flow
     Contracts -->|CanSend 通过后交付已确认的展示业务事件| Observe[Tracking.OnShowEvent]
     Observe -->|原 LoadId、ShowId 及事件字段| Game
     Contracts --> Local["本地 JSONL v1<br/>决策含预测输入与采用时状态"]
@@ -74,7 +75,27 @@ flowchart TD
 
 `new FirebaseEventSink(log)` 将七个点位交给同一个发送方法。主文件处理[请求、加载、失败和收益](../../SDK/Runtime/Tracking/Firebase/FirebaseEventSink.cs)，同一类的[策略文件](../../SDK/Runtime/Tracking/Firebase/FirebaseEventSink.Strategy.cs)处理决策、快照和展示机会。快照与渠道响应分别由[快照编码器](../../SDK/Runtime/Tracking/Firebase/FirebaseSnapshotEncoder.cs)和[响应编码器](../../SDK/Runtime/Tracking/Firebase/NetworkResponseEncoder.cs)生成。每条事件独立处理发送异常。
 
-[UnityFirebaseReporter.LogEvent](../../SDK/Runtime/Tracking/Firebase/UnityFirebaseReporter.cs) 是可复用的 Unity 发送方法。在 Unity 主线程调用，每次发送前检查游戏提供的就绪和授权条件。条件不满足时丢弃，不缓存补传。`null` 参数值省略，布尔值转 1/0，整数转 `long`，浮点转 `double`。参数超过 25 个、名称超长、字符串超过 100 字符、类型不支持或数值非有限时跳过整条事件并告警。此出口只控制经它发送的事件，不控制 Firebase 自动采集。
+[UnityFirebaseReporter](../../SDK/Runtime/Tracking/Firebase/UnityFirebaseReporter.cs) 在每次发送前检查 `FirebaseReady` 与 `Tracking.CanSend`。未就绪、条件拒绝或退出后丢弃当次事件。公共入口 `FirebaseReporter` 和默认广告出口使用同一个接收器。原生调用只经 [IFirebaseAnalytics](../../SDK/Runtime/Platform/Contracts/IFirebaseAnalytics.cs) 进入 [FirebasePlatform](../../SDK/Runtime/Platform/Firebase/FirebasePlatform.cs)。`null` 参数值省略，布尔值转 1/0，整数转 `long`，浮点转 `double`。公共入口遇到参数超过 25 个、名称超长、字符串超过 100 字符、类型不支持或数值非有限时跳过整条事件并告警。
+
+## 全屏与 Banner 收入
+
+```mermaid
+flowchart TD
+    Full[AdShowOpportunity] -->|原展示首次有效实收| Tracker[AdTracker]
+    Tracker -->|RevenuePaid| Choice{配置自定义 Sink 吗}
+    Banner[BannerFlow] -->|已展示素材首笔有效实收| Choice
+    Choice -->|是| Custom[自定义出口]
+    Choice -->|否| Event[FirebaseEventSink]
+    Event -->|单次标准收入| Normal[ad_impression]
+    Event -->|配置 Revenue| Extra[AdRevenueMapper]
+    Extra -->|归因就绪且金额为正| Adjust[AdjustPlatform]
+    Extra -->|Firebase 允许时| Single[Ad_Impression_Revenue]
+    Single -->|受理的正金额| Total[AdRevenueAccumulator]
+    Total -->|达到阈值交付全额| Threshold[Total_Ads_Revenue_001]
+    Total -->|保存未达阈值余额或清零| Store[Storage/KeyValue]
+```
+
+全屏通过 `IAdEventSink` 投递，Banner 直接调用所选出口的 [IBannerRevenueSink](../../SDK/Runtime/Tracking/IBannerRevenueSink.cs)。自定义接收器需要接收两者时实现两个接口，负责自己的上报与去重。默认出口的补充收入由 `AdsConfig.Revenue` 启用。Ant 使用原有 `tmp_value` 键和 0.01 USD 阈值。例如先后受理 0.006、0.005、0.002 USD 时，阈值事件只发送一次 0.011 USD，随后余额为 0.002 USD。[映射](../../SDK/Runtime/Tracking/Analytics/AdRevenueMapper.cs) · [累计器](../../SDK/Runtime/Tracking/Analytics/AdRevenueAccumulator.cs) · [回归](../../Test/AI.Test/Tracking/AdRevenueTest.cs)
 
 ## 快照订阅与本地 JSONL v1
 

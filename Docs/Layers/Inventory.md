@@ -22,7 +22,7 @@ stateDiagram-v2
 
 `AdLoadPlan` 和 `AdLoadContext` 固定发单时的 `AdDecisionOrigin`。异步预测期间，基准可携带地区和版本，决策 ID 留空。成功后 `AdLoadContext.ValueUsd` 保存非负有限的单次美元估值，供 Flow 比较两份就绪库存。`AdReadiness` 返回在途、加载失败、明确过期、查询异常或可用状态。平台复核异常时保留原库存。
 
-`AdPreloader` 调用 `IAdLoader.Load(format, adUnitId, loadId)`。`OnAdLoaded` 与 `OnAdLoadFailed` 核对格式、单元、在途状态与 `ReturnsLoadId` 声明的标识要求，通过 [AdLoadResult](../../SDK/Runtime/Inventory/Loading/AdLoadResult.cs) 交付一次终态、耗时、错误码和重试许可。[平台回调时序](Platform.md#平台接口)
+[AdLoadPlan 与 AdLoadContext](../../SDK/Runtime/Contracts/AdLoadContext.cs) 保存决策、请求和真实库存来源。[AdLoadReason](../../SDK/Runtime/Contracts/AdLoadReason.cs) 标明加载原因。`AdPreloader` 调用 `IAdLoader.Load(format, adUnitId, loadId)`。`OnAdLoaded` 与 `OnAdLoadFailed` 核对格式、单元、在途状态与 `ReturnsLoadId` 声明的标识要求，通过 [AdLoadResult](../../SDK/Runtime/Contracts/AdLoadResult.cs) 交付一次终态、耗时、错误码和重试许可。[平台回调时序](Platform.md#平台接口)
 
 ## 谁负责再次加载
 

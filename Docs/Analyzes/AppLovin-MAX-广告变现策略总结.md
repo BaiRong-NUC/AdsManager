@@ -56,7 +56,7 @@
 
 ### 美国插屏单元表
 
-游戏在首测版本初始化前调用 [UseUsInterstitialExperiment()](../../SDK/Runtime/AdsConfig.cs)，装入下表。该预设按提供的 P5 至 P95 顺序确认美国梯度递增，实际地区取本轮 `ModelContext.Country`。激励使用独立的 `RewardedIds`、`RewardedBoundaries` 和 `RewardedProbe`。
+Ant 的 `AntAdUnits.Create()` 提供 Android 插屏表与价格分界，`AntAdConfigSource` 交给 [AdsConfig](../../SDK/Runtime/AdsConfig.cs)。`ConfirmAscendingFloors` 以本轮 `ModelContext.Country` 规范化后的 `US` 为确认条件，`InterstitialProbe.Enabled` 独立开启。其他地区使用常规选档。iOS 插屏、双端激励只配 Base。预设已从 SDK 运行时迁出，表内数值随游戏配置和[离线回放](../../Test/AI.Test/Unity/AntInterstitialFixture.cs)核对。实际后台底价递增仍需在放量前确认。
 
 `InterstitialIds` 从 Base 开始，`InterstitialBoundaries` 使用九个正分界。按原始美元 eCPM 比较，左闭右开，恰好 10.1298 进入 P25。`P10.5` 按下表 P15 处理。[原始分界表](蚂蚁-美国-INTER价格梯度（程序判定区间）.xls)（`Sheet1!B8:J10`）
 

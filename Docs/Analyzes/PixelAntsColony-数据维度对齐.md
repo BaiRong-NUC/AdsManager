@@ -4,6 +4,8 @@
 
 [首版离线模型](../../Training/README.md#本次结果) 选用其中 9 项，包含国家、广告格式、最近三次价格、近 3 次均价、近 10 次均价及总体标准差、已结算笔数。所有地区共同拟合，同格式历史分别计算。[SDK 特征绑定](../../SDK/Runtime/Decision/Model/EcpmPredictor.cs) 按文件列序读取，类别分别使用地区代码和 `INTER` / `REWARDED`，数值缺失保留独立方向。
 
+**Ant 当前覆盖**　`AntAdConfigSource.ReadModelContext` 从 `AdsManager.State.CountryCode` 取得国家码。品牌、系统版本和语言暂用 `UNKNOWN`，安装天数、七日活跃、前景会话秒数和当天游玩秒数保留 `null`。首版实际模型需要的其他 8 项由 Flow 和同格式历史提供。下表描述完整协议，设备采集和跨日台账归入 [13.9.11](Ant接入新广告SDK第二阶段方案.md#6-13911-对局上下文与特征)。
+
 ## 固定数据（5 项）
 
 | 训练字段 | SDK 输入 | 取值及 BigQuery 对照 |

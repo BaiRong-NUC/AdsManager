@@ -1,8 +1,8 @@
 # Platform · 广告平台适配
 
-[架构总览](../Analyzes/广告SDK代码分层.md) · [MAX 适配器](../../SDK/Runtime/Platform/Max/MaxFullScreenPlatform.cs) · [模拟平台](../../Test/Simulated/SimulatedAdPlatform.cs)
+[架构总览](../Analyzes/广告SDK代码分层.md) · [MAX 适配器](../../SDK/Runtime/Platform/Max/MaxFullScreenPlatform.cs) · [MAX 生命周期](../../SDK/Runtime/Platform/Max/MaxSdkLifecycle.cs) · [Firebase 适配器](../../SDK/Runtime/Platform/Firebase/FirebasePlatform.cs) · [Adjust 适配器](../../SDK/Runtime/Platform/Adjust/AdjustPlatform.cs) · [模拟平台](../../Test/Simulated/SimulatedAdPlatform.cs)
 
-**输入**：广告格式、实际单元、就绪查询、已绑定的展示会话。**输出**：平台就绪状态、加载结果和展示回调。平台不决定目标档，也不负责向游戏发奖。
+**输入**：广告格式、实际单元、就绪查询、已绑定的展示会话，以及 Firebase、Adjust、MAX 的初始化配置。**输出**：平台就绪状态、加载结果、展示回调和第三方平台环境状态。平台不决定目标档，也不负责向游戏发奖。
 
 | 平台通知 | 当前交给核心的内容 | 对接限制 |
 | --- | --- | --- |
@@ -15,13 +15,41 @@
 | 隐藏 | 插屏直接关闭。已展示且未获奖的激励先记录关闭，等下一帧结算 | 只接受原会话的补奖，重复隐藏不会延长等待 |
 | 收益 | 美元金额、渠道、精度 | 匹配原会话或转入未归属收益，不得重复确认 |
 
+## 平台模块边界
+
+| 模块 | 输入与职责 | 提供给上层 |
+| --- | --- | --- |
+| [Platform/Contracts](../../SDK/Runtime/Platform/Contracts/) | 厂商无关的配置、枚举、接口及回调 | `IMaxSdkPlatform`、`IAdPlatformCallbacks`、`IAdPresentation`、`IBannerPlatform`、`IFirebaseAnalytics` 等 |
+| [Platform/Max](../../SDK/Runtime/Platform/Max/) | `MaxSdkLifecycle` 订阅、初始化与复用，`MaxSdkPlatform` 执行 MAX 原生调用，`MaxFullScreenPlatform` 处理全屏会话，`MaxBannerPlatform` 处理独立视图 | 环境快照、加载结果、展示事件、已知归属的奖励与收入 |
+| [Platform/Firebase](../../SDK/Runtime/Platform/Firebase/) | `FirebaseBootstrap` 驱动依赖检查、超时、默认值、远程配置和属性同步。`FirebasePlatform` 实现初始化与 Analytics 发送契约 | Firebase 就绪状态与 `RemoteConfigSnapshot` |
+| [Platform/Attribution](../../SDK/Runtime/Platform/Attribution/) | 启动归因、首次有效回调去重、用户属性映射、通关事件去重 | `AttributionInfo`、`ls_adjust_callback` 和可选的 `OnAttribution` |
+| [Platform/Adjust](../../SDK/Runtime/Platform/Adjust/AdjustPlatform.cs) | 调用 Adjust 5.6.0，归因回调切回主线程，按映射提交业务事件和正收入 | 通过 `IAttributionPlatform` 交付结果 |
+
+```mermaid
+flowchart TD
+    Life[AdSdkRuntime] -->|初始化或复用| MX[MaxSdkLifecycle]
+    MX -->|IMaxSdkPlatform| Native[MaxSdkPlatform]
+    Native -.环境快照.-> MX
+    MX -.状态变化.-> Life
+    Inventory[Inventory] -->|IAdLoader 加载与就绪查询| Full[MaxFullScreenPlatform]
+    Full -.就绪结果.-> Inventory
+    Full -.IAdPlatformCallbacks 加载终态.-> Flow[AdFlow]
+    Flow -->|格式、单元和平台信息| Inventory
+    Flow -->|IAdPresenter 展示| Full
+    Full -.IAdPresentation 单次结果.-> Session[AdShowSession]
+    Banner[BannerFlow] -->|IBannerPlatform 创建、显隐与刷新| View[MaxBannerPlatform]
+    View -.加载结果与实收.-> Banner
+```
+
 ## 平台接口
 
-[Git 安装](../../SDK/README.md#安装)通过 UPM 清单解析依赖，已有 `Assets` 插件的项目直接引用 `Runtime`。离线 ZIP 内置 MAX 和 Firebase Analytics。`AdsManager.asmdef` 引用 `MaxSdk.Scripts`，默认上报使用 `Firebase.Analytics.dll`。MAX 已初始化时，`IsInitialized()` 通过后直接启动备货。`AdFlow.HandlesFormat` 决定初始化和退出时要绑定、解绑的 MAX 事件。`AdFlow.OwnsUnit` 核对本次运行已登记的格式与单元，`AdInfo.AdUnitIdentifier` 有值时还须与回调单元一致。
+根 [SDK/package.json](../../SDK/package.json) 声明 MAX 9.7.1、EDM4U 1.2.190、Firebase 四件套 13.4.0 与 Adjust 5.6.0，离线 ZIP 内置同一组 7 个依赖。`AdsManager.asmdef` 引用 `MaxSdk.Scripts` 与 `AdjustSdk.Scripts`，Firebase 程序集由 UPM 解析或预编译 DLL 自动引用。
+
+`AdSdkRuntime` 在累计第 10 帧调用 [MaxSdkLifecycle](../../SDK/Runtime/Platform/Max/MaxSdkLifecycle.cs)。它先订阅就绪通知，再通过 `IMaxSdkPlatform` 读取已有配置或发起初始化。成功后解除初始化订阅。无效复用配置保留迟到恢复路径。全屏适配器只调用 `Bind(IAdPlatformCallbacks)` 注册已启用格式的事件，通过 `HandlesFormat`、`OwnsUnit` 以及可用的 `AdUnitIdentifier` 核对来源。
 
 插屏和激励由 `AdShowFlow` 统一管理。选库存、展示或等待补奖期间，重复展示请求记录 `FullScreenBusy`。MAX 使用 Unity 的 `Awaitable.NextFrameAsync()` 等待下一帧，调度异常时按原会话已有的奖励状态结束。退出后清除会话绑定，延迟任务核对原实例后才可执行。释放展示权后交付游戏结果。[展示顺序](Flow.md#展示顺序)
 
-[IAdLoader](../../SDK/Runtime/Platform/Contracts/IAdLoader.cs) 统一使用 `Load(format, adUnitId, loadId)`。每笔真实请求取得独立标识。`ReturnsLoadId` 描述平台回调能力，成功和失败使用同一校验规则。`IAdPresenter` 接收已绑定的 `AdShowSession`。`OnAdDisplayFailed` 接收可空错误码、说明和平台信息。
+[IAdLoader](../../SDK/Runtime/Platform/Contracts/IAdLoader.cs) 接收 `Load(format, adUnitId, loadId)`，每笔真实请求取得独立标识。`ReturnsLoadId` 描述平台回调能力。[IAdPresenter](../../SDK/Runtime/Platform/Contracts/IAdPresenter.cs) 接收 [IAdPresentation](../../SDK/Runtime/Platform/Contracts/IAdPresentation.cs)。具体会话由 Flow 持有，平台通过这个接口交付展示、点击、奖励、关闭、失败及收入。
 
 ```mermaid
 sequenceDiagram
@@ -62,6 +90,8 @@ sequenceDiagram
 
 展示关闭后仍可能收到收益。适配器按格式、单元及可用的版位、素材、渠道筛选等待记录，每个单元最多保留 32 条待归属会话。没有唯一匹配时不强行绑定。数据组需要的 `ad_unique_id` 也必须服从此规则。
 
-首次确认展示前固定当前会话的素材和渠道。`TakeSession` 在关闭或失败时先解绑当前会话，`ForgetUnconfirmedShow` 清理未确认的待结算关联，防止下次使用相同单元时出现多条匹配。已确认展示继续等待迟到收入。负值、无穷值或 `NaN` 不消耗待结算关联，真实零值可以计收。[提前到账和迟到回调](Flow.md#展示顺序)
+展示前绑定实际库存的已知素材和渠道，确认时补齐缺失字段。同单元、同版位的旧回调若与本次素材或渠道冲突，会被隔离。奖励或收入早到时先保留必要标量，待确认后再匹配，收入保留原始 UTC 毫秒。未确认即关闭或失败时清理等待，已确认的展示仍可接收迟到收入。负数、无穷值和 `NaN` 不能消耗结算资格，真实零值有效。超过每单元 32 条待结算记录时改为按数量排空，期间的回调记为未归属。
+
+MAX 回调缺少 SDK 生成的展示流水号。如果前后两次单元、版位、素材和渠道完全相同或都缺失，平台信息不足以判明所有迟到重复回调。收益存在多个可能会话时只做未归属记录。[相邻展示回放](../../Test/AI.Test/Unity/MaxSessionIsolationTest.cs) · [展示时序](Flow.md#展示顺序)
 
 模拟回归验证状态流转。真实渠道的估值、精度和响应覆盖率仍需上线后核对。

@@ -23,7 +23,7 @@ using LSFramework.Ads.Test.Simulated;
 
 namespace LSFramework.Ads
 {
-    /// <summary>Unity 游戏在主线程调用的广告初始化、激励、插屏与状态入口.</summary>
+    /// <summary>Unity 主线程的广告初始化、插屏、激励、Banner、状态与对局入口.</summary>
     public static class AdsManager
     {
         private static AdShowContext? _gameContext; // 当前对局, 每次展示独立复制.

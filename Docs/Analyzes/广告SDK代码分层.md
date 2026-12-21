@@ -12,7 +12,35 @@
 
 ## 整体架构
 
-实线表示请求或数据流向，虚线表示结果或回调。
+从 Ant 的角度看，配置、对局和业务条件进入 SDK，平台状态和展示结果返回游戏。实线标注请求或输入，虚线标注返回值、事件或回调。箭头描述运行时数据方向，源码依赖由下方表格里的接口限定。
+
+### 初始化与平台接入
+
+```mermaid
+flowchart TD
+    Boot[AntAppBootstrapper] -->|Gate 开放后提交 AdsConfig| Host[AdsManager.Init]
+    Host -->|配置与平台接口| Factory[Lifecycle · AdTrackingFactory]
+    Factory -.采集器、统计与收入出口.-> Host
+    Host -->|启动配置、时钟与接收器| Runtime[Lifecycle · AdSdkRuntime]
+    Runtime -->|第 0 帧发起检查| Firebase[FirebaseBootstrap]
+    Runtime -->|第 5 帧启动| Adjust[AttributionBootstrap]
+    Runtime -->|第 10 帧启动或复用| Max[MaxSdkLifecycle]
+    Firebase -.依赖、远程配置与错误.-> Runtime
+    Adjust -.归因就绪或失败.-> Runtime
+    Max -.国家、地理区域、ATT 和就绪状态.-> Runtime
+    Runtime -.状态变化.-> State[AdSdkState]
+    State -.OnStateChanged.-> Game[Ant 游戏配置与页面]
+    Runtime -->|MAX 首次就绪后第 5 帧| Banner[BannerFlow · 创建隐藏视图]
+    Runtime -->|同一帧开放全屏流程| Full[AdFlow · 首轮预加载]
+    Game -->|显隐意图| Banner
+    Banner -.可见性与布局高度.-> Game
+    Game -->|展示请求与对局快照| Full
+    Full -.插屏结束或激励三态.-> Game
+```
+
+[Ant 单入口与验收](Ant接入新广告SDK第二阶段方案.md) · [平台调用与帧序](../Layers/Lifecycle.md) · [公开类型迁移](../../SDK/README.md#公开类型迁移)
+
+### 选档、库存与采集
 
 ```mermaid
 flowchart TD
@@ -42,12 +70,12 @@ flowchart TD
     Inventory -.复核结果.-> Flow
     Flow -.允许或跳过.-> Decision
     Inventory -->|格式、单元和唯一 LoadId| Platform[Platform · MAX Bidding]
-    Platform -.加载结果和平台信息.-> Flow
+    Platform -.IAdPlatformCallbacks 返回加载结果.-> Flow
     Flow -->|转交加载回调，核验原请求| Inventory
     Inventory -->|就绪查询| Platform
     Platform -.就绪状态.-> Inventory
-    Flow -->|提交展示会话| Platform
-    Platform -.按格式和单元转交展示、点击、奖励、关闭与收益.-> Flow
+    Flow -->|IAdPresenter 提交展示| Platform
+    Platform -.IAdPresentation 返回确认、点击、奖励、关闭与收益.-> Flow
 ```
 
 ```mermaid
@@ -75,9 +103,11 @@ flowchart TD
     Remote -->|是| Custom[自定义接收器]
     Mapping -->|同键快照数据| Encode[FirebaseSnapshotEncoder]
     Encode -.快照参数.-> Mapping
-    Mapping -->|七个点位，已确认展示按原机会计收一次| Reporter[FirebaseReporter.LogEvent]
-    Game[游戏] -->|主动业务事件| Reporter
-    Reporter -->|授权通过| Firebase[Firebase Analytics]
+    Mapping -->|七个点位| Reporter[UnityFirebaseReporter]
+    Game[游戏] -->|业务事件| Public[FirebaseReporter]
+    Public -->|转交当前接收器| Reporter
+    Reporter -->|就绪且允许时提交| Native[Platform/Firebase · FirebasePlatform]
+    Native -->|校验后的标量字段| Firebase[Firebase Analytics]
     Firebase -->|配置导出后| BQ[BigQuery]
     BQ -->|按运行返回七个点位| Join[Training · 按决策 ID 关联]
     Join -->|每个正式决策一行| Dataset[decisions.parquet]
@@ -88,23 +118,37 @@ flowchart TD
     Train -->|已测试模型| Export[Export · 二进制模型 model.bytes]
 ```
 
-**每种格式每轮最多预测一次。** 宿主提供 8 项，Flow 提供广告格式，Decision 从 `IAdStatisticsReader` 读取同格式历史并计算 10 项特征。内置模型按文件顺序使用其中 9 项，输出下一次同格式展示的美元 eCPM。最新展示待结算或模型不可用时用同格式最近已结算价，无有效价格时用 Base。上探仍由最近三次普通展示决定。正常关闭后读取新的内存快照。Utils 为各模块提供日志与调度。
+**每种格式每轮最多预测一次。** 宿主提供 8 项，Flow 提供广告格式，Decision 从 `IAdStatisticsReader` 读取同格式历史并计算 10 项特征。内置模型按文件顺序使用其中 9 项，输出下一次同格式展示的美元 eCPM。最新展示待结算或模型不可用时用同格式最近已结算价，无有效价格时用 Base。上探仍由最近三次普通展示决定。正常关闭后读取新的内存快照。`Lifecycle` 只编排 Firebase、Adjust、MAX 初始化与状态快照，`Flow`、`Decision`、`Inventory` 不感知厂商初始化；`Storage` 保存统计摘要、调试明细与首次版本键值；`Utils` 为各模块提供日志、帧调度与超时调度。
 
 ## 按职责读代码
 
 | 模块 | 输入 | 输出 |
 | --- | --- | --- |
-| [AdsManager](../../SDK/README.md#初始化与展示) | 游戏配置、对局、版位、生命周期 | 初始化、库存预览、预加载与展示请求，提供 Unity 单帧等待并向游戏转交结果 |
-| [Flow](../Layers/Flow.md) | 版位、选档结果、库存估值与平台回调 | 备货请求、按价值选库存、展示会话、插屏结束或激励最终结果 |
+| [AdsManager](../../SDK/README.md#初始化与展示) | 游戏配置、对局、版位、生命周期 | 初始化受理与幂等、状态快照、库存预览、预加载与展示请求，提供 Unity 单帧等待并向游戏转交结果 |
+| [Lifecycle](../Layers/Lifecycle.md) | 配置、平台适配器、调度器、本地存储 | 组装接收器，按帧推进初始化，发布 `AdSdkState`，MAX 就绪后创建 Banner 并启动全屏预加载 |
+| [Contracts](../../SDK/Runtime/Contracts/) | 展示上下文、发单原因、加载计划及结果 | 对局快照与库存关联的共享数据，随原 `.meta` 移动 |
+| [Flow](../Layers/Flow.md) | 版位、选档结果、库存估值与平台回调 | 备货、选库存、展示会话和激励结果。`Flow/Banner` 另管单视图显隐和刷新 |
 | [Decision](../Layers/Decision.md) | 19 项特征、价格分界、单元表 | 参考价、原始目标、唯一后备档和当前单元 ID |
 | [Inventory](../Layers/Inventory.md) | 备货需求、就绪查询、加载结果 | 按格式串行发单与计次、跨轮复用库存、失败通知、维护任务 |
 | [Tracking](../Layers/Tracking.md) | 决策、加载、展示和收益 | 带关联 ID 的事件，分发给已配置的接收器 |
-| [Platform](../Layers/Platform.md) | 启用格式、已登记单元、加载与展示请求 | MAX 加载、展示、点击、奖励、结束与收益回调 |
-| [Storage](../Layers/Storage.md) | 统计摘要、可选事件明细 | 本地 JSON 与 JSONL |
+| [Platform](../Layers/Platform.md) | 启用格式、已登记单元、加载与展示请求、平台初始化配置 | MAX 加载、展示、点击、奖励、结束与收益回调；Firebase 与 Adjust 的初始化、Remote Config、归因和状态映射 |
+| [Storage](../Layers/Storage.md) | 统计摘要、可选事件明细、首次版本等本地键 | 本地 JSON、JSONL 与 PlayerPrefs 键值 |
 | [Training](../../Training/README.md) | Firebase 的 BigQuery 导出表、历史展示样本 | 按决策关联的 Parquet、快照匹配率、离线 eCPM 模型包与评估报告 |
-| [Utils](../Layers/Utils.md) | 调度与日志调用 | 主线程投递、取消与统一日志 |
+| [Utils](../Layers/Utils.md) | 帧、延迟与日志调用 | 主线程帧调度、延迟投递、取消与统一日志 |
 
-`Docs/Layers` 按 `SDK/Runtime` 的七个子目录组织。统一入口、游戏侧操作与回调见 [SDK 接入](../../SDK/README.md#初始化与展示)。接口随实现模块维护。
+### 依赖怎么划分
+
+`SDK/Runtime` 下的九个目录编入同一 [AdsManager.asmdef](../../SDK/Runtime/AdsManager.asmdef)。分层主要约束 C# 类型引用和资源归属。以下五处可以从调用方一路查到实现。
+
+| 谁需要数据或能力 | 经由什么接口 | 实现或数据来源 |
+| --- | --- | --- |
+| Flow、Inventory 申请加载和展示 | [IAdLoader](../../SDK/Runtime/Platform/Contracts/IAdLoader.cs)、[IAdPresenter](../../SDK/Runtime/Platform/Contracts/IAdPresenter.cs) | MAX 适配器接收请求，加载结果经 [IAdPlatformCallbacks](../../SDK/Runtime/Platform/Contracts/IAdPlatformCallbacks.cs) 返回，单次展示回调交给 [IAdPresentation](../../SDK/Runtime/Platform/Contracts/IAdPresentation.cs) |
+| Flow、Inventory 和 Tracking 传递快照 | [AdShowContext](../../SDK/Runtime/Contracts/AdShowContext.cs)、[AdLoadContext](../../SDK/Runtime/Contracts/AdLoadContext.cs)、[AdLoadResult](../../SDK/Runtime/Contracts/AdLoadResult.cs)、[AdLoadReason](../../SDK/Runtime/Contracts/AdLoadReason.cs) | 游戏给出对局，流程给出目标，库存保留真实发单来源 |
+| Decision 读取历史与登记上探 | [IAdModelHistory](../../SDK/Runtime/Decision/Data/AdTierModelInput.cs)、[IAdProbeLedger](../../SDK/Runtime/Decision/Features/IAdProbeLedger.cs) | `Decision/Features` 维护历史，由 `Storage/Statistics` 实现其 [IAdStatisticsStore](../../SDK/Runtime/Decision/Features/IAdStatisticsStore.cs) |
+| 选档发布结果、多个模块接收事件 | [IAdDecisionEvents](../../SDK/Runtime/Tracking/Events/IAdDecisionEvents.cs)、[IAdEventSink](../../SDK/Runtime/Tracking/Events/IAdEventSink.cs) | Tracking 生成并分发事件，历史、本地文件和远端各自消费 |
+| 采集器发送数据 | [AdTrackingFactory](../../SDK/Runtime/Lifecycle/AdTrackingFactory.cs)、[IFirebaseAnalytics](../../SDK/Runtime/Platform/Contracts/IFirebaseAnalytics.cs) | Lifecycle 选择出口，Tracking 映射字段，Platform 完成厂商调用。Banner 与全屏共用本轮选定的收入出口 |
+
+游戏的单元、梯度、AB、购买和奖励策略见 [Ant 方案](Ant接入新广告SDK第二阶段方案.md)。公开 API 和调用方命名空间见 [SDK 接入](../../SDK/README.md#公开类型迁移)。
 
 ## 常规轮的兜底展示
 
@@ -150,6 +194,8 @@ sequenceDiagram
 
 ## 平台与采集接口
 
+`AdsManager.Init(config)` 由 `AdSdkRuntime` 统一调度 Firebase、Adjust 与 MAX 初始化，平台调用分别封装在 `Platform/Firebase`、`Platform/Attribution` + `Platform/Adjust`、`Platform/Max` 中；游戏业务代码不再直接初始化第三方 SDK 或引用 Adjust 类型。Firebase 依赖成功后默认自动采集与 `FirebaseReporter` 生效，Adjust 初始化成功后归因与事件生效，不新增分析同意弹层或停采开关。详见 [Lifecycle](../Layers/Lifecycle.md) 和 [初始化与平台接入](../../SDK/README.md#sdk-托管初始化)。
+
 插屏和激励共用一个 `AdShowFlow`。`IsInterstitialReady()` 和 `IsRewardedReady()` 只预览现有库存，`TryShow` 记录机会并复核全屏状态和库存。MAX 适配器只订阅已启用的格式，在解析响应前核对已登记的单元。[展示提示与全屏互斥](../../SDK/README.md#展示提示与全屏互斥)
 
 `IAdLoader.Load` 统一接收格式、单元和 `LoadId`，库存根据平台的 `ReturnsLoadId` 校验成功与失败回调。[平台时序](../Layers/Platform.md#平台接口)
@@ -158,4 +204,4 @@ MAX 激励先隐藏时，适配器通过 `AdsManager` 提供的 `Awaitable.NextF
 
 MAX 适配器按会话匹配收入，`AdShowSession` 只接收首笔有效回调，`AdShowOpportunity` 等展示确认与金额都到达后分发一次 `RevenuePaid`。未确认即关闭或失败时，平台释放待匹配记录，统计清理该 `ShowId`。已确认的迟到收入沿用原对局和库存。[展示时序](../Layers/Flow.md#展示顺序)
 
-`AdTracker` 分发内部事件。本地 JSONL 按事件名保存，默认 `FirebaseEventSink` 将决策、快照、请求、加载、展示机会、失败及收益映射到七个点位。自定义 `Tracking.Sink` 接管广告出口，游戏业务事件通过 `FirebaseReporter.LogEvent` 发送。[上报流程](../Layers/Tracking.md#七个自动上报点位)
+`AdTracker` 分发内部事件。本地 JSONL 按事件名保存，默认 `FirebaseEventSink` 将决策、快照、请求、加载、展示机会、失败及实收映射到七个点位。`UnityFirebaseReporter` 按 `FirebaseReady` 和 `Tracking.CanSend` 判断能否提交。游戏的 `FirebaseReporter.LogEvent` 也复用这个接收器。自定义 `Tracking.Sink` 接管默认广告出口，需接收 Banner 时同时实现 `IBannerRevenueSink`。[上报流程](../Layers/Tracking.md#七个自动上报点位)

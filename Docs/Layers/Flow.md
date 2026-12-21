@@ -89,8 +89,8 @@ flowchart TD
 
 | 阶段 | 如何处理 |
 | --- | --- |
-| 申请展示 | 冻结本次 `AdShowContext`，防止重入，再由 [Inventory](Inventory.md) 复核就绪状态。无库存记录 `is_ready=0`，取得库存则绑定真实 `LoadId` 供失败或迟到收益使用 |
-| 调用平台 | 先固定 `ShowId`、当前目标和实际库存来源，再调用 `Show`。同步回调也能找到原会话 |
+| 申请展示 | 冻结本次 [AdShowContext](../../SDK/Runtime/Contracts/AdShowContext.cs)，防止重入，再由 [Inventory](Inventory.md) 复核就绪状态。无库存记录 `is_ready=0`，取得库存则绑定真实 `LoadId` 供失败或迟到收益使用 |
+| 调用平台 | 先固定 `ShowId`、当前目标和实际库存来源，再以 `IAdPresentation` 交给 `IAdPresenter.Show`。同步回调也能找到原会话 |
 | 确认展示 | `ShowSubmitted` 表示即将调用平台，`ShowSucceeded` 记录平台确认展示 |
 | 点击 | 自首次 `ShowSucceeded` 起，到首次隐藏或展示失败为止，按收到的点击回调分别生成 `ShowClicked` |
 | 奖励与关闭 | 激励收到首次有效奖励时锁定 `Rewarded`，结束后交付。MAX 激励已展示且先隐藏时，允许下一帧结算前补奖，仍无奖励则交付 `Dismissed` |
@@ -101,3 +101,29 @@ flowchart TD
 `AdPreloadFlow` 按已采用的决策 ID 判断首次进入选库存的请求。无库存也算首次，启动中、格式停用和全屏忙在这一步之前结束。`AdReservation` 把已有复核结果交给 `AdShowOpportunity`，未检查的单元保留未知。`Finish` 只结算一次，先释放库存和全屏展示权，再通知游戏。游戏可以在插屏 `onClose` 或激励 `onResult` 内发起新请求，原会话的重复回调不会释放新会话。
 
 **排查入口**：被拦截查 `ShowRejected` 的原因；已调用平台后失败查 `ShowFailed`。两者不能都计入平台展示失败率。数据组的事件映射见[埋点协议](../Analyzes/广告埋点对接.md)。
+
+## Banner 的独立流程
+
+[BannerFlow](../../SDK/Runtime/Flow/Banner/BannerFlow.cs) 维护显示意图、加载状态和本次素材的收入资格。宿主按权限、AB、关卡和布局决定显隐，平台适配器负责调用 MAX。`IsFullScreenBusy` 仅供全屏使用。
+
+```mermaid
+sequenceDiagram
+    participant G as Ant HUD
+    participant B as BannerFlow
+    participant M as MaxBannerPlatform
+    participant S as IBannerRevenueSink
+    B->>M: MAX 就绪后第 5 帧创建、隐藏、停止刷新
+    G->>B: ShowBanner，保存显示意图
+    M-->>B: 首次加载完成
+    alt 仍希望显示
+        B->>M: 展示并按配置开启刷新
+        M-->>B: 当前已展示素材的有效收入
+        B->>S: 本素材只交付一次
+        G->>B: 离开或购买去广告，HideBanner
+        B->>M: 停止刷新并隐藏
+    else 已撤回请求
+        B->>B: 只保存就绪状态
+    end
+```
+
+创建会触发原生首载。初次加载或刷新明确失败后，后续 `ShowBanner` 可提交重试。隐藏后允许已展示素材的收入迟到，重复显隐同一份素材不会新增收入资格。创建失败时只停用本轮 Banner。详见 [Banner 回归](../../Test/AI.Test/Flow/BannerFlowTest.cs)。

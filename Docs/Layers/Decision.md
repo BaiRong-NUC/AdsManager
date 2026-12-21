@@ -120,7 +120,7 @@ Unity 6000.6.11f1 的独立工程通过 `Resources.Load<TextAsset>` 读取包内
 
 ## Features · 广告历史
 
-`Tracking → AdStatisticsSink → IAdStatisticsReader.Read(format) → AdDecision`。激励与插屏分别统计，同格式的基准和梯度共享历史。[统计更新](../../SDK/Runtime/Decision/Features/AdStatistics.cs)按 `ShowSubmitted` 建立关联，`ShowSucceeded` 计展示。原展示机会暂存提前到账的收入，确认后结算，迟到收入按原展示顺序插入。`ShowClosed` 和 `ShowFailed` 清除未确认关联，已确认的展示仍可接收迟到收入。
+`AdStatisticsSink` 订阅 [Tracking.Events](../../SDK/Runtime/Tracking/Events/IAdEventSink.cs) 中的展示和收益事件。选档通过 `IAdStatisticsReader.Read(format)` 取得快照，模型输入只接触 [IAdModelHistory](../../SDK/Runtime/Decision/Data/AdTierModelInput.cs) 的只读历史。上探历史和写入契约由 [Features](../../SDK/Runtime/Decision/Features/AdProbeHistory.cs) 管理。激励与插屏分别统计，同格式的基准和梯度共享历史。[统计更新](../../SDK/Runtime/Decision/Features/AdStatistics.cs)按 `ShowSubmitted` 建立关联，`ShowSucceeded` 计展示。原展示机会暂存提前到账的收入，确认后结算，迟到收入按原展示顺序插入。`ShowClosed` 和 `ShowFailed` 清除未确认关联，已确认的展示仍可接收迟到收入。
 
 ```mermaid
 flowchart TD
@@ -165,13 +165,15 @@ flowchart TD
 
 每种格式在启动和正常关闭后选档。上探未发出、机会无库存、提交后失败、未消费到期或配置失效时恢复一轮常规选档。预测期间基准可先加载和展示。换轮使旧预测失效，原在途梯度继续等待平台终态，成功后仍可按原加载来源复用。
 
-[AdUnitConfig](../../SDK/Runtime/Decision/Configuration/AdUnitConfig.cs) 复制并校验各格式单元表，拒绝空白或重复 ID。`AdUnitIds[档位编号 - 1]` 从基准开始，后续梯度按价格升序排列。采用目标时冻结唯一后备档，常规为相邻低档，上探为 `NormalTier`。`TryLower` 仅在当前档明确加载失败时取一次后备档，后备失败、没有相邻低档或额度耗尽时直接切到 Base，沿用原目标与参考价。[发单时机](Flow.md)
+[AdUnitConfig](../../SDK/Runtime/Decision/Configuration/AdUnitConfig.cs) 按格式复制并校验单元表。Base 缺失时只停用该格式，后续单元空白、重复或分界无效时只使用有效 Base。`AdUnitIds[档位编号 - 1]` 从基准开始，后续梯度按价格升序排列。采用目标时冻结唯一后备档，常规为相邻低档，上探为 `NormalTier`。`TryLower` 仅在当前档明确加载失败时取一次后备档，后备失败、没有相邻低档或额度耗尽时直接切到 Base，沿用原目标与参考价。[发单时机](Flow.md)
 
 `AdTierModel` 返回可空美元 eCPM。基准单独保留，N 个梯度需要 N−1 个正数、有限、严格递增的分界。价格等于分界时进入较高档。例如梯度从 P5、P15、P25 开始，前两个分界为 6.856 和 10.1298，预测 7 落在 `[6.856, 10.1298)`，选择 P15。分界是配置，不能作为预测结果上报。
 
 内置模型遇到最新展示待结算时跳过计算。缺模型、推理失败或返回无效价格时，同样回退到冻结输入的最近已结算价格，零价有效。这类回退只走常规路径。无可用价格或分界无效时用 Base。回退参考价只记入 `reference_ecpm`，常规请求的 `predicted_value` 留空。迟到实收只进入下一次读取的历史。
 
 ## 宿主输入与档号
+
+Ant 使用 `AntAdUnits` 维护 Android 插屏的 Base、十档单元和九个分界。iOS 插屏和双端激励各用单 Base。`AntAdConfigSource.ReadModelContext` 读取本次 MAX 国家码，其余宿主观测仍按缺失处理。当前模型从 19 项候选中选入 9 项，来自宿主的入选字段只有国家码。[接入进度](../Analyzes/Ant接入新广告SDK第二阶段方案.md)
 
 宿主通过 `config.ModelContext` 返回 `LSFramework.Ads.Decision.Data.AdModelContext`。每次推理调用一次，读取抛错时本轮回退基准。关卡、对局和奖励类型通过 `UpdateGameContext` 或展示请求传入。
 
