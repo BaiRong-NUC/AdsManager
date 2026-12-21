@@ -70,6 +70,19 @@ namespace LSFramework.Ads.Test.Simulated
         /// <summary>最近一次 SDK 传入的默认值副本.</summary>
         internal IReadOnlyDictionary<string, object> LastDefaults { get; private set; }
 
+        /// <summary>按投递顺序保存的本地事件快照.</summary>
+        internal List<(string Name, IReadOnlyDictionary<string, object> Parameters)> Events { get; } =
+            new List<(string Name, IReadOnlyDictionary<string, object> Parameters)>();
+
+        /// <summary>记录一次本地投递并复制参数, 避免接收后修改原字典污染断言.</summary>
+        /// <param name="name">本次事件名.</param>
+        /// <param name="parameters">待复制的参数表.</param>
+        public void LogEvent(string name, IReadOnlyDictionary<string, object> parameters)
+        {
+            var snapshot = parameters == null ? null : new Dictionary<string, object>(parameters);
+            this.Events.Add((name, snapshot));
+        }
+
         /// <summary>记录写入的用户属性顺序.</summary>
         internal List<(string Name, string Value)> PropertyWrites { get; } = new List<(string Name, string Value)>();
 

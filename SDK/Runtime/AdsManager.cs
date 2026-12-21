@@ -8,13 +8,13 @@ using LSFramework.Ads.Lifecycle;
 using LSFramework.Ads.Platform.Max;
 using LSFramework.Ads.Storage.KeyValue;
 using LSFramework.Ads.Storage.Tracking;
+using LSFramework.Ads.Tracking.Firebase;
 using LSFramework.Ads.Utils.Logging;
 using LSFramework.Ads.Utils.Scheduling;
 #if UNITY_5_3_OR_NEWER
 using System.Threading.Tasks;
 using LSFramework.Ads.Platform.Adjust;
 using LSFramework.Ads.Platform.Firebase;
-using LSFramework.Ads.Tracking.Firebase;
 #else
 using LSFramework.Ads.Test.Simulated;
 #endif
@@ -188,7 +188,7 @@ namespace LSFramework.Ads
                 // 先创建本次运行的采集器和流程, 保留首轮决策和 SDK 首次就绪时的加载.
                 var flowConfig = config.BuildFlowConfig();
                 var model = config.ResolveModel(flowConfig, EcpmModelAsset.Read);
-                var tracker = config.Tracking.Create(out _local, out _statistics);
+                var tracker = AdTrackingFactory.Create(config.Tracking, out _local, out _statistics);
                 flowConfig.Statistics = _statistics;
                 if (flowConfig.HasEnabledFormats && !tracker.Enabled)
                     AdsLog.Warn("未配置广告事件接收器, 本次运行不会保留广告事件. 请检查 AdsConfig.Tracking.");
@@ -199,12 +199,13 @@ namespace LSFramework.Ads
                 platform = new MaxFullScreenPlatform(NextFrameAsync);
                 flow = new AdFlow(flowConfig, platform, platform, platform.IsReady, model, timeoutScheduler, tracker);
                 platform.Bind(flow);
+                var firebase = new FirebasePlatform();
                 runtime = new AdSdkRuntime(
                     config,
                     flow,
                     platform,
                     new MaxSdkPlatform(),
-                    new FirebasePlatform(),
+                    firebase,
                     new AdjustPlatform(),
                     frameScheduler,
                     timeoutScheduler,
@@ -215,7 +216,7 @@ namespace LSFramework.Ads
                 _runtime = runtime;
                 _timeoutScheduler = timeoutScheduler;
                 FirebaseReporter.Shared = new UnityFirebaseReporter(
-                    () => _runtime?.State.FirebaseReady == true && config.Tracking.CanSend?.Invoke() == true);
+                    () => runtime.State.FirebaseReady && config.Tracking.CanSend?.Invoke() == true, firebase);
                 UnityEngine.Application.quitting += ResetForPlayMode;
                 UnityEngine.Application.focusChanged += OnFocusChanged;
                 runtime.Start();
@@ -302,24 +303,28 @@ namespace LSFramework.Ads
                 // 离线默认使用同步帧展开, 保持既有入口在 Init 内发起首轮加载的行为.
                 var flowConfig = config.BuildFlowConfig();
                 var model = config.ResolveModel(flowConfig, EcpmModelAsset.Read);
-                var tracker = config.Tracking.Create(out _local, out _statistics);
+                var tracker = AdTrackingFactory.Create(config.Tracking, out _local, out _statistics);
                 flowConfig.Statistics = _statistics;
                 if (flowConfig.HasEnabledFormats && !tracker.Enabled)
                     AdsLog.Warn("未配置广告事件接收器, 本次运行不会保留广告事件. 请检查 AdsConfig.Tracking.");
 
                 flow = SimulatedAdPlatform.CreateFlow(context, flowConfig, model, tracker);
                 frameScheduler = new ImmediateFrameScheduler();
+                var firebase = new SimulatedFirebasePlatform();
                 runtime = new AdSdkRuntime(
                     config,
                     flow,
                     null,
                     new MaxSdkPlatform(),
-                    new SimulatedFirebasePlatform(),
+                    firebase,
                     new SimulatedAttributionPlatform(),
                     frameScheduler,
                     null,
-                    new MemoryKeyValueStore());
+                    new MemoryKeyValueStore(),
+                    FirebaseReporter.LogEvent);
                 _runtime = runtime;
+                FirebaseReporter.Shared = new UnityFirebaseReporter(
+                    () => runtime.State.FirebaseReady && config.Tracking.CanSend?.Invoke() == true, firebase);
                 runtime.Start();
                 return true;
             }
@@ -338,6 +343,7 @@ namespace LSFramework.Ads
 
                 DisposeSafely(_statistics, "统计接收器");
                 DisposeSafely(_local, "本地采集器");
+                FirebaseReporter.Shared = null;
                 _runtime = null;
                 _statistics = null;
                 _local = null;
@@ -350,6 +356,7 @@ namespace LSFramework.Ads
         internal static void StopSimulation()
         {
             var runtime = _runtime;
+            FirebaseReporter.Shared = null;
             _runtime = null;
             if (runtime != null)
                 DisposeSafely(runtime, "广告运行时");

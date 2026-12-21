@@ -1,4 +1,3 @@
-#if UNITY_5_3_OR_NEWER
 using System.Collections.Generic;
 using LSFramework.Ads.Utils.Logging;
 
@@ -24,6 +23,10 @@ namespace LSFramework.Ads.Tracking.Firebase
 
             reporter.LogEvent(name, parameters);
         }
+
+        /// <summary>游戏设置变化时写入属性. 未初始化或退出后的调用直接丢弃.</summary>
+        /// <param name="name">属性名称.</param>
+        /// <param name="value">当前属性值.</param>
+        public static void SetUserProperty(string name, string value) => Shared?.SetUserProperty(name, value);
     }
 }
-#endif

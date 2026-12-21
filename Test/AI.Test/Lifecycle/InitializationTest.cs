@@ -9,6 +9,8 @@ using LSFramework.Ads.Storage.KeyValue;
 using LSFramework.Ads.Test.Simulated;
 using LSFramework.Ads.Tests.AI.Test.Unity;
 using LSFramework.Ads.Tests.Support;
+using LSFramework.Ads.Tracking;
+using LSFramework.Ads.Tracking.Firebase;
 
 namespace LSFramework.Ads.Tests.AI.Test.Lifecycle
 {
@@ -847,6 +849,42 @@ namespace LSFramework.Ads.Tests.AI.Test.Lifecycle
                     MaxSdkCallbacks.OnSdkInitializedEvent == null && MaxSdk.InitializeCalls == 0 &&
                     fixture.Loader.Requests.Count == 2, "复用失败后丢失了有效回调或重复预加载.");
             }
+        }
+
+        /// <summary>验证公共出口复用注入平台, 就绪前后和退出时均按当下条件处理.</summary>
+        internal static void SharedFirebaseOutput()
+        {
+            // 绑定本地平台并模拟未就绪状态, 此时业务事件和属性都不能进入接收器.
+            var platform = new SimulatedFirebasePlatform();
+            var options = new AdTrackingOptions { CanSend = () => false };
+            FirebaseReporter.Shared = new UnityFirebaseReporter(() => options.CanSend(), platform);
+            try
+            {
+                FirebaseReporter.LogEvent("before");
+                FirebaseReporter.SetUserProperty("language", "old");
+                TestAssert.That(platform.Events.Count == 0 && platform.PropertyWrites.Count == 0,
+                    "就绪前的调用被发送.");
+
+                // 切换到就绪状态后只投递新事件, 显式零值不丢失. 无效名称和过滤异常均安全结束.
+                options.CanSend = () => true;
+                FirebaseReporter.LogEvent("after", new Dictionary<string, object> { ["value"] = 0d });
+                FirebaseReporter.SetUserProperty("language", "zh");
+                FirebaseReporter.LogEvent(new string('x', 41));
+                options.CanSend = () => throw new InvalidOperationException("模拟过滤器异常.");
+                FirebaseReporter.LogEvent("rejected");
+                FirebaseReporter.SetUserProperty("language", "bad");
+            }
+            finally
+            {
+                FirebaseReporter.Shared = null;
+            }
+
+            // 释放后即使过滤条件再次允许, 也不得复用上一轮平台.
+            options.CanSend = () => true;
+            FirebaseReporter.LogEvent("late");
+            TestAssert.That(platform.Events.Count == 1 && platform.Events[0].Name == "after" &&
+                platform.Events[0].Parameters["value"].Equals(0d) && platform.PropertyWrites.Count == 1 &&
+                platform.UserProperties["language"] == "zh", "公共出口补发了旧事件或错误投递属性.");
         }
 
         /// <summary>验证公开入口初始化幂等、状态快照可读且首轮只读取一次既有 MAX 配置.</summary>

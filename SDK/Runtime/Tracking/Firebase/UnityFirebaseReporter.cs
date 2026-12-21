@@ -1,21 +1,23 @@
-#if UNITY_5_3_OR_NEWER
 using System;
 using System.Collections.Generic;
-using global::Firebase.Analytics;
+using LSFramework.Ads.Platform.Contracts;
 using LSFramework.Ads.Utils.Logging;
 
 namespace LSFramework.Ads.Tracking.Firebase
 {
-    /// <summary>Unity 项目可共用的 Firebase 出口, 初始化和授权由游戏控制.</summary>
+    /// <summary>事件与用户属性的发送条件和异常隔离, 原生类型转换交给平台适配器.</summary>
     public sealed class UnityFirebaseReporter
     {
-        private readonly Func<bool> _canSend; // 每次发送前检查当前授权及 Firebase 就绪状态.
+        private readonly Func<bool> _canSend; // 每次投递前重新读取平台状态和宿主过滤器.
+        private readonly IFirebaseAnalytics _platform; // 仅持有发送契约, 无法启动第三方 SDK.
 
-        /// <summary>绑定动态授权判断, 不自动初始化 Firebase 或开启采集.</summary>
-        /// <param name="canSend">仅在游戏已授权且 Firebase 可用时返回 true.</param>
-        public UnityFirebaseReporter(Func<bool> canSend)
+        /// <summary>绑定本次运行的共享发送条件和平台出口.</summary>
+        /// <param name="canSend">平台可用且当前允许投递时返回 true.</param>
+        /// <param name="platform">初始化模块使用的同一平台实例.</param>
+        public UnityFirebaseReporter(Func<bool> canSend, IFirebaseAnalytics platform)
         {
             this._canSend = canSend ?? throw new ArgumentNullException(nameof(canSend));
+            this._platform = platform ?? throw new ArgumentNullException(nameof(platform));
         }
 
         /// <summary>在 Unity 主线程发送一个事件, 未授权时直接丢弃且不补发.</summary>
@@ -34,22 +36,8 @@ namespace LSFramework.Ads.Tracking.Firebase
                     return;
                 }
 
-                // 统一类型转换, 不把金额或整数转为字符串.
-                var values = new Parameter[parameters?.Count ?? 0];
-                var index = 0;
-                if (parameters != null)
-                {
-                    foreach (var pair in parameters)
-                    {
-                        if (pair.Value == null)
-                            continue;
-                        values[index] = ConvertParameter(pair.Key, pair.Value);
-                        index++;
-                    }
-                }
-                if (index != values.Length)
-                    Array.Resize(ref values, index);
-                FirebaseAnalytics.LogEvent(name, values);
+                // 类型映射留在平台实现中, 离线测试可注入内存接收器.
+                this._platform.LogEvent(name, parameters);
             }
             catch (Exception exception)
             {
@@ -57,25 +45,20 @@ namespace LSFramework.Ads.Tracking.Firebase
             }
         }
 
-        /// <summary>按 Firebase 支持的三种标量类型构造参数.</summary>
-        /// <param name="key">参数名.</param>
-        /// <param name="value">非空的业务值.</param>
-        /// <returns>仅在本次投递中使用的原生参数.</returns>
-        private static Parameter ConvertParameter(string key, object value)
+        /// <summary>使用与事件相同的就绪检查写入属性, 单项失败不打断业务.</summary>
+        /// <param name="name">游戏属性名.</param>
+        /// <param name="value">属性值, 空引用按空字符串处理.</param>
+        public void SetUserProperty(string name, string value)
         {
-            if (string.IsNullOrWhiteSpace(key) || key.Length > 40)
-                throw new ArgumentException("Firebase 参数名无效.", nameof(key));
-            return value switch
+            try
             {
-                string text when text.Length <= 100 => new Parameter(key, text),
-                bool flag => new Parameter(key, flag ? 1L : 0L),
-                int number => new Parameter(key, (long)number),
-                long number => new Parameter(key, number),
-                float number when !float.IsNaN(number) && !float.IsInfinity(number) => new Parameter(key, (double)number),
-                double number when !double.IsNaN(number) && !double.IsInfinity(number) => new Parameter(key, number),
-                _ => throw new ArgumentException($"Firebase 参数无效, key={key}.", nameof(value))
-            };
+                if (this._canSend() && !string.IsNullOrWhiteSpace(name))
+                    this._platform.SetUserProperty(name, value ?? string.Empty);
+            }
+            catch (Exception exception)
+            {
+                AdsLog.Warn($"Firebase 属性投递失败, name={name}. {exception}");
+            }
         }
     }
 }
-#endif

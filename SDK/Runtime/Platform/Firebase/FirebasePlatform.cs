@@ -51,6 +51,49 @@ namespace LSFramework.Ads.Platform.Firebase
             FirebaseAnalytics.SetUserProperty(name, value);
         }
 
+        /// <summary>将通用参数转换为原生标量并向 Analytics 提交一次.</summary>
+        /// <param name="name">通过公共入口检查的事件名称.</param>
+        /// <param name="parameters">需要发送的标量表, 空值字段将被略过.</param>
+        public void LogEvent(string name, IReadOnlyDictionary<string, object> parameters)
+        {
+            // 统一类型转换, 不把金额或整数转为字符串.
+            var values = new Parameter[parameters?.Count ?? 0];
+            var index = 0;
+            if (parameters != null)
+            {
+                foreach (var pair in parameters)
+                {
+                    if (pair.Value == null)
+                        continue;
+                    values[index] = ConvertParameter(pair.Key, pair.Value);
+                    index++;
+                }
+            }
+            if (index != values.Length)
+                Array.Resize(ref values, index);
+            FirebaseAnalytics.LogEvent(name, values);
+        }
+
+        /// <summary>按 Firebase 支持的三种标量类型构造参数.</summary>
+        /// <param name="key">参数名.</param>
+        /// <param name="value">非空的业务值.</param>
+        /// <returns>仅在本次投递中使用的原生参数.</returns>
+        private static Parameter ConvertParameter(string key, object value)
+        {
+            if (string.IsNullOrWhiteSpace(key) || key.Length > 40)
+                throw new ArgumentException("Firebase 参数名无效.", nameof(key));
+            return value switch
+            {
+                string text when text.Length <= 100 => new Parameter(key, text),
+                bool flag => new Parameter(key, flag ? 1L : 0L),
+                int number => new Parameter(key, (long)number),
+                long number => new Parameter(key, number),
+                float number when !float.IsNaN(number) && !float.IsInfinity(number) => new Parameter(key, (double)number),
+                double number when !double.IsNaN(number) && !double.IsInfinity(number) => new Parameter(key, number),
+                _ => throw new ArgumentException($"Firebase 参数无效, key={key}.", nameof(value))
+            };
+        }
+
         /// <summary>把 SDK 的只读默认值集合复制为 Firebase 接受的可变字典后写入.</summary>
         /// <param name="defaults">配置键和默认值的只读副本.</param>
         /// <returns>默认值写入完成的任务.</returns>
