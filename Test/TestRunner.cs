@@ -51,6 +51,7 @@ namespace LSFramework.Ads.Tests
             Run("MAX 失败回调与后续成功", InitializationTest.MaxFailedCallbackAllowsLaterSuccess);
             Run("初始化状态回调异常", InitializationTest.StateCallbackFailureDoesNotBlock);
             Run("初始化释放隔离", InitializationTest.DisposeStopsReentrantAndLateCallbacks);
+            Run("归因业务事件去重与重试", InitializationTest.AttributionEventDeduplication);
             Run("Firebase 公共事件和属性出口", InitializationTest.SharedFirebaseOutput);
             Run("公开入口初始化与幂等", InitializationTest.PublicInitExposesStateAndIsIdempotent);
 

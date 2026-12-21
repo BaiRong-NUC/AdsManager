@@ -28,5 +28,12 @@ namespace LSFramework.Ads.Tracking.Firebase
         /// <param name="name">属性名称.</param>
         /// <param name="value">当前属性值.</param>
         public static void SetUserProperty(string name, string value) => Shared?.SetUserProperty(name, value);
+
+        /// <summary>按游戏配置的事件名和业务数值申请一次归因上报, 未启动时跳过.</summary>
+        /// <param name="name">业务事件名.</param>
+        /// <param name="value">待映射的业务值.</param>
+        /// <returns>本次实际提交到归因平台时为真.</returns>
+        public static bool TrackAttributionEvent(string name, int value) =>
+            Shared?.AttributionEvent?.Invoke(name, value) == true;
     }
 }

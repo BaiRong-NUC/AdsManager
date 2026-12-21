@@ -25,6 +25,9 @@ namespace LSFramework.Ads.Platform.Attribution
         /// <summary>归因字段到 Firebase 用户属性的映射列表.</summary>
         public List<AttributionUserPropertyBinding> UserPropertyBindings { get; set; } = new List<AttributionUserPropertyBinding>();
 
+        /// <summary>由游戏配置将业务名称和数值映射到唯一事件 Token, 未配置的业务返回空值.</summary>
+        public Func<string, int, string> ResolveEventToken { get; set; }
+
         /// <summary>本进程首次非空归因到达时调用一次的业务回调.</summary>
         public Action<AttributionInfo> OnAttribution { get; set; }
 
@@ -48,6 +51,7 @@ namespace LSFramework.Ads.Platform.Attribution
                 CostDataEnabled = this.CostDataEnabled,
                 InitialUserProperties = this.InitialUserProperties,
                 UserPropertyBindings = bindings,
+                ResolveEventToken = this.ResolveEventToken,
                 OnAttribution = this.OnAttribution
             };
         }

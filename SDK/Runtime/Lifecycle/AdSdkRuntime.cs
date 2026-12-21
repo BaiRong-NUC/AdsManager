@@ -106,7 +106,9 @@ namespace LSFramework.Ads.Lifecycle
                 attributionPlatform,
                 attributionConfig,
                 (name, value) => this._firebase.SetUserProperty(name, value),
-                logAttributionEvent);
+                logAttributionEvent,
+                keyValueStore,
+                () => config.Tracking.CanSend?.Invoke() == true);
             this._max = new MaxSdkLifecycle(maxPlatform, config.MaxInitializationTimeout, timeoutScheduler);
 
             // Banner 只验证自己的单元和尺寸. 错误配置不干扰全屏和其他平台初始化.
@@ -124,6 +126,12 @@ namespace LSFramework.Ads.Lifecycle
             this._max.Changed += this.OnMaxChanged;
             this._state = this.BuildState();
         }
+
+        /// <summary>将已映射的业务动作交给本次归因运行时.</summary>
+        /// <param name="name">业务事件名.</param>
+        /// <param name="value">业务值.</param>
+        /// <returns>首次成功投递时为真.</returns>
+        internal bool TrackAttributionEvent(string name, int value) => !this._disposed && this._attribution.TrackEvent(name, value);
 
         /// <summary>执行 0 帧 Firebase 发起, 并按 5 帧间隔依次排定 Adjust 与 MAX.</summary>
         public void Start()

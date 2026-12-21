@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using LSFramework.Ads.Platform.Contracts;
+using LSFramework.Ads.Storage.KeyValue;
 using LSFramework.Ads.Utils.Logging;
 
 namespace LSFramework.Ads.Platform.Attribution
@@ -12,6 +13,9 @@ namespace LSFramework.Ads.Platform.Attribution
         private readonly AttributionConfig _config; // 初始化时冻结的归因配置.
         private readonly Action<string, string> _setUserProperty; // Firebase 用户属性写入入口, 未就绪时由下游丢弃.
         private readonly Action<string, IReadOnlyDictionary<string, object>> _logEvent; // 可选的 Firebase 事件出口.
+        private readonly HashSet<string> _sent = new HashSet<string>(StringComparer.Ordinal); // 按 Token 隔离重复提交及平台同步重入.
+        private readonly IAdKeyValueStore _store; // 兼容已安装版本的唯一事件标记.
+        private readonly Func<bool> _canSend; // 宿主可动态过滤业务事件.
         private AttributionInfo _attribution; // 本进程首次非空归因的字段快照.
         private bool _started; // 防止重复初始化归因平台.
         private bool _disposed; // 释放后忽略迟到回调.
@@ -34,16 +38,74 @@ namespace LSFramework.Ads.Platform.Attribution
         /// <param name="config">初始化时冻结的归因配置.</param>
         /// <param name="setUserProperty">Firebase 用户属性写入方法, 可为空.</param>
         /// <param name="logEvent">Firebase 事件写入方法, 可为空.</param>
+        /// <param name="store">去重存储, 无存储时仅进行本次进程去重.</param>
+        /// <param name="canSend">可选的宿主发送条件.</param>
         public AttributionBootstrap(
             IAttributionPlatform platform,
             AttributionConfig config,
             Action<string, string> setUserProperty = null,
-            Action<string, IReadOnlyDictionary<string, object>> logEvent = null)
+            Action<string, IReadOnlyDictionary<string, object>> logEvent = null,
+            IAdKeyValueStore store = null,
+            Func<bool> canSend = null)
         {
             this._platform = platform ?? throw new ArgumentNullException(nameof(platform));
             this._config = config ?? throw new ArgumentNullException(nameof(config));
             this._setUserProperty = setUserProperty;
             this._logEvent = logEvent;
+            this._store = store;
+            this._canSend = canSend;
+        }
+
+        /// <summary>按宿主提供的映射查找唯一事件, 仅在平台受理成功后保存持久化标记.</summary>
+        /// <param name="name">宿主业务事件名.</param>
+        /// <param name="value">业务值, 例如主线通关关号.</param>
+        /// <returns>实际提交一笔此前未发送的事件时为真.</returns>
+        internal bool TrackEvent(string name, int value)
+        {
+            if (this._disposed || !IsReady || string.IsNullOrWhiteSpace(name))
+                return false;
+
+            string token;
+            string key;
+            try
+            {
+                // 兼容旧版 PlayerPrefs.SetInt 标记. 查询异常时禁止猜测是否已经上报.
+                if (this._canSend != null && !this._canSend())
+                    return false;
+                token = this._config.ResolveEventToken?.Invoke(name, value);
+                if (string.IsNullOrWhiteSpace(token))
+                    return false;
+                key = "adjust_event_sent_" + token;
+                if (this._store?.HasKey(key) == true || !this._sent.Add(token))
+                    return false;
+            }
+            catch (Exception exception)
+            {
+                AdsLog.Warn($"归因事件映射或去重查询失败, name={name}, 跳过发送. {exception}");
+                return false;
+            }
+
+            // 标记先占用以防同步重入. 只有发送失败才归还资格, 不能因存储异常在本进程重复发送.
+            try
+            {
+                this._platform.TrackEvent(token);
+            }
+            catch (Exception exception)
+            {
+                this._sent.Remove(token);
+                AdsLog.Warn($"归因事件调用失败, name={name}, 允许下次重试. {exception}");
+                return false;
+            }
+            try
+            {
+                this._store?.SetString(key, "1");
+                this._store?.Save();
+            }
+            catch (Exception exception)
+            {
+                AdsLog.Warn($"归因事件已提交, 持久化标记失败, name={name}, 继续使用进程去重. {exception}");
+            }
+            return true;
         }
 
         /// <summary>校验配置并调用一次归因平台初始化, 失败只更新状态不抛出.</summary>

@@ -851,6 +851,36 @@ namespace LSFramework.Ads.Tests.AI.Test.Lifecycle
             }
         }
 
+        /// <summary>验证业务事件独立于 Firebase 就绪并兼容旧存档, 首次提交失败时仅允许后续显式重试.</summary>
+        internal static void AttributionEventDeduplication()
+        {
+            // 旧版本已经写过的通关标记不得覆盖, 新的关号使用同一个映射函数.
+            var store = new MemoryKeyValueStore();
+            store.SetString("adjust_event_sent_1", "1");
+            var config = new AttributionConfig { AppToken = "test", ResolveEventToken = (_, level) => level.ToString() };
+            var platform = new SimulatedAttributionPlatform();
+            using (var runtime = new AttributionBootstrap(platform, config, store: store))
+            {
+                TestAssert.That(!runtime.TrackEvent("clear", 2), "平台就绪前提前发送事件.");
+                runtime.Start();
+                platform.FailEvent = true;
+                TestAssert.That(!runtime.TrackEvent("clear", 2) && !store.HasKey("adjust_event_sent_2"),
+                    "失败事件提前写入标记.");
+
+                // 同一事件成功后再调用一次, 本轮和旧存档均应被去重.
+                platform.FailEvent = false;
+                TestAssert.That(runtime.TrackEvent("clear", 2) && !runtime.TrackEvent("clear", 2) &&
+                    !runtime.TrackEvent("clear", 1) && platform.Tokens.Count == 1,
+                    "事件重试失败或重复投递.");
+            }
+
+            // 第二次启动只有存储保留, 仍不得因为更换了运行时而重复提交.
+            using var next = new AttributionBootstrap(platform, config, store: store);
+            next.Start();
+            TestAssert.That(!next.TrackEvent("clear", 2) && platform.Tokens.Count == 1,
+                "跨次运行的归因事件标记失效.");
+        }
+
         /// <summary>验证公共出口复用注入平台, 就绪前后和退出时均按当下条件处理.</summary>
         internal static void SharedFirebaseOutput()
         {

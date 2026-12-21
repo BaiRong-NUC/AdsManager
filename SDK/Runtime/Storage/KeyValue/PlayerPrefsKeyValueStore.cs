@@ -46,6 +46,14 @@ namespace LSFramework.Ads.Storage.KeyValue
 
             UnityEngine.PlayerPrefs.DeleteKey(key);
         }
+
+        /// <summary>按键检查原有记录是否存在, 同时兼容旧版本保存的整型标记.</summary>
+        /// <param name="key">非空的存储键.</param>
+        /// <returns>已写入过该键时返回真.</returns>
+        public bool HasKey(string key) => UnityEngine.PlayerPrefs.HasKey(key);
+
+        /// <summary>立即将唯一事件标记保存到本地.</summary>
+        public void Save() => UnityEngine.PlayerPrefs.Save();
     }
 }
 #endif

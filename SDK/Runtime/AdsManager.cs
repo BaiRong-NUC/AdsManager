@@ -234,6 +234,7 @@ namespace LSFramework.Ads
                 // 先发布运行时再绑定游戏主动埋点, 回调发生时可读取本次初始化状态.
                 _runtime = runtime;
                 _timeoutScheduler = timeoutScheduler;
+                reporter.AttributionEvent = runtime.TrackAttributionEvent;
                 FirebaseReporter.Shared = reporter;
                 UnityEngine.Application.quitting += ResetForPlayMode;
                 UnityEngine.Application.focusChanged += OnFocusChanged;
@@ -346,6 +347,7 @@ namespace LSFramework.Ads
                     adSink as IBannerRevenueSink,
                     FirebaseReporter.LogEvent);
                 _runtime = runtime;
+                reporter.AttributionEvent = runtime.TrackAttributionEvent;
                 FirebaseReporter.Shared = reporter;
                 runtime.Start();
                 return true;

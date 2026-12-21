@@ -51,5 +51,17 @@ namespace LSFramework.Ads.Test.Simulated
         {
             this.Revenues.Add((adUnitId, network, placement, usd));
         }
+
+        internal bool FailEvent { get; set; } // 模拟平台业务事件提交失败.
+        internal List<string> Tokens { get; } = new List<string>(); // 已受理的模拟事件标识.
+
+        /// <summary>向已初始化的归因平台发送一次业务事件.</summary>
+        /// <param name="token">由宿主映射出的事件标识, 不写入日志.</param>
+        public void TrackEvent(string token)
+        {
+            if (FailEvent)
+                throw new InvalidOperationException("模拟归因事件失败.");
+            Tokens.Add(token);
+        }
     }
 }

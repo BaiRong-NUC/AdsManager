@@ -17,5 +17,9 @@ namespace LSFramework.Ads.Platform.Attribution
         /// <param name="placement">本次展示原始版位.</param>
         /// <param name="usd">单次美元金额.</param>
         void TrackRevenue(string adUnitId, string network, string placement, double usd);
+
+        /// <summary>向已初始化的归因平台发送一次业务事件.</summary>
+        /// <param name="token">由宿主映射出的事件标识, 不写入日志.</param>
+        void TrackEvent(string token);
     }
 }

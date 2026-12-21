@@ -11,6 +11,8 @@ namespace LSFramework.Ads.Tracking.Firebase
         private readonly Func<bool> _canSend; // 每次投递前重新读取平台状态和宿主过滤器.
         private readonly IFirebaseAnalytics _platform; // 仅持有发送契约, 无法启动第三方 SDK.
 
+        internal Func<string, int, bool> AttributionEvent { get; set; } // 本次归因运行时的独立就绪与去重入口.
+
         /// <summary>绑定本次运行的共享发送条件和平台出口.</summary>
         /// <param name="canSend">平台可用且当前允许投递时返回 true.</param>
         /// <param name="platform">初始化模块使用的同一平台实例.</param>

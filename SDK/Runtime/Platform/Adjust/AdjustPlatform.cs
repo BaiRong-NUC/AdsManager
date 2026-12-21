@@ -144,6 +144,10 @@ namespace LSFramework.Ads.Platform.Adjust
             revenue.SetRevenue(usd, "USD");
             AdjustSdk.Adjust.TrackAdRevenue(revenue);
         }
+
+        /// <summary>向已初始化的归因平台发送一次业务事件.</summary>
+        /// <param name="token">由宿主映射出的事件标识, 不写入日志.</param>
+        public void TrackEvent(string token) => AdjustSdk.Adjust.TrackEvent(new AdjustEvent(token));
     }
 }
 #endif

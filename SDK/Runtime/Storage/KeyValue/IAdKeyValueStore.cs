@@ -17,5 +17,13 @@ namespace LSFramework.Ads.Storage.KeyValue
         /// <summary>删除指定键, 不存在时不产生副作用.</summary>
         /// <param name="key">本地存储键.</param>
         void DeleteKey(string key);
+
+        /// <summary>按键检查原有记录是否存在, 同时兼容旧版本保存的整型标记.</summary>
+        /// <param name="key">非空的存储键.</param>
+        /// <returns>已写入过该键时返回真.</returns>
+        bool HasKey(string key);
+
+        /// <summary>需要跨启动去重的低频事件提交后, 主动保存当前变更.</summary>
+        void Save();
     }
 }
