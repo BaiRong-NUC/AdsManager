@@ -32,6 +32,7 @@ namespace LSFramework.Ads.Tests
 
             // 先核对 SDK 统一初始化顺序和平台失败隔离, 后续业务用例复用同一生命周期.
             Run("初始化帧序", InitializationTest.FixedFrameOrder);
+            Run("初始化调度异常与迟到任务", InitializationTest.FrameScheduleFailureDoesNotStall);
             Run("Firebase 失败隔离", InitializationTest.FirebaseFailureModesDoNotBlockSchedule);
             Run("Firebase 超时与迟到成功", InitializationTest.FirebaseTimeoutAndLateSuccess);
             Run("Remote Config 成功与冻结配置", InitializationTest.RemoteConfigAppliesFrozenConfiguration);

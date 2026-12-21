@@ -73,6 +73,27 @@ namespace LSFramework.Ads.Tests.AI.Test.Lifecycle
                 "初始化完成后的重复推进与通知应保持幂等.");
         }
 
+        /// <summary>登记失败时顺序推进余下阶段, 调度器后来交付的原任务不能重复启动或预加载.</summary>
+        internal static void FrameScheduleFailureDoesNotStall()
+        {
+            // 三个帧步骤都在保存回调后抛错, 模拟已排队但调用方无法获知是否登记成功的情况.
+            using var fixture = new InitializationFixture();
+            fixture.Frames.ThrowAfterEnqueue = true;
+            MaxSdk.Initialized = false;
+            fixture.Start();
+
+            // 不能让 Init 已受理却永远等不到 MAX. 每个阶段各执行一次, 首轮各格式只发一单.
+            TestAssert.That(fixture.Attribution.InitializeCalls == 1 && MaxSdk.InitializeCalls == 1 &&
+                fixture.Runtime.ActiveFlow != null && fixture.Loader.Requests.Count == 2,
+                "帧调度异常中断了归因、MAX 或预加载.");
+
+            // 推进到足以跑完正常时序的时刻. 迟到回调不能再次安排后续步骤.
+            fixture.Frames.ThrowAfterEnqueue = false;
+            fixture.Frames.Advance(20);
+            TestAssert.That(fixture.Attribution.InitializeCalls == 1 && MaxSdk.InitializeCalls == 1 &&
+                fixture.Loader.Requests.Count == 2, "登记异常后的迟到任务重复执行.");
+        }
+
         /// <summary>验证 Firebase 返回失败、同步抛错或缺失任务时仍按固定帧推进 Adjust 与 MAX.</summary>
         internal static void FirebaseFailureModesDoNotBlockSchedule()
         {

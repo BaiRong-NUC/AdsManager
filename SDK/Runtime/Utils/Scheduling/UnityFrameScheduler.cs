@@ -70,7 +70,18 @@ namespace LSFramework.Ads.Utils.Scheduling
             {
                 while (!this._disposed)
                 {
-                    await UnityEngine.Awaitable.NextFrameAsync();
+                    // 引擎等待失败时仍通过 Unity 主线程上下文让出一次更新, 防止已入队的启动步骤永久挂起.
+                    try
+                    {
+                        await UnityEngine.Awaitable.NextFrameAsync();
+                    }
+                    catch (Exception exception)
+                    {
+                        if (this._disposed)
+                            break;
+                        AdsLog.Warn($"Unity 下一帧等待失败, 改用主线程排队推进本帧. {exception}");
+                        await Task.Yield();
+                    }
                     if (this._disposed)
                         break;
 

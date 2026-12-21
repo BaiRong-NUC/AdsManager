@@ -14,7 +14,7 @@ using LSFramework.Ads.Utils.Scheduling;
 
 namespace LSFramework.Ads.Lifecycle
 {
-    /// <summary>按旧 SDK 帧顺序编排 Firebase、Adjust、MAX 与全屏预加载, 并维护统一状态快照.</summary>
+    /// <summary>按固定帧顺序编排 Firebase、Adjust、MAX 与全屏预加载, 并维护统一状态快照.</summary>
     public sealed class AdSdkRuntime : IDisposable
     {
         private readonly AdFlow _flow; // 本次运行创建的广告流程, 在 MAX 就绪前仅用于记录启动中的拒绝.
@@ -258,13 +258,30 @@ namespace LSFramework.Ads.Lifecycle
         /// <param name="name">日志中的步骤名称.</param>
         private void ScheduleFrames(int frames, Action callback, string name)
         {
+            // 调度器可能在登记成功后抛错, 原任务和异常分支必须共用本步骤的执行资格.
+            var started = false;
+            void RunOnce()
+            {
+                if (this._disposed || started)
+                    return;
+                started = true;
+                callback();
+            }
+
+            // 正常路径严格遵循约定的帧序. 仅登记失败时在同一主线程推进当前步骤.
             try
             {
-                this._frameScheduler.Schedule(frames, callback);
+                this._frameScheduler.Schedule(frames, RunOnce);
             }
             catch (Exception exception)
             {
-                AdsLog.Error($"安排 {name} 帧步骤失败. {exception}");
+                if (started)
+                {
+                    AdsLog.Error($"{name} 步骤已执行后发生异常, 跳过重复调用. {exception}");
+                    return;
+                }
+                AdsLog.Warn($"安排 {name} 帧步骤失败, 立即执行一次. {exception}");
+                RunOnce();
             }
         }
 

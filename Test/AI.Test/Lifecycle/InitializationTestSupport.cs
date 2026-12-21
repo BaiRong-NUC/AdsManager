@@ -28,6 +28,8 @@ namespace LSFramework.Ads.Tests.AI.Test.Lifecycle
         /// <summary>当前已经推进到的逻辑帧号.</summary>
         internal int CurrentFrame { get; private set; }
 
+        internal bool ThrowAfterEnqueue { get; set; } // 模拟帧任务已写入队列, 但登记调用随后抛出异常.
+
         /// <summary>登记一个帧任务, 零帧立即执行.</summary>
         /// <param name="frames">等待的非负帧数.</param>
         /// <param name="callback">到期执行的回调.</param>
@@ -47,7 +49,10 @@ namespace LSFramework.Ads.Tests.AI.Test.Lifecycle
                 return;
             }
 
+            // 保留已登记的任务, 让调用方在故障收尾后仍然收到同一条迟到通知.
             this._tasks.Add(new FrameTask { DueFrame = this.CurrentFrame + frames, Callback = callback });
+            if (ThrowAfterEnqueue)
+                throw new InvalidOperationException("模拟帧任务登记后抛错.");
         }
 
         /// <summary>推进指定数量的逻辑帧并按登记顺序执行到期任务.</summary>
