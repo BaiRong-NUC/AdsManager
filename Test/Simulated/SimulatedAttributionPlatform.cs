@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using LSFramework.Ads.Platform.Attribution;
 using LSFramework.Ads.Platform.Contracts;
 
@@ -36,6 +37,19 @@ namespace LSFramework.Ads.Test.Simulated
         internal void EmitAttribution(AttributionInfo attribution)
         {
             this._callback?.Invoke(attribution);
+        }
+
+        internal List<(string Unit, string Network, string Placement, double Usd)> Revenues { get; } =
+            new List<(string, string, string, double)>(); // 用于核对全屏与 Banner 的正收入和原版位.
+
+        /// <summary>把已归属的正收入提交给归因平台.</summary>
+        /// <param name="adUnitId">实际展示的广告单元.</param>
+        /// <param name="network">平台回调的广告网络.</param>
+        /// <param name="placement">本次展示原始版位.</param>
+        /// <param name="usd">单次美元金额.</param>
+        public void TrackRevenue(string adUnitId, string network, string placement, double usd)
+        {
+            this.Revenues.Add((adUnitId, network, placement, usd));
         }
     }
 }

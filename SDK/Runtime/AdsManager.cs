@@ -202,7 +202,10 @@ namespace LSFramework.Ads
                 // 先创建本次运行的采集器和流程, 保留首轮决策和 SDK 首次就绪时的加载.
                 var flowConfig = config.BuildFlowConfig();
                 var model = config.ResolveModel(flowConfig, EcpmModelAsset.Read);
-                var adSink = config.Tracking.Sink ?? new FirebaseEventSink(FirebaseReporter.LogEvent);
+                var store = new PlayerPrefsKeyValueStore();
+                var firebase = new FirebasePlatform();
+                var attribution = new AdjustPlatform();
+                var adSink = AdTrackingFactory.CreateOutput(config, firebase, attribution, store, () => State, out var reporter);
                 var tracker = AdTrackingFactory.Create(config.Tracking, adSink, out _local, out _statistics);
                 flowConfig.Statistics = _statistics;
                 if (flowConfig.HasEnabledFormats && !tracker.Enabled)
@@ -214,17 +217,16 @@ namespace LSFramework.Ads
                 platform = new MaxFullScreenPlatform(NextFrameAsync);
                 flow = new AdFlow(flowConfig, platform, platform, platform.IsReady, model, timeoutScheduler, tracker);
                 platform.Bind(flow);
-                var firebase = new FirebasePlatform();
                 runtime = new AdSdkRuntime(
                     config,
                     flow,
                     platform,
                     new MaxSdkPlatform(),
                     firebase,
-                    new AdjustPlatform(),
+                    attribution,
                     frameScheduler,
                     timeoutScheduler,
-                    new PlayerPrefsKeyValueStore(),
+                    store,
                     new MaxBannerPlatform(),
                     adSink as IBannerRevenueSink,
                     FirebaseReporter.LogEvent);
@@ -232,8 +234,7 @@ namespace LSFramework.Ads
                 // 先发布运行时再绑定游戏主动埋点, 回调发生时可读取本次初始化状态.
                 _runtime = runtime;
                 _timeoutScheduler = timeoutScheduler;
-                FirebaseReporter.Shared = new UnityFirebaseReporter(
-                    () => runtime.State.FirebaseReady && config.Tracking.CanSend?.Invoke() == true, firebase);
+                FirebaseReporter.Shared = reporter;
                 UnityEngine.Application.quitting += ResetForPlayMode;
                 UnityEngine.Application.focusChanged += OnFocusChanged;
                 runtime.Start();
@@ -320,7 +321,10 @@ namespace LSFramework.Ads
                 // 离线默认使用同步帧展开, 保持既有入口在 Init 内发起首轮加载的行为.
                 var flowConfig = config.BuildFlowConfig();
                 var model = config.ResolveModel(flowConfig, EcpmModelAsset.Read);
-                var adSink = config.Tracking.Sink;
+                var store = new MemoryKeyValueStore();
+                var firebase = new SimulatedFirebasePlatform();
+                var attribution = new SimulatedAttributionPlatform();
+                var adSink = AdTrackingFactory.CreateOutput(config, firebase, attribution, store, () => State, out var reporter);
                 var tracker = AdTrackingFactory.Create(config.Tracking, adSink, out _local, out _statistics);
                 flowConfig.Statistics = _statistics;
                 if (flowConfig.HasEnabledFormats && !tracker.Enabled)
@@ -328,23 +332,21 @@ namespace LSFramework.Ads
 
                 flow = SimulatedAdPlatform.CreateFlow(context, flowConfig, model, tracker);
                 frameScheduler = new ImmediateFrameScheduler();
-                var firebase = new SimulatedFirebasePlatform();
                 runtime = new AdSdkRuntime(
                     config,
                     flow,
                     null,
                     new MaxSdkPlatform(),
                     firebase,
-                    new SimulatedAttributionPlatform(),
+                    attribution,
                     frameScheduler,
                     null,
-                    new MemoryKeyValueStore(),
+                    store,
                     new SimulatedBannerPlatform(),
                     adSink as IBannerRevenueSink,
                     FirebaseReporter.LogEvent);
                 _runtime = runtime;
-                FirebaseReporter.Shared = new UnityFirebaseReporter(
-                    () => runtime.State.FirebaseReady && config.Tracking.CanSend?.Invoke() == true, firebase);
+                FirebaseReporter.Shared = reporter;
                 runtime.Start();
                 return true;
             }

@@ -126,6 +126,24 @@ namespace LSFramework.Ads.Platform.Adjust
                 _ => AdjustLogLevel.Info
             };
         }
+
+        /// <summary>把已归属的正收入提交给归因平台.</summary>
+        /// <param name="adUnitId">实际展示的广告单元.</param>
+        /// <param name="network">平台回调的广告网络.</param>
+        /// <param name="placement">本次展示原始版位.</param>
+        /// <param name="usd">单次美元金额.</param>
+        public void TrackRevenue(string adUnitId, string network, string placement, double usd)
+        {
+            // 来源和货币沿用 Ant 旧 AdjustManager 的 MAX 聚合收入协议.
+            var revenue = new AdjustAdRevenue("applovin_max_sdk")
+            {
+                AdRevenueNetwork = network,
+                AdRevenueUnit = adUnitId,
+                AdRevenuePlacement = placement
+            };
+            revenue.SetRevenue(usd, "USD");
+            AdjustSdk.Adjust.TrackAdRevenue(revenue);
+        }
     }
 }
 #endif

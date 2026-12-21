@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using LSFramework.Ads.Tracking.Analytics;
 using LSFramework.Ads.Tracking.Events;
 using LSFramework.Ads.Utils.Logging;
 
@@ -10,6 +11,8 @@ namespace LSFramework.Ads.Tracking.Firebase
     public sealed partial class FirebaseEventSink : ICompactSnapshotSink, IBannerRevenueSink
     {
         private readonly Action<string, IReadOnlyDictionary<string, object>> _log; // 统一事件输出.
+
+        internal LegacyAdRevenueMapper LegacyRevenue { private get; set; } // 可选补充出口, 不重复提交标准收益.
 
         /// <summary>为七个广告点位绑定同一个发送入口, 包括已归属的 MAX 收益.</summary>
         /// <param name="log">每次投递时检查授权的发送方法, 测试时绑定本地接收器.</param>
@@ -63,6 +66,7 @@ namespace LSFramework.Ads.Tracking.Firebase
             Add(row, "ad_source", network);
             Add(row, "placement", placement);
             Send("ad_impression", row);
+            LegacyRevenue?.Track(row);
         }
 
         /// <summary>一次已归属的 MAX 收益对应一条 ad_impression, 金额使用实际回调的单次美元值.</summary>
@@ -98,6 +102,7 @@ namespace LSFramework.Ads.Tracking.Firebase
             if (item.Format == AdFormat.REWARDED && !string.IsNullOrWhiteSpace(rewardType))
                 Add(row, "reward_type", rewardType);
             Send("ad_impression", row);
+            LegacyRevenue?.Track(row);
         }
 
         /// <summary>每次实际发单和对应的首次终态各发送一条, 共享完整加载标识.</summary>

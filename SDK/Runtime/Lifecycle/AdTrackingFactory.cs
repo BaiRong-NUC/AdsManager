@@ -2,7 +2,12 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using LSFramework.Ads.Decision.Features;
+using LSFramework.Ads.Platform.Attribution;
+using LSFramework.Ads.Platform.Contracts;
+using LSFramework.Ads.Storage.KeyValue;
 using LSFramework.Ads.Storage.Statistics;
+using LSFramework.Ads.Tracking.Analytics;
+using LSFramework.Ads.Tracking.Firebase;
 using LSFramework.Ads.Storage.Tracking;
 using LSFramework.Ads.Tracking;
 using LSFramework.Ads.Utils.Logging;
@@ -21,6 +26,50 @@ namespace LSFramework.Ads.Lifecycle
 #else
             return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AdsManager");
 #endif
+        }
+
+        /// <summary>选择本轮唯一远程出口, 共享初始化适配器, 所有发送在回调时读取就绪状态.</summary>
+        /// <param name="config">宿主原始配置, 只在启动阶段读取收入参数.</param>
+        /// <param name="firebase">本次启动已选用的 Firebase 发送契约.</param>
+        /// <param name="attribution">本次启动已选用的归因平台.</param>
+        /// <param name="store">首次版本和未达阈值余额共用的存储.</param>
+        /// <param name="state">当前运行时可见的就绪状态.</param>
+        /// <param name="reporter">由统一入口绑定的游戏业务上报出口.</param>
+        /// <returns>自定义接收器或默认事件映射器, 离线无采集时允许为空.</returns>
+        internal static IAdEventSink CreateOutput(AdsConfig config, IFirebaseAnalytics firebase,
+            IAttributionPlatform attribution, IAdKeyValueStore store, Func<AdSdkState> state,
+            out UnityFirebaseReporter reporter)
+        {
+            // 自定义接收器替换包括兼容收入在内的完整广告出口, 游戏的主动事件仍可独立投递.
+            var options = config.Tracking;
+            reporter = new UnityFirebaseReporter(() => state().FirebaseReady && options.CanSend?.Invoke() == true, firebase);
+            if (options.Sink != null)
+                return options.Sink;
+#if !UNITY_5_3_OR_NEWER
+            // 普通 .NET 测试沿用无隐式采集的入口. 显式配置兼容收入时向内存平台验证完整链路.
+            if (config.LegacyAdRevenue == null)
+                return null;
+#endif
+            var output = new FirebaseEventSink(reporter.LogEvent);
+            var legacy = config.LegacyAdRevenue;
+            if (legacy == null)
+                return output;
+
+            try
+            {
+                // 归因平台允许独立就绪, Firebase 尚未成功时仍可记录当前已归属的正收入.
+                var accumulator = new AdRevenueAccumulator(store, legacy.BalanceKey, legacy.ThresholdUsd);
+                output.LegacyRevenue = new LegacyAdRevenueMapper(reporter, (unit, network, placement, usd) =>
+                {
+                    if (state().AttributionReady && options.CanSend?.Invoke() == true)
+                        attribution.TrackRevenue(unit, network, placement, usd);
+                }, accumulator);
+            }
+            catch (ArgumentException exception)
+            {
+                AdsLog.Warn($"收入累计配置无效, 只保留标准广告出口. {exception}");
+            }
+            return output;
         }
 
         /// <summary>先恢复推理历史, 再依次接入可选明细、唯一广告出口及游戏展示订阅.</summary>
