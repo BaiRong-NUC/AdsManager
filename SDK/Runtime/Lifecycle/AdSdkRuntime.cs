@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using LSFramework.Ads.Decision.Data;
 using LSFramework.Ads.Platform.Contracts;
 using LSFramework.Ads.Flow;
+using LSFramework.Ads.Flow.Banner;
+using LSFramework.Ads.Tracking;
 using LSFramework.Ads.Platform.Attribution;
 using LSFramework.Ads.Platform.Firebase;
 using LSFramework.Ads.Platform.Max;
@@ -37,6 +39,9 @@ namespace LSFramework.Ads.Lifecycle
         /// <summary>MAX 就绪并到达预加载帧后开放给游戏入口的流程.</summary>
         internal AdFlow ActiveFlow => this._activeFlow;
 
+        /// <summary>已启用的单 Banner, 独立于全屏展示状态.</summary>
+        internal BannerFlow Banner { get; }
+
         /// <summary>绑定冻结配置、广告流程与各平台适配器, 不在此阶段调用任何第三方初始化.</summary>
         /// <param name="config">宿主启动配置, 运行时复制其中平台配置后冻结使用.</param>
         /// <param name="flow">本次运行的广告流程, 在 MAX 就绪前不开放展示.</param>
@@ -47,6 +52,8 @@ namespace LSFramework.Ads.Lifecycle
         /// <param name="frameScheduler">按帧推进初始化步骤的调度器.</param>
         /// <param name="timeoutScheduler">可选的超时调度器, 用于依赖检查、Remote Config 和 MAX 超时.</param>
         /// <param name="keyValueStore">首次版本等本地键值的存储.</param>
+        /// <param name="bannerPlatform">独立 Banner 视图的底层实现.</param>
+        /// <param name="bannerSink">当前选定的唯一 Banner 收益出口.</param>
         /// <param name="attributionEventLogger">可选的 Firebase 事件写入方法, 用于 ls_adjust_callback.</param>
         internal AdSdkRuntime(
             AdsConfig config,
@@ -58,6 +65,8 @@ namespace LSFramework.Ads.Lifecycle
             IFrameScheduler frameScheduler,
             IScheduler timeoutScheduler,
             IAdKeyValueStore keyValueStore,
+            IBannerPlatform bannerPlatform,
+            IBannerRevenueSink bannerSink,
             Action<string, IReadOnlyDictionary<string, object>> attributionEventLogger = null)
         {
             if (config == null)
@@ -99,6 +108,16 @@ namespace LSFramework.Ads.Lifecycle
                 (name, value) => this._firebase.SetUserProperty(name, value),
                 logAttributionEvent);
             this._max = new MaxSdkLifecycle(maxPlatform, config.MaxInitializationTimeout, timeoutScheduler);
+
+            // Banner 只验证自己的单元和尺寸. 错误配置不干扰全屏和其他平台初始化.
+            var banner = config.Banner;
+            if (banner != null && !string.IsNullOrWhiteSpace(banner.AdUnitId))
+            {
+                if (banner.IsValid)
+                    Banner = new BannerFlow(banner, bannerPlatform, bannerSink);
+                else
+                    AdsLog.Warn($"Banner 位置、尺寸或颜色无效, id={banner.AdUnitId}, 仅停用 Banner.");
+            }
 
             this._firebase.Changed += this.OnFirebaseChanged;
             this._attribution.Changed += this.OnAttributionChanged;
@@ -210,6 +229,10 @@ namespace LSFramework.Ads.Lifecycle
             if (this._disposed || !this._max.IsReady)
                 return;
 
+            // 创建失败由 Banner 单独处理. 平台同步回调可触发退出, 此时不再发起全屏首载.
+            Banner?.Start();
+            if (this._disposed)
+                return;
             this._activeFlow = this._flow;
             try
             {
@@ -313,6 +336,7 @@ namespace LSFramework.Ads.Lifecycle
             DisposeSafely(this._frameScheduler, "帧调度器");
             DisposeSafely(this._firebase, "Firebase 初始化");
             DisposeSafely(this._attribution, "归因初始化");
+            DisposeSafely(Banner, "Banner 视图");
             DisposeSafely(this._max, "MAX 生命周期");
             DisposeSafely(this._flow, "广告流程");
             DisposeSafely(this._platform, "全屏平台");

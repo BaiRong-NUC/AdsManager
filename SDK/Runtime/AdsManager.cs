@@ -8,6 +8,7 @@ using LSFramework.Ads.Lifecycle;
 using LSFramework.Ads.Platform.Max;
 using LSFramework.Ads.Storage.KeyValue;
 using LSFramework.Ads.Storage.Tracking;
+using LSFramework.Ads.Tracking;
 using LSFramework.Ads.Tracking.Firebase;
 using LSFramework.Ads.Utils.Logging;
 using LSFramework.Ads.Utils.Scheduling;
@@ -164,6 +165,19 @@ namespace LSFramework.Ads
             return false;
         }
 
+        /// <summary>独立 Banner 当前是否已展示.</summary>
+        public static bool IsBannerShowing => _runtime?.Banner?.IsShowing == true;
+
+        /// <summary>游戏布局应预留的高度, 未配置时为 0.</summary>
+        public static float BannerHeight => _runtime?.Banner?.Height ?? 0f;
+
+        /// <summary>提交 Banner 显示意图, 未完成加载时等待当前请求.</summary>
+        /// <returns>视图已创建且显示请求受理时为真.</returns>
+        public static bool ShowBanner() => _runtime?.Banner?.Show() == true;
+
+        /// <summary>撤回显示意图并停止 Banner 刷新, 重复调用安全.</summary>
+        public static void HideBanner() => _runtime?.Banner?.Hide();
+
         /// <summary>在宿主进入后台前请求尽快写入本地样本.</summary>
         public static void FlushTracking()
         {
@@ -188,7 +202,8 @@ namespace LSFramework.Ads
                 // 先创建本次运行的采集器和流程, 保留首轮决策和 SDK 首次就绪时的加载.
                 var flowConfig = config.BuildFlowConfig();
                 var model = config.ResolveModel(flowConfig, EcpmModelAsset.Read);
-                var tracker = AdTrackingFactory.Create(config.Tracking, out _local, out _statistics);
+                var adSink = config.Tracking.Sink ?? new FirebaseEventSink(FirebaseReporter.LogEvent);
+                var tracker = AdTrackingFactory.Create(config.Tracking, adSink, out _local, out _statistics);
                 flowConfig.Statistics = _statistics;
                 if (flowConfig.HasEnabledFormats && !tracker.Enabled)
                     AdsLog.Warn("未配置广告事件接收器, 本次运行不会保留广告事件. 请检查 AdsConfig.Tracking.");
@@ -210,6 +225,8 @@ namespace LSFramework.Ads
                     frameScheduler,
                     timeoutScheduler,
                     new PlayerPrefsKeyValueStore(),
+                    new MaxBannerPlatform(),
+                    adSink as IBannerRevenueSink,
                     FirebaseReporter.LogEvent);
 
                 // 先发布运行时再绑定游戏主动埋点, 回调发生时可读取本次初始化状态.
@@ -303,7 +320,8 @@ namespace LSFramework.Ads
                 // 离线默认使用同步帧展开, 保持既有入口在 Init 内发起首轮加载的行为.
                 var flowConfig = config.BuildFlowConfig();
                 var model = config.ResolveModel(flowConfig, EcpmModelAsset.Read);
-                var tracker = AdTrackingFactory.Create(config.Tracking, out _local, out _statistics);
+                var adSink = config.Tracking.Sink;
+                var tracker = AdTrackingFactory.Create(config.Tracking, adSink, out _local, out _statistics);
                 flowConfig.Statistics = _statistics;
                 if (flowConfig.HasEnabledFormats && !tracker.Enabled)
                     AdsLog.Warn("未配置广告事件接收器, 本次运行不会保留广告事件. 请检查 AdsConfig.Tracking.");
@@ -321,6 +339,8 @@ namespace LSFramework.Ads
                     frameScheduler,
                     null,
                     new MemoryKeyValueStore(),
+                    new SimulatedBannerPlatform(),
+                    adSink as IBannerRevenueSink,
                     FirebaseReporter.LogEvent);
                 _runtime = runtime;
                 FirebaseReporter.Shared = new UnityFirebaseReporter(

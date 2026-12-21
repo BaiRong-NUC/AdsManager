@@ -6,9 +6,6 @@ using LSFramework.Ads.Storage.Statistics;
 using LSFramework.Ads.Storage.Tracking;
 using LSFramework.Ads.Tracking;
 using LSFramework.Ads.Utils.Logging;
-#if UNITY_5_3_OR_NEWER
-using LSFramework.Ads.Tracking.Firebase;
-#endif
 
 namespace LSFramework.Ads.Lifecycle
 {
@@ -28,10 +25,11 @@ namespace LSFramework.Ads.Lifecycle
 
         /// <summary>先恢复推理历史, 再依次接入可选明细、唯一广告出口及游戏展示订阅.</summary>
         /// <param name="options">本次启动的采集配置, 就绪判断与游戏订阅按投递时动态读取.</param>
+        /// <param name="adSink">本次初始化选中的广告出口, 自定义接收器优先.</param>
         /// <param name="local">本次管理器拥有的明细记录器, 未启用时为空.</param>
         /// <param name="statistics">本次管理器拥有的推理历史, 未启用时为空.</param>
         /// <returns>两种全屏格式共用的采集器.</returns>
-        internal static AdTracker Create(AdTrackingOptions options, out AdJsonLinesSink local,
+        internal static AdTracker Create(AdTrackingOptions options, IAdEventSink adSink, out AdJsonLinesSink local,
             out AdStatisticsSink statistics)
         {
             // 先恢复统计, 后续外部接收器读取时能看到当前事件.
@@ -70,15 +68,8 @@ namespace LSFramework.Ads.Lifecycle
             }
 
             // 自定义出口替换自动广告上报, 不影响游戏主动调用公共入口.
-            if (options.Sink != null)
-                sinks.Add(options.Sink);
-#if UNITY_5_3_OR_NEWER
-            else
-            {
-                // 初始化时一次性绑定所有广告点位, 发送时由 FirebaseReporter 动态读取 SDK 与 Firebase 就绪状态.
-                sinks.Add(new FirebaseEventSink(FirebaseReporter.LogEvent));
-            }
-#endif
+            if (adSink != null)
+                sinks.Add(adSink);
             // 宿主可在保留默认七点位或使用自定义出口时独立对接点击、关闭与渠道归因.
             if (options.OnShowEvent != null)
                 sinks.Add(new AdShowEventSink(options));

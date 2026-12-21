@@ -7,7 +7,7 @@ using LSFramework.Ads.Utils.Logging;
 namespace LSFramework.Ads.Tracking.Firebase
 {
     /// <summary>自动上报选档、快照、加载请求、加载结果、展示机会、展示失败和收益. 游戏业务事件由宿主主动发送.</summary>
-    public sealed partial class FirebaseEventSink : ICompactSnapshotSink
+    public sealed partial class FirebaseEventSink : ICompactSnapshotSink, IBannerRevenueSink
     {
         private readonly Action<string, IReadOnlyDictionary<string, object>> _log; // 统一事件输出.
 
@@ -41,6 +41,28 @@ namespace LSFramework.Ads.Tracking.Firebase
                     TrackOpportunity(item);
                     break;
             }
+        }
+
+        /// <summary>只记录已展示的 Banner 收入. Banner 没有全屏决策和加载键, 不生成虚构的关联信息.</summary>
+        /// <param name="adUnitId">实际 Banner 单元.</param>
+        /// <param name="placement">创建时配置的 Banner 版位.</param>
+        /// <param name="network">实际渠道.</param>
+        /// <param name="usd">单次美元收入.</param>
+        public void TrackBannerRevenue(string adUnitId, string placement, string network, double usd)
+        {
+            if (string.IsNullOrWhiteSpace(adUnitId) || !(usd >= 0 && usd <= double.MaxValue))
+                return;
+            var row = new Dictionary<string, object>
+            {
+                ["ad_platform"] = "AppLovin",
+                ["ad_format"] = "BANNER",
+                ["ad_unit_name"] = adUnitId,
+                ["currency"] = "USD",
+                ["value"] = usd
+            };
+            Add(row, "ad_source", network);
+            Add(row, "placement", placement);
+            Send("ad_impression", row);
         }
 
         /// <summary>一次已归属的 MAX 收益对应一条 ad_impression, 金额使用实际回调的单次美元值.</summary>

@@ -54,6 +54,12 @@ namespace LSFramework.Ads.Tests
             Run("Firebase 公共事件和属性出口", InitializationTest.SharedFirebaseOutput);
             Run("公开入口初始化与幂等", InitializationTest.PublicInitExposesStateAndIsIdempotent);
 
+            // Banner 走独立的创建和显隐流程, 收益通过本地接收器核对.
+            Run("Banner 创建与显隐", BannerFlowTest.StartAndVisibility);
+            Run("Banner 失败、重试与释放", BannerFlowTest.FailureIsolation);
+            Run("Banner 刷新与收入", BannerFlowTest.RevenuePerRefresh);
+            Run("Banner 公开入口", BannerFlowTest.PublicEntry);
+
             // 先核对 SDK 内的真实模型资源, 再执行推理和广告流程测试.
             Run("内置模型身份与结构", EcpmModelReaderTest.Bundled);
             Run("模型损坏和版本校验", EcpmModelReaderTest.Corrupted);

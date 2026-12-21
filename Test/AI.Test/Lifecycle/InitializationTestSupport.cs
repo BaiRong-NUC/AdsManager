@@ -145,6 +145,9 @@ namespace LSFramework.Ads.Tests.AI.Test.Lifecycle
         /// <summary>可控制初始化与归因回调的归因假平台.</summary>
         internal SimulatedAttributionPlatform Attribution { get; } = new SimulatedAttributionPlatform();
 
+        /// <summary>仅接收当前 Banner 视图操作的离线平台.</summary>
+        internal SimulatedBannerPlatform Banner { get; } = new SimulatedBannerPlatform();
+
         /// <summary>记录首轮预加载请求的离线平台.</summary>
         internal LifecycleRecordingLoader Loader { get; } = new LifecycleRecordingLoader();
 
@@ -203,6 +206,8 @@ namespace LSFramework.Ads.Tests.AI.Test.Lifecycle
                 this.Frames,
                 this.Timeouts,
                 this.Store,
+                this.Banner,
+                config.Tracking.Sink as IBannerRevenueSink,
                 (name, parameters) => this._attributionEvents.Add((name, parameters)));
         }
 
