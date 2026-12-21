@@ -1,8 +1,8 @@
 # Ant 接入新广告 SDK 第二阶段方案（13.9.9–13.9.13）
 
-> 文档状态：第四版方案（评审稿）。已按“Android/iOS 双端统一梯度、初始化成功即可采集、Firebase/Adjust 等依赖配置全部收进 SDK、保持现有分层与通用性”反馈重写，待评审。
+> 文档状态：第五版方案（评审稿）。已按最新反馈修订：iOS 现有插屏 ID 可作为 Base、初始化严格按旧 SDK 顺序、Firebase 与 Adjust 均作为 SDK 标准依赖、Banner 收进 SDK、激励暂无梯度 ID、复用 `FirebaseReporter.LogEvent` 与 `AdsLog`、13.9.13 验收通过后直接切 `AdsManager`，待评审。
 >
-> 核对基线：AdsManager `00d97e1`，Ant `feature/ant-ads-sdk-test` 分支 `20e4f633`。
+> 核对基线：AdsManager `673b602`（代码提交 `00d97e1`），Ant `feature/ant-ads-sdk-test` 分支 `20e4f633`。
 >
 > 相关文档：[SDK 接入说明](../../SDK/README.md) · [广告 SDK 代码分层](广告SDK代码分层.md) · [广告埋点对接](广告埋点对接.md) · [19 项数据维度](PixelAntsColony-数据维度对齐.md) · [任务表](插屏主动上探V1任务表.md)
 
@@ -12,32 +12,37 @@
 
 本阶段对应任务表“第二阶段 13.9.9–13.9.13”，目标是在 Ant 中把新 AdsManager SDK 接到可验证、可按启动开关回退的完整链路上，覆盖：
 
-- 由 SDK 统一初始化 MAX、Firebase、Adjust，并集中持有 Crashlytics、RemoteConfig、用户属性、归因回调、事件与收入映射等依赖配置。
-- Android 与 iOS 插屏使用同一套通用梯度选档与模型链路；美国 Android 只是第一批放量验证，不是 SDK 能力或配置上的平台特例。
+- 由 SDK 统一初始化 MAX、Firebase（App、Analytics、RemoteConfig、Crashlytics）与 Adjust，并按旧 SDK 顺序编排；Crashlytics、RemoteConfig、用户属性、归因回调、事件与收入映射全部收进 SDK。
+- Android 与 iOS 插屏使用同一套通用梯度选档与模型链路；iOS 现有 `05a0a6a4f2ca34e2` 作为 Base，其余档位需独立 iOS 单元 ID 和分界；美国 Android 只是第一批放量验证。
+- Banner 纳入 SDK：SDK 统一负责创建、加载、显示/隐藏、自动刷新和收入上报；Ant 只保留业务展示条件与布局。
+- 激励当前没有提供梯度 ID：本阶段保留 Base 配置位，不配置分界、不启用上探；未配置时该格式停用并安全返回，不阻断插屏与 Banner。
+- 复用 SDK 已有 `FirebaseReporter.LogEvent` 埋点公共入口与 `AdsLog` 日志模块，Ant 与 SDK 共用同一实现，不另建第二套。
 - 继续使用现有 `ecpm-v1` 模型与缺失值处理，不重做模型；按本机累计的展示与结算数据选档。
 - 采集沿用“初始化成功即可采集”，不新增分析同意弹层或持久化开关。
-- 对局上下文与 `AdModelContext` 8 项宿主特征、4 处插屏和 9 处激励的统一接入及业务回调。
+- 对局上下文、`AdModelContext` 8 项宿主特征、4 处插屏和 9 处激励的统一接入及业务回调。
 - 保持 `Decision`/`Flow`/`Inventory`/`Tracking`/`Platform`/`Storage`/`Utils` 现有分层，Ant 侧只保留配置数据、薄适配和业务回调。
+- 13.9.13 验收通过后直接切启动配置到 `AdsManager`。
 
 本阶段只做现有模型与选档/上探能力的通用接入和必要重构，不改 `Flow`/`Decision`/`Inventory` 的核心算法，也不改 `ecpm-v1` 的模型文件。
 
 ### 1.2 核心建议
 
-1. **SDK 是唯一初始化与依赖配置入口。** `AdsManager.Init(config)` 内部编排 MAX、Firebase、Adjust 的初始化与配置；Ant 不再调用 `MaxSdk.InitializeSdk()`、`FirebaseApp.CheckAndFixDependenciesAsync()`、`Adjust.InitSdk()`，也不再在业务代码里直接调用 `FirebaseAnalytics.*`、`FirebaseRemoteConfig.*`、`Crashlytics.*`、`Adjust.*`。Firebase 初始化、Crashlytics、首次版本、用户属性、RemoteConfig、归因回调、事件与收入映射都由 SDK 统一执行，不再作为 Ant 的“后置配置”保留。
-2. **配置数据与执行逻辑分离。** SDK 定义并执行强类型配置（`AdsConfig`、`FirebaseConfig`、`RemoteConfigConfig`、`AttributionConfig` 等）；Ant 仅在单一 `AntAdConfigSource` 中提供游戏专有的值、映射、字段读取器和业务回调，不保存第二套初始化流程。
-3. **双端插屏统一梯度。** SDK 的阶梯、模型和上探逻辑本来就跨平台通用。移除 `AdsConfig.UseUsInterstitialExperiment()` 这种写死美国 Android 单元的平台特例，Android 和 iOS 各自通过同一结构配置插屏单元表与分界。美国 Android 只是第一批放量验证范围，不是 SDK 能力或平台分支。
-4. **初始化成功即可采集。** 沿用旧链路行为：Firebase App 依赖检查成功后，SDK 点位、游戏事件与用户属性发送生效；Adjust 初始化成功后归因事件与收入发送生效。不新增分析同意弹层、持久化开关或 `AdAnalyticsGate`，不调用 `SetAnalyticsCollectionEnabled(false)`；Firebase 默认自动采集保持开启。MAX Consent Flow 只负责广告与 ATT 隐私流程，不充当分析采集门禁。
+1. **SDK 是唯一初始化与依赖配置入口，顺序沿用旧 SDK。** `AdsManager.Init(config)` 在 SDK 内按旧链路时序调度：Gate 后 0 帧发起 Firebase 依赖检查（不等待）→ +5 帧 Adjust → 累计 +10 帧 MAX → MAX 就绪后 +5 帧 Banner 创建与全屏预加载。Ant 不再调用 `MaxSdk.InitializeSdk()`、`FirebaseApp.CheckAndFixDependenciesAsync()`、`Adjust.InitSdk()`，也不再在业务代码里直接调用 `FirebaseAnalytics.*`、`FirebaseRemoteConfig.*`、`Crashlytics.*`、`Adjust.*`。Firebase 初始化、Crashlytics、首次版本、用户属性、RemoteConfig、归因回调、事件与收入映射都由 SDK 统一执行，不再作为 Ant 的“后置配置”保留。
+2. **配置数据与执行逻辑分离。** SDK 定义并执行强类型配置（`AdsConfig`、`BannerConfig`、`FirebaseConfig`、`RemoteConfigConfig`、`AttributionConfig` 等）；Ant 仅在单一 `AntAdConfigSource` 中提供游戏专有的值、映射、字段读取器和业务回调，不保存第二套初始化流程。
+3. **双端插屏统一梯度。** SDK 的阶梯、模型和上探算法已经完整，本阶段不重写算法，也不在 SDK 核心写平台特例。移除 `AdsConfig.UseUsInterstitialExperiment()` 这种写死美国 Android 单元与分界的预设，Android 和 iOS 各自通过同一结构配置插屏单元表与分界。iOS 现有 `05a0a6a4f2ca34e2` 可作为 Base；因每个梯度档必须是独立 MAX 单元，且 `AdUnitConfig` 会拒绝重复 ID，需要补齐 iOS 其余档位的单元 ID 与分界。美国 Android 只是第一批放量验证范围，不是 SDK 能力或平台分支。
+4. **初始化成功即可采集。** 沿用旧链路行为：Firebase App 依赖检查成功后，SDK 点位、游戏事件与用户属性发送生效；Adjust 初始化成功后归因事件与收入发送生效。不新增分析同意弹层、持久化开关或分析采集门禁，不调用 `SetAnalyticsCollectionEnabled(false)`；Firebase 默认自动采集保持开启。MAX Consent Flow 只负责广告与 ATT 隐私流程，不充当分析采集门禁。
 5. **模型缺失值已处理。** 训练端 `nan_mode: Min`，导出模型为每个数值分裂保存 `missing_right`；推理端把空值转 `NaN` 走缺失分支，真实 `0` 保留。新装用户无历史时按 Base 或最近结算价兜底，之后按本机累计的展示与结算数据逐轮选档；老用户覆盖不足字段按 `null` 保留，不构成推理失败。
-6. **高内聚、低耦合。** 每个平台适配器只封装一个外部 SDK；`Tracking` 通过 `AdAnalytics` 统一门面分发事件、属性和收入；`Flow`/`Decision`/`Inventory` 不感知 Firebase/Adjust；Ant 业务页面只依赖 `AdsManager`/`AdAnalytics` 公共接口。
-7. **启动期二选一与失败隔离。** 开发期保留 `LegacyMax`/`AdsManager` 启动开关；目标配置和上线配置为 `AdsManager`。SDK 内部 MAX、Firebase 与归因模块默认独立初始化、各自回报就绪，互不阻塞；一个平台失败或超时不影响其他平台和广告备货，不自动热切旧链路。若要求 Firebase/Adjust 必须等 MAX Consent Flow 后再启动，在第 10 章单独确认。
+6. **Banner 收进 SDK，但不混入全屏链路。** 新增独立的 `BannerConfig`、`Flow/Banner`（`BannerFlow`）、`Platform/Max/MaxBannerPlatform`，由 `AdsManager` 暴露 `ShowBanner()`、`HideBanner()`、`IsBannerShowing` 与 `BannerHeight`。Banner 只配置单 Base 单元，不走 `ecpm-v1`、梯度库存、上探或全屏互斥状态机；创建后先隐藏，加载完成后按业务请求展示，隐藏时停止自动刷新。Banner 收入由 SDK 统一映射上报。Ant 保留 `BannerEnabled`、去广告、最低关卡、每日挑战、`WalletService.NoAds` 等业务条件；新链路不再创建旧 `BannerAdsManager`。
+7. **复用公共入口与高内聚低耦合。** 每个平台适配器只封装一个外部 SDK；`Platform/Adjust` 是标准依赖而非可选模块；`Tracking` 复用现有 `FirebaseReporter.LogEvent`，在同一公共入口补齐用户属性、Adjust 业务事件与广告收入写入，不新建 `AdAnalytics` 等第二套上报实现；日志统一复用 `AdsLog`；`Flow`/`Decision`/`Inventory` 不感知 Firebase/Adjust；Ant 业务页面只依赖 `AdsManager`/`AntAdsService`/`FirebaseReporter`/`AdsLog` 公共接口。
+8. **启动期二选一、失败隔离与直接切换。** 开发期保留 `LegacyMax`/`AdsManager` 启动开关；目标配置和上线配置为 `AdsManager`。SDK 内部按旧 SDK 的固定帧顺序推进，Firebase 异步结果、Adjust 或 MAX 的失败/超时都不阻塞后续已排定的调度步骤，也不自动热切旧链路；迟到成功只更新状态、不补发此前事件。13.9.13 验收通过后直接切到 `AdsManager`，第三阶段做对账与点击/关闭接入，第四阶段做远程配置和隔离真机验收。
 
 ### 1.3 明确留到后续阶段
 
 | 内容 | 归属阶段 | 本阶段处理方式 |
 | --- | --- | --- |
 | 游戏接收七点位并核对远端 BQ 字段、点击与关闭接入、新旧链路收入去重、Taichi 对账 | 第三阶段 13.9.14–13.9.18 | 本阶段已把 Firebase/Adjust 的初始化、事件、属性与收入映射收口到 SDK，保持现网事件口径并避免双报；第三阶段负责 BQ 对账、去重规则验证与数据侧迁移 |
-| 广告单元、梯度、上探参数与放量范围的远程化，美国 Android 首批放量配置、正式模式切换 | 第四阶段 13.9.19–13.9.24 | 本阶段用静态配置启用双端通用插屏梯度、内置模型和按需上探；现有 Firebase RemoteConfig 的 AB 实验配置仍在第二阶段迁入 SDK，第四阶段只新增广告策略远程配置 |
-| 隔离真机验收和正式发布切换 | 第四阶段 | 本阶段自动验证只用假后端、模拟平台和本地接收器 |
+| 广告单元、梯度、上探参数与放量范围的远程化，美国 Android 首批放量配置、正式模式切换 | 第四阶段 13.9.19–13.9.24 | 本阶段用静态配置启用双端通用插屏梯度、内置模型和按需上探；现有 Firebase RemoteConfig 的 AB 实验配置仍在第二阶段迁入 SDK；13.9.13 验收后已直接切到 `AdsManager`，第四阶段只新增广告策略远程配置 |
+| 隔离真机验收和正式发布切换 | 第四阶段 | 13.9.13 验收后上线配置已切到 `AdsManager`；本阶段自动验证只用假后端、模拟平台和本地接收器，第四阶段做隔离真机验收 |
 
 ## 2. 当前基线与主要风险
 
@@ -45,23 +50,33 @@
 
 Ant 已通过 `Packages/manifest.json` 引用本地 `com.lsframework.ads`，但运行时仍走旧链路：
 
-1. `LoadingScene` 上的 `CommonSdkManager` 等待 `LoadingHeavyWorkGate`。
-2. `FireBaseManager.InitSDK()` 异步检查 Firebase 依赖，当前不等待结果。
-3. `LoadingScene` 上的 `AdjustCallback` 等待 `LoadingHeavyWorkGate` 后再等 5 帧，直接调用 `Adjust.InitSdk(...)` 并注册归因回调。
-4. 约 10 帧后调用 `ApplovinSDKManager.Init()`，由它调用 `MaxSdk.InitializeSdk()`。
-5. `OnSdkInitializedEvent` 记录 `BannerCountryCode`，约 5 帧后初始化 `BannerAdsManager`、`InterstitialAdsManager` 和 `RewardedAdsManager`。
-6. 旧插屏和激励管理器直接订阅 MAX 全屏事件、直接加载和展示，并触发旧 Firebase、Adjust 收入链路。
+1. `LoadingScene` 上的 `CommonSdkManager` 与 `AdjustCallback` 都等待 `LoadingHeavyWorkGate`。
+2. Gate 完成后，`CommonSdkManager` 调用 `FireBaseManager.InitSDK()` 发起 `FirebaseApp.CheckAndFixDependenciesAsync()`，不等待结果；随后等待 10 帧再调用 `ApplovinSDKManager.Init()`。
+3. 同一 Gate 之后，`AdjustCallback` 等 5 帧，构造 `AdjustConfig`（Production、Verbose、开启成本数据归因、注册归因回调）并调用 `Adjust.InitSdk(...)`。
+4. Gate 后第 10 帧，`ApplovinSDKManager.Init()` 订阅 `MaxSdkCallbacks.OnSdkInitializedEvent` 并调用 `MaxSdk.InitializeSdk()`。
+5. `OnSdkInitializedEvent` 把 `CountryCode` 写入 `AbTestConfig`，再等 5 帧创建并初始化 `InterstitialAdsManager`、`RewardedAdsManager`、`BannerAdsManager`。
+6. 旧插屏、激励和 Banner 管理器直接订阅 MAX 事件、直接加载和展示，并把收入直接交给 `FireBaseManager.SendFirebaseMaxSDKAdRevenuePaidEvent(...)` 与 `AdjustManager.SendAdjustRevenue(...)`。
+
+旧 Banner 的现网行为是迁入 SDK 的基线：
+
+- `MaxSdk.CreateBanner(..., BottomCenter)`、透明背景、`SetBannerWidth(..., 330)`、`BannerHeight = 100`、`SetBannerPlacement(..., "MY_PLACEMENT")`。
+- 创建后先隐藏；`ShowBannerAd()` 只设置期望展示，加载成功后 `ShowBanner` 并 `StartBannerAutoRefresh`；`HideBannerAd()` 与去广告/AB 关闭时 `StopBannerAutoRefresh` 再 `HideBanner`。
+- `BannerAdsManager` 自己会检查 `AbTestConfig.BannerEnabled` 与 `HasRemoveAD()`；`InGameHud.ShouldShowBanner(level)` 还检查主线最低关卡 `bannerMinLevel`、每日挑战默认展示和 `WalletService` 的 `NoAds`，并负责道具栏布局偏移；`IAPService.GrantRemoveAds()` 写 `RemoveAD` 并隐藏 Banner。
+- Banner 的加载、点击、收入、展开、收起事件由旧管理器直接订阅，收入同时直发 Firebase 与 Adjust。
 
 `AntAppBootstrapper.ConfigureServices()` 中 `SdkServiceInstaller.Register(...)` 处于注释状态；`ProjectAnalyticsService`、`AdjustAttributionService`、`MaxAdService` 未启用。这些服务会重复初始化 Firebase/Adjust/MAX、订阅全屏事件并自行加载，**本阶段不能启用，迁移后应删除或明确留作禁用历史**。
 
 新 SDK 当前已经具备的能力与缺口：
 
-- `AdsManager.Init(config)` 会创建 `MaxFullScreenPlatform`；MAX 尚未初始化时直接调用 `MaxSdk.InitializeSdk()`，因此 SDK 已可接管 MAX 初始化。
+- `AdsManager.Init(config)` 会创建 `MaxFullScreenPlatform`；MAX 尚未初始化时直接调用 `MaxSdk.InitializeSdk()`，因此 SDK 已可接管 MAX 初始化。`AdsManager` 现有 `UpdateGameContext`、`IsInterstitialReady`、`IsRewardedReady`、`TryShowInterstitial`、`TryShowRewarded`、`FlushTracking` 等入口，尚无 Banner 的 `ShowBanner`/`HideBanner` 接口。
+- `AdsConfig` 已有 `InterstitialIds`、`InterstitialBoundaries`、`RewardedIds`、`RewardedBoundaries` 和双格式 `AdProbeConfig`；`AdUnitConfig` 要求单元 ID 非空且不重复，只有一个单元时仅走 Base，有 N≥2 个单元时要求恰好 N−2 个严格递增分界，否则记录告警并退回 Base。当前 `UseUsInterstitialExperiment()` 把 Android 11 个插屏单元（Base + 10 档）与 9 个分界、美国上探硬编码在 SDK 中，并在非 Android 平台直接返回；SDK 需要移除这个游戏特例，由 Ant 按平台提供清单。iOS 现有 `05a0a6a4f2ca34e2` 只能作为 Base，不能重复填入多档。
 - `MaxFullScreenPlatform.OnInitialized` 当前忽略 `SdkConfiguration`，没有向宿主暴露 `CountryCode`、Consent Flow 地理区域、iOS ATT 状态和初始化完成信号，也无法在 `MaxSdk.IsInitialized()` 为真时取回已有配置。
-- SDK 当前只使用 Firebase Analytics 上报和 `Tracking.CanSend`，尚未调用 `FirebaseApp.CheckAndFixDependenciesAsync()` 初始化 Firebase App，也没有 Crashlytics 配置、RemoteConfig 生命周期、用户属性同步、归因和旧收入事件映射；这些仍分散在 Ant 的 `FireBaseManager`、`MsgLogger`、`GameSettings`、`Localization` 与 `AdjustCallback` 中。
-- SDK 当前没有 Adjust 依赖或初始化调用。Ant 内嵌 Adjust 5.6.0（`AdjustSdk.Scripts`），初始化在 `AdjustCallback`，事件和收入在 `AdjustManager`，全屏与 Banner 管理器直接调用。新 SDK 需要把 Adjust 作为可选平台适配器纳入，而不是让 Ant 业务继续直接引用 `AdjustSdk`。
-- 阶梯选档、`ecpm-v1` 模型、退档和上探逻辑均已实现，但当前只有 `UseUsInterstitialExperiment()` 内置的美国 Android 插屏预设（11 个 Android 单元、9 个分界、美国上探），该方法在非 Android 返回；iOS 与双端激励仍只有 Base，SDK 核心被游戏特定单元表占用，缺少通用宿主配置方式。
-- Ant 中仍存在多处直接调用 `FirebaseAnalytics.*`、`Adjust.*` 的代码，采集时机和就绪判断不一致，是迁移时最主要的耦合点。
+- SDK 当前只使用 Firebase Analytics 上报和 `Tracking.CanSend`，尚未调用 `FirebaseApp.CheckAndFixDependenciesAsync()` 初始化 Firebase App，也没有 Crashlytics 配置、RemoteConfig 生命周期、用户属性同步、归因和旧收入事件映射；这些仍分散在 Ant 的 `FireBaseManager`、`MsgLogger`、`GameSettings`、`AntLocalization` 与 `AdjustCallback` 中。
+- SDK 已有 `FirebaseReporter.LogEvent(string name, IReadOnlyDictionary<string, object> parameters = null)` 公共入口，内部委托 `UnityFirebaseReporter`，未绑定或未就绪时丢弃且不补发；目前没有 `SetUserProperty`、`SetUserProperties`、Adjust 业务事件和广告收入公共方法。SDK 已有 `AdsLog.Info/Warn/Error`，统一输出 `[AdsManager]` 前缀、本地时间、调用文件名和行号，Ant 新接入层可直接复用。
+- SDK 当前没有 Adjust 依赖或初始化调用。Ant 内嵌 Adjust 5.6.0（`AdjustSdk.Scripts`），初始化在 `AdjustCallback`，事件和收入在 `AdjustManager`，全屏与 Banner 管理器直接调用。本次把 Adjust 作为 SDK 标准依赖与标准 `Platform/Adjust` 适配器纳入，而不是可选模块。
+- `AdFormat` 当前只有 `INTER`、`REWARDED`、`APPOPEN` 三个全屏格式；Banner 应使用独立配置和流程，不混入全屏 `AdFormat`、梯度模型或互斥状态机。
+- `SDK/package.json` 当前只声明 MAX 9.7.1 与 Firebase Analytics 13.4.0；`SDK/Runtime/package.json` 没有声明依赖；`AdsManager.asmdef` 只引用 `MaxSdk.Scripts`。Ant 目前有 `Assets/Firebase/Plugins`（13.4.0）和嵌入式 `Assets/Adjust`（`com.adjust.sdk` 5.6.0）。SDK 需要把 Firebase App、Analytics、RemoteConfig、Crashlytics 与 Adjust 作为标准依赖并完成程序集引用和 Ant 侧去重。
+- 阶梯选档、`ecpm-v1` 模型、退档和上探逻辑均已实现；iOS 与双端激励当前没有梯度配置，激励也没有提供新的梯度 ID，本阶段按 Base 配置位处理。
 
 ### 2.2 主要风险
 
@@ -69,9 +84,12 @@ Ant 已通过 `Packages/manifest.json` 引用本地 `com.lsframework.ads`，但�
 | --- | --- | --- |
 | MAX 双初始化 | 旧 `ApplovinSDKManager` 和 `MaxFullScreenPlatform` 都会调用 `MaxSdk.InitializeSdk()` | 新链路只由 SDK 内的 MAX 生命周期适配器初始化；旧入口不再调用 |
 | Firebase 双初始化 | 旧 `FireBaseManager.InitSDK`、未启用的 `ProjectAnalyticsService` 和 SDK 新入口都可能调用 `CheckAndFixDependenciesAsync` | 新链路只由 SDK 初始化一次；Ant 删除/禁用旧入口 |
-| Adjust 双初始化与类型外泄 | 旧 `AdjustCallback` 和 SDK 新适配都可能调用 `Adjust.InitSdk()`；Ant 业务直接写 `AdjustSdk` 类型 | 新链路只由 SDK 的可选 Adjust 平台适配器初始化一次；Ant 只给配置和业务回调 |
+| Firebase/Adjust 依赖重复 | SDK 声明标准依赖后，Ant 仍保留 `Assets/Firebase`、`Assets/Adjust` 会出现两份 DLL/asmdef 或 UPM 包冲突 | 统一由 SDK 包声明依赖，Ant 移除重复插件；确认 Adjust 来源与 Runtime 包引用方式 |
+| Adjust 双初始化与类型外泄 | 旧 `AdjustCallback` 和 SDK 适配器都可能调用 `Adjust.InitSdk()`；Ant 业务直接写 `AdjustSdk` 类型 | 新链路只由 SDK 的标准 `Platform/Adjust` 适配器初始化一次；Ant 只给配置和业务回调 |
+| Banner 双管理与双收入 | 旧 `BannerAdsManager` 与 SDK 新 Banner 流程同时创建，或两边都监听收入回调 | 按启动开关二选一：`AdsManager` 路径只由 SDK 创建 Banner，`LegacyMax` 路径才保留旧 `BannerAdsManager`；Banner 收入只走当前链路的统一映射 |
+| Banner 业务规则渗入 SDK | 把 AB 开关、去广告、最低关卡、NoAds 写进 SDK，导致 SDK 无法通用 | SDK 只负责创建、加载、显隐、刷新和收入；业务条件留在 Ant，由 Ant 计算后调用 `ShowBanner`/`HideBanner` |
 | 全屏双监听、双加载 | 旧 `InterstitialAdsManager`、`RewardedAdsManager` 与新 SDK 同时订阅 MAX 会重复回调和计收 | 新链路不创建、不初始化旧全屏管理器，确认无旧全屏 MAX 订阅 |
-| 全屏收入重复 | 旧全屏 `OnAdRevenuePaidEvent` 与新 SDK 默认 `ad_impression` 会各报一次 | 新链路切断旧全屏收入回调；Banner 收入经统一映射保留并单独核对 |
+| 全屏与 Banner 收入重复 | 旧全屏或旧 Banner 的 `OnAdRevenuePaidEvent` 与新 SDK 收入映射会各报一次 | 新链路切断旧全屏与旧 Banner 直报；全屏和 Banner 实收均由 SDK 统一映射并各报一次 |
 | 游戏特有配置写进 SDK | `UseUsInterstitialExperiment()` 把美国 Android 单元 ID 放进 `AdsConfig`，其他平台无法复用且和首批放量耦合 | 从 SDK 核心移除游戏特定预设；单元表、分界、地区/平台放量全部由宿主配置 |
 | 依赖配置分散 | Firebase/Adjust 的初始化、RemoteConfig、用户属性、归因、收入事件分散在 Ant 多个类中，直接调用平台 | SDK 统一配置、状态机与执行；Ant 只提供配置值和业务回调，业务事件走 SDK 门面 |
 | 采集时机不一致 | 各调用点自行判断 `FireBaseManager.IsReady` 或直接调用，初始化前后行为不统一 | 由 SDK 统一门面按各平台就绪状态判断；初始化成功即可采集，未就绪直接丢弃，不缓存补发，不引入分析同意门禁 |
@@ -88,70 +106,100 @@ Ant 已通过 `Packages/manifest.json` 引用本地 `com.lsframework.ads`，但�
 
 ```mermaid
 flowchart TD
-    Boot[Loading 启动流程] -->|启动配置| Host[AntAdHostBootstrap / AntAdConfigSource]
-    Host -->|AdsConfig: 单元表/分界/特征/FirebaseConfig/AttributionConfig| Sdk[AdsManager SDK]
-    Sdk --> Runtime[AdSdkRuntime 初始化编排]
-    Runtime -->|MAX 初始化与状态| MaxLife[Platform/Max MaxSdkLifecycle]
-    Runtime -->|Firebase 初始化与配置| FbBoot[Platform/Firebase FirebaseBootstrap]
-    Runtime -->|归因初始化与回调| Attr[Platform/Attribution AttributionBootstrap]
-    MaxLife --> Max[AppLovin MAX]
-    FbBoot --> Firebase[Firebase App / Analytics / RemoteConfig / Crashlytics]
-    Attr -->|平台契约| Adapter[SDK 可选 Platform/Adjust 适配器]
-    Adapter --> Adjust[Adjust SDK]
-    Sdk --> Flow[Flow / Decision / Inventory 现有核心]
-    Flow --> MaxFull[Platform/Max MaxFullScreenPlatform]
-    MaxFull --> Max
-    Flow -.加载与展示回调.-> Sdk
-    Host -->|RemoteConfigApplied / AttributionChanged 业务回调| GameBiz[Ant 业务状态回写]
-    Host -->|MAX 就绪后只初始化 Banner| Banner[旧 BannerAdsManager]
-    Banner -->|Banner 创建、展示、收益回调| Max
-    Banner -->|统一收入映射入口| Analytics[Tracking/Analytics AdAnalytics 门面]
-    Page[13 个业务页面] -->|版位、奖励类型、回调| Service[AntAdsService]
-    Context[AdGameContextProvider] -->|对局快照| Service
-    Service -->|启动期固定选择| Legacy[LegacyMaxBackend]
-    Service -->|启动期固定选择| New[AdsManagerBackend]
-    Legacy -->|旧管理器调用| Old[InterstitialAdsManager / RewardedAdsManager]
-    New -->|TryShow 与回调| Sdk
-    Page -->|业务事件/用户属性/Adjust 事件| Analytics
-    Analytics --> FbBoot
-    Analytics --> Attr
-    Feature[AdModelContextProvider] -->|8 项宿主特征| Flow
-    Ledger[AdEngagementStore] -->|安装日、活跃日、当日游玩| Feature
+    subgraph Ant["Ant 宿主与业务层"]
+        Boot["Loading 启动流程"]
+        Host["AntAdHostBootstrap / AntAdConfigSource"]
+        Page["业务页面 / HUD"]
+        Biz["Banner 业务条件<br/>AB 开关 / 去广告 / 最低关卡 / 每日挑战 / Wallet NoAds"]
+        Service["AntAdsService<br/>全屏与 Banner 显隐入口"]
+        Ctx["AdGameContextProvider"]
+        Feature["AdModelContextProvider<br/>AdEngagementStore"]
+        GameBiz["Ant 业务状态回写<br/>AbTestConfig / WalletService / MsgLogger"]
+    end
+
+    subgraph Sdk["AdsManager SDK（沿用现有分层）"]
+        Entry["AdsManager 门面<br/>Init / UpdateGameContext<br/>TryShowInterstitial / TryShowRewarded<br/>ShowBanner / HideBanner"]
+        Runtime["AdSdkRuntime<br/>按旧 SDK 顺序编排初始化"]
+        Full["Flow / Decision / Inventory<br/>插屏梯度选档 / 退档 / 上探"]
+        BannerFlow["Flow/Banner<br/>单 Base · 创建 / 加载 / 显隐 / 刷新"]
+        Tracking["Tracking<br/>七点位 + LegacyAdRevenueMapper<br/>复用 FirebaseReporter.LogEvent"]
+        Log["Utils/Logging AdsLog<br/>Ant 新接入层复用"]
+        MaxPlatform["Platform/Max<br/>MaxSdkLifecycle / MaxFullScreenPlatform / MaxBannerPlatform"]
+        FbPlatform["Platform/Firebase<br/>App / Analytics / RemoteConfig / Crashlytics"]
+        AttrPlatform["Platform/Attribution"]
+        AdjustPlatform["Platform/Adjust<br/>标准依赖"]
+    end
+
+    subgraph Vendor["SDK 直接声明的第三方依赖"]
+        Max["AppLovin MAX 9.7.1"]
+        Firebase["Firebase 13.4.0<br/>App / Analytics / RemoteConfig / Crashlytics"]
+        Adjust["Adjust 5.6.0"]
+    end
+
+    Boot -->|等 Gate 后调用一次| Host
+    Host -->|AdsConfig / 业务回调| Entry
+    Page -->|版位、奖励类型、回调| Service
+    Biz -->|Show / Hide 业务判断| Service
+    Ctx -->|对局快照| Service
+    Service --> Entry
+    Feature -->|8 项宿主特征| Entry
+    Host -->|RemoteConfigApplied / AttributionChanged| GameBiz
+    Page -. 业务事件 / 用户属性 .-> Tracking
+    Page -. 日志 .-> Log
+
+    Entry --> Runtime
+    Entry --> Full
+    Entry --> BannerFlow
+    Runtime -->|+0 帧 Firebase 发起| FbPlatform
+    Runtime -->|+5 帧 Adjust| AttrPlatform
+    Runtime -->|+10 帧 MAX| MaxPlatform
+    AttrPlatform --> AdjustPlatform
+    Full --> MaxPlatform
+    BannerFlow --> MaxPlatform
+    Full --> Tracking
+    BannerFlow --> Tracking
+    Tracking --> FbPlatform
+    Tracking --> AttrPlatform
+    MaxPlatform --> Max
+    FbPlatform --> Firebase
+    AdjustPlatform --> Adjust
 ```
 
 上图中实线表示调用、配置或数据提供方向，虚线表示返回。各组件职责如下：
 
 | 组件 | 归属 | 建议职责 |
 | --- | --- | --- |
-| `AdsManager`、`AdSdkRuntime` | SDK 根入口 | 唯一公共初始化与展示入口，内部由 `AdSdkRuntime` 编排 MAX、Firebase、Adjust 的初始化状态机、就绪回调与退出清理；`Flow`/`Decision`/`Inventory` 保持现有职责 |
-| `Platform/Max` | SDK Platform | `MaxSdkLifecycle` 负责 MAX 初始化、`CountryCode`、Consent Flow 地理区域和 iOS ATT 状态；`MaxFullScreenPlatform` 只负责全屏加载、展示和回调 |
+| `AdsManager`、`AdSdkRuntime` | SDK 根入口 | 唯一公共初始化与展示入口，内部由 `AdSdkRuntime` 按旧 SDK 顺序编排 Firebase、Adjust、MAX 以及 MAX 就绪后的 Banner 创建与全屏预加载，维护就绪状态、失败隔离和退出清理；`AdsManager` 新增 `ShowBanner`、`HideBanner`、`IsBannerShowing`、`BannerHeight` 薄转发；`Flow`/`Decision`/`Inventory` 保持现有职责 |
+| `Platform/Max` | SDK Platform | `MaxSdkLifecycle` 负责 MAX 初始化/复用、`CountryCode`、Consent Flow 地理区域和 iOS ATT 状态；`MaxFullScreenPlatform` 负责全屏加载、展示和回调；`MaxBannerPlatform` 负责 Banner 创建、展示、隐藏、自动刷新和回调 |
 | `Platform/Firebase` | SDK Platform | 唯一封装 Firebase App/Analytics/RemoteConfig/Crashlytics 的地方；`FirebaseBootstrap` 完整执行依赖检查、Crashlytics、首次版本、初始用户属性、RemoteConfig 默认值/拉取/激活/应用、属性同步和失败回退 |
 | `Platform/Attribution` | SDK Platform | 定义厂商无关的 `IAttributionPlatform`、`AttributionConfig`、`AttributionInfo` 与 `AttributionBootstrap`；负责归因初始化、归因回调、属性/事件映射、Token 去重和广告收入上报 |
-| `Platform/Adjust` | SDK 可选平台扩展 | 独立的可选程序集/集成模块，仅在项目安装 Adjust 时编译；把统一的归因契约翻译为 Adjust 5.6.0 的 `InitSdk`、事件、广告收入与归因回调，不承载配置策略或游戏业务 |
-| `Tracking/Analytics` | SDK Tracking | `AdAnalytics` 统一门面，向 SDK 和游戏提供事件、用户属性、归因事件、广告收入写入；内部按各平台就绪状态分发到 Firebase 和归因模块，切回 Unity 主线程并保证不重复上报 |
-| `Tracking/Firebase` | SDK Tracking | 保留七点位映射、快照编码和 `FirebaseEventSink`；`FirebaseEventSink` 与旧收入事件映射都经 `Platform/Firebase`，不直接调用静态 Firebase 类型 |
-| `AntAdHostBootstrap`、`AntAdConfigSource` | Ant 宿主 | 只组装单元表、分界、特征提供器、`FirebaseConfig`、`AttributionConfig`、可选 Adjust 适配器工厂和业务回调，然后调用 `AdsManager.Init(config)`；不初始化或直连任何外部 SDK |
-| `BannerAdsManager` | Ant 旧代码 | 旧 SDK 的 Banner 管理器；两条链路均保留，新链路下只复用 SDK 已初始化的 MAX，不初始化 MAX 或旧全屏管理器；Banner 收入通过 `AdAnalytics` 同一收入映射入口上报 |
-| `AntAdsService` | Ant 适配 | 13 个页面唯一全屏入口；负责对局快照、业务频控、提示层与叶子转场、回调单次保障、计时与忙碌状态收尾 |
-| `LegacyMaxBackend` | Ant 适配 | 把旧插屏、激励管理器包装成 `AntAdsService` 的统一回调语义，仅用于开发期对照和回退 |
-| `AdsManagerBackend` | Ant 适配 | 只调用 `AdsManager.Is*Ready`、`TryShowInterstitial`、`TryShowRewarded`，不自行维护奖励、加载或模型 |
+| `Platform/Adjust` | SDK Platform（标准依赖） | 直接封装 Adjust 5.6.0，实现 `IAttributionPlatform`；负责 `InitSdk`、归因回调、事件、广告收入；不是可选模块，不承载配置策略或游戏业务，不向 Ant 暴露 `AdjustSdk` 类型 |
+| `Tracking`（含 `Tracking/Firebase`、`Tracking/Analytics`） | SDK Tracking | 保留七点位映射、快照编码、`FirebaseEventSink`、`FirebaseReporter.LogEvent` 现有签名和 `UnityFirebaseReporter`；在同一公共入口补齐用户属性、Adjust 业务事件和广告收入写入；`LegacyAdRevenueMapper` 只做内部统一映射，不新增 `AdAnalytics` 等第二套门面或重复上报实现 |
+| `Flow/Banner` | SDK Flow | 单 Base Banner 的创建一次、初始隐藏、加载后展示、显隐幂等、显示时自动刷新/隐藏时停止刷新，收入回调交给 Tracking；不进入 `ecpm-v1`、梯度库存和全屏互斥状态机 |
+| `Utils/Logging/AdsLog` | SDK Utils | 统一 `[AdsManager]` 前缀、本地时间、调用文件名和行号；Ant 新接入层与 SDK 新模块直接复用 `AdsLog.Info/Warn/Error` |
+| `AntAdHostBootstrap`、`AntAdConfigSource` | Ant 宿主 | 等 Gate 后只组装双端插屏单元/分界、Banner 单 ID、激励 Base 配置位、特征提供器、`FirebaseConfig`、`RemoteConfigConfig`、`AttributionConfig`、Adjust Token/环境/日志/成本开关和业务回调，然后调用一次 `AdsManager.Init(config)`；不初始化或直连任何外部 SDK |
+| `BannerAdsManager`（旧） | Ant 旧代码 | 只在 `LegacyMax` 对照路径保留；`AdsManager` 路径不创建、不订阅、不调用它，Banner 统一由 SDK `Flow/Banner` 管理 |
+| `AntAdsService` | Ant 适配 | 13 个页面唯一全屏入口和 Banner 显隐入口；负责对局快照、业务频控、提示层与叶子转场、回调单次保障、计时与忙碌状态收尾；Banner 业务条件由 Ant 计算后调用 `ShowBanner`/`HideBanner` |
+| `LegacyMaxBackend` | Ant 适配 | 把旧插屏、激励、Banner 管理器包装成 `AntAdsService` 的统一回调语义，仅用于开发期对照和回退；只在启动开关选择 `LegacyMax` 时使用，不调用 `AdsManager.Init` |
+| `AdsManagerBackend` | Ant 适配 | 调用 `AdsManager.Is*Ready`、`TryShowInterstitial`、`TryShowRewarded` 以及 `ShowBanner`/`HideBanner`；不自行维护奖励、加载、模型或 Banner 生命周期 |
 | `AdGameContextProvider` | Ant 宿主 | 维护当前对局 `LevelId`、`UnitId`、`Flag`，向旧 `MsgLogger` 与新 SDK 提供同一份对局标识 |
 | `AdModelContextProvider` | Ant 宿主 | 汇总固定设备信息和本地序列状态，返回只读 `AdModelContext`；每轮推理前由 SDK 调用一次 |
 | `AdEngagementStore` | Ant 宿主 | 保存安装日、7 日活跃台账、当前 UTC 日游玩时长，并处理老用户迁移 |
 
-迁移完成后，Ant 的 `FireBaseManager`、`AdjustCallback`、`AdjustManager` 不再承担初始化或直接上报职责：新链路只保留业务回调和数据映射，旧实现仅在 `LegacyMax` 对照路径中暂时保留并明确隔离；稳定后删除。未启用的 `ProjectAnalyticsService`、`AdjustAttributionService`、`MaxAdService`、`SdkServiceInstaller` 保持禁用或删除，避免双初始化。
+迁移完成后，Ant 的 `FireBaseManager`、`AdjustCallback`、`AdjustManager`、`BannerAdsManager` 不再承担新链路初始化或直接上报职责：新链路只保留业务回调和数据映射，旧实现仅在 `LegacyMax` 对照路径中暂时保留并明确隔离；13.9.13 验收并切到 `AdsManager` 稳定后删除。未启用的 `ProjectAnalyticsService`、`AdjustAttributionService`、`MaxAdService`、`SdkServiceInstaller` 保持禁用或删除，避免双初始化。
 
 ### 3.2 单一链路不变量
 
 以下约束应作为代码评审和测试的硬条件：
 
-- 新链路启动过程中只允许 SDK 内的平台模块各调用一次 `MaxSdk.InitializeSdk()`、`FirebaseApp.CheckAndFixDependenciesAsync()` 和 `Adjust.InitSdk()`；旧 `ApplovinSDKManager.Init`、`FireBaseManager.InitSDK`、`AdjustCallback.Start`、`SdkServiceInstaller` 和 `MaxAdService` 的初始化职责不得同时启用。
-- 新链路中 Ant 业务代码不再直接出现 `FirebaseAnalytics.*`、`FirebaseRemoteConfig.*`、`Crashlytics.*`、`Adjust.*`、`AdjustSdk.*`、`FirebaseApp.*` 调用。唯一出现 `AdjustSdk` 类型的地方是 SDK 自己的可选 `Platform/Adjust` 适配器，它只做平台协议翻译，不包含配置、状态机或游戏规则。
-- SDK 核心（`Decision`、`Flow`、`Inventory` 以及通用的 `Platform/Contracts`、`Tracking/Analytics`）不得包含 Ant 的游戏单元 ID、Adjust Token、用户属性名或 Ant 类型；单元表、属性映射和事件 Token 全部由宿主配置。
-- SDK 核心不得通过 `if (UNITY_IOS)` 或 `if (UNITY_ANDROID)` 决定是否启用插屏梯度；平台差异只体现在宿主提供的单元表、分界、地区确认和放量范围。
-- 选择新链路时，不创建、不初始化 `InterstitialAdsManager` 和 `RewardedAdsManager`，不调用 `MaxSdk.LoadInterstitial`、`MaxSdk.LoadRewardedAd` 或对应 `Show`。
-- 选择旧链路时，不调用 `AdsManager.Init`，不挂新 SDK 的全屏 MAX 回调。
-- Banner 是例外：两条链路都保留 `BannerAdsManager`，但只处理 Banner 事件；新链路下它复用 SDK 已初始化的 MAX，不能代为初始化 MAX 或旧全屏管理器，其收入也走 `AdAnalytics` 统一映射，避免在 Ant 里再建一套 Firebase/Adjust 出口。
+- 新链路启动过程中只允许 SDK 内的平台模块各调用一次 `FirebaseApp.CheckAndFixDependenciesAsync()`、`Adjust.InitSdk()` 和 `MaxSdk.InitializeSdk()`；顺序固定为 Gate 后 0 帧发起 Firebase 依赖检查（不等待）→ +5 帧 Adjust → 累计 +10 帧 MAX → MAX 就绪后 +5 帧创建 Banner 与全屏预加载。旧 `ApplovinSDKManager.Init`、`FireBaseManager.InitSDK`、`AdjustCallback.Start`、`SdkServiceInstaller` 和 `MaxAdService` 的初始化职责不得同时启用。
+- 新链路中 Ant 业务代码不再直接出现 `FirebaseAnalytics.*`、`FirebaseRemoteConfig.*`、`Crashlytics.*`、`Adjust.*`、`AdjustSdk.*`、`FirebaseApp.*` 调用。唯一出现 `AdjustSdk` 类型的地方是 SDK 的标准 `Platform/Adjust` 适配器，它只做平台协议翻译，不包含配置、状态机或游戏规则。
+- SDK 核心（`Decision`、`Flow`、`Inventory` 以及通用的 `Platform/Contracts`、`Tracking`）不得包含 Ant 的游戏单元 ID、Adjust Token、用户属性名或 Ant 类型；单元表、属性映射和事件 Token 全部由宿主配置。
+- SDK 核心不得通过 `if (UNITY_IOS)` 或 `if (UNITY_ANDROID)` 决定是否启用插屏梯度；平台差异只体现在宿主提供的单元表、分界、地区确认和放量范围。插屏单元表必须满足 SDK 规则：1 个单元只走 Base；N≥2 个单元时 ID 全部唯一且分界恰好为 N−2 个、严格递增，不能把同一 ID 重复填入多档。
+- 选择新链路时，不创建、不初始化 `InterstitialAdsManager`、`RewardedAdsManager` 和旧 `BannerAdsManager`，不调用 `MaxSdk.LoadInterstitial`、`MaxSdk.LoadRewardedAd` 或对应 `Show`；Banner 只经 `Flow/Banner` 与 `Platform/Max/MaxBannerPlatform` 管理。
+- 选择旧链路时，不调用 `AdsManager.Init`，不挂新 SDK 的全屏或 Banner MAX 回调；旧 `BannerAdsManager` 只在 `LegacyMax` 路径存在。
+- Banner 不加入 `AdFormat` 全屏枚举、`AdFlowConfig` 梯度库存、`ecpm-v1` 模型、上探或全屏互斥状态机；它是单 Base 单元，只配置 `BannerConfig`，由 `AdsManager.ShowBanner()`/`HideBanner()` 驱动，业务条件留在 Ant，SDK 不读取 `AbTestConfig`、`HasRemoveAD` 或 `WalletService`。
+- 游戏业务事件、用户属性、Adjust 业务事件与收入统一复用 SDK 现有 `Tracking` 公共入口（以 `FirebaseReporter.LogEvent` 为现有点位入口扩展），日志统一复用 `AdsLog`；Ant 新接入层不得再建并行实现或直接 `Debug.Log`/`FrameworkLog` 记录广告链路日志。
 - 链路模式在启动时读取一次并固定；运行中不按场景、网络或初始化结果热切换。
 
 ### 3.3 SDK 分层改造与依赖方向
@@ -161,18 +209,20 @@ flowchart TD
 | 层/目录 | 本阶段职责 | 明确不负责或禁止依赖 |
 | --- | --- | --- |
 | `Decision`、`Flow`、`Inventory` | 保持现有选档、上探、库存、加载与展示算法；`ecpm-v1` 与缺失值处理不改；只调整 `AdsConfig` 装配和测试 | 不感知 Firebase、Adjust、MAX 初始化，不持有游戏单元表 |
-| `Platform/Contracts` | 现有 `IAdLoader`、`IAdPresenter` 与平台数据结构；新增最小 `IAttributionPlatform` 接口 | 不引用具体平台 SDK 类型，不承载业务规则 |
-| `Platform/Max` | 拆出 `MaxSdkLifecycle`：订阅早于初始化，处理已初始化时的 `MaxSdk.GetSdkConfiguration()`，保存 `CountryCode`、Consent Flow 地理区域和 iOS ATT 状态；`MaxFullScreenPlatform` 只保留全屏加载、展示与回调 | 不处理 Firebase/Adjust，不保存业务对局状态 |
+| `Flow/Banner` | 新增独立 Banner 流程：单 Base 单元、创建一次、初始隐藏、加载后展示、显隐幂等、显示时启动/隐藏时停止自动刷新、收入回调转发 Tracking | 不进入 `Decision`/梯度库存/上探/全屏互斥，不读取 AB、NoAds 或任何 Ant 业务开关 |
+| `Platform/Contracts` | 现有 `IAdLoader`、`IAdPresenter` 与平台数据结构；新增最小 `IAttributionPlatform` 接口和 Banner 平台契约 | 不引用具体平台 SDK 类型，不承载业务规则 |
+| `Platform/Max` | 拆出 `MaxSdkLifecycle`：订阅早于初始化，处理已初始化时的 `MaxSdk.GetSdkConfiguration()`，保存 `CountryCode`、Consent Flow 地理区域和 iOS ATT 状态；`MaxFullScreenPlatform` 负责全屏加载、展示与回调；`MaxBannerPlatform` 负责 Banner 创建、显隐、刷新和回调 | 不处理 Firebase/Adjust，不保存业务对局状态 |
 | `Platform/Firebase` | `FirebasePlatform` 封装 App 检查、Analytics、RemoteConfig、Crashlytics 的全部底层调用；`FirebaseBootstrap` 实现初始化与配置状态机；配置 DTO 为 `FirebaseConfig`、`RemoteConfigConfig`、`CrashlyticsConfig` | 不引用 Ant 类型，不直接决定游戏 AB 分组，不感知广告库存 |
 | `Platform/Attribution` | `AttributionConfig` 与 `AttributionBootstrap` 只依赖厂商无关的 `IAttributionPlatform` 与 `AttributionInfo`；负责初始化、归因回调分发、属性/事件映射、事件 Token 去重和收入上报 | 不直接引用 `AdjustSdk` 程序集，不把游戏业务状态写进 SDK |
-| `Platform/Adjust`（可选） | 用独立可选程序集封装 Adjust 5.6.0，实现 `IAttributionPlatform`；未安装 Adjust 的项目不编译，核心 SDK 不产生硬依赖 | 不定义配置、去重或业务规则，不引用 Ant 类型 |
-| `Tracking/Firebase` | 保留七点位映射、快照编码、`FirebaseEventSink` 与 `FirebaseReporter` 兼容包装；统一委托 `IFirebasePlatform` 并按平台就绪状态判断 | 不初始化 Firebase，不直接调用静态 Firebase 类型，不承载旧收入配置 |
-| `Tracking/Analytics` | 新增 `AdAnalytics` 统一门面和 `LegacyAdRevenueMapper`；配置 `LegacyAdRevenueConfig`；负责事件、属性、归因事件与广告收入分发，旧收入映射通过 `IFirebasePlatform`/`IAttributionPlatform` 输出 | 不初始化 Firebase/Adjust，不暴露第三方 SDK 类型，不绕过平台就绪状态 |
+| `Platform/Adjust`（标准依赖） | 直接引用 `AdjustSdk.Scripts` 封装 Adjust 5.6.0，实现 `IAttributionPlatform`；负责 `InitSdk`、归因回调、业务事件和广告收入；核心 SDK 与 Ant 不直接出现 Adjust 类型 | 不定义配置、去重或业务规则，不引用 Ant 类型，不做可选编译分支 |
+| `Tracking/Firebase` | 保留七点位映射、快照编码、`FirebaseEventSink` 与 `FirebaseReporter.LogEvent` 现有签名；`FirebaseReporter` 继续复用 `UnityFirebaseReporter`，并在同一公共入口补齐用户属性、Adjust 业务事件和广告收入方法 | 不初始化 Firebase，不直接调用静态 Firebase 类型，不承载旧收入配置，不新建第二套上报实现 |
+| `Tracking/Analytics` | 只保留 `LegacyAdRevenueMapper` 等内部映射器；配置 `LegacyAdRevenueConfig`；旧收入映射通过 `IFirebasePlatform`/`IAttributionPlatform` 输出；不新增 `AdAnalytics` 公共门面 | 不初始化 Firebase/Adjust，不暴露第三方 SDK 类型，不绕过平台就绪状态 |
 | `Storage` | 保留统计存档；新增小的键值存储抽象（首次版本、事件去重键、旧收入累计）默认落 `PlayerPrefs`，测试可注入内存实现 | 不发远程请求，不依赖平台 SDK |
-| `AdsManager`、根配置 | `AdsConfig` 接收 `Firebase`、`Attribution`、`LegacyAdRevenue` 子配置与初始化回调；`AdsManager` 保持薄门面并委托 `AdSdkRuntime` | 不把业务解析或厂商 API 写在根入口 |
-| Ant 宿主 | 只保留配置源、业务回调（`AbTestConfig.ApplyRemoteValues`、`WalletService`、`MsgLogger` 业务状态等）和页面业务逻辑；Adjust 适配器通过 SDK 可选模块提供 | 不直接调用 Firebase/Adjust/MAX 初始化，不保存第二套配置或厂商类型 |
+| `Utils/Logging` | 复用现有 `AdsLog` 的 `Info/Warn/Error`，统一 `[AdsManager]` 前缀、本地时间、调用位置；Ant 新接入层与 SDK 新模块共用 | 不在 Ant 新链路另建日志模块或直接使用 `Debug.Log`/`FrameworkLog` |
+| `AdsManager`、根配置 | `AdsConfig` 接收 `Banner`、`Firebase`、`Attribution`、`LegacyAdRevenue` 子配置与初始化回调；`AdsManager` 保持薄门面并委托 `AdSdkRuntime` | 不把业务解析或厂商 API 写在根入口 |
+| Ant 宿主 | 只保留配置源、业务回调（`AbTestConfig.ApplyRemoteValues`、`WalletService`、`MsgLogger` 业务状态等）、Banner 业务判断与页面业务逻辑；Adjust 配置值直接交给 SDK 标准模块 | 不直接调用 Firebase/Adjust/MAX 初始化，不保存第二套配置或厂商类型 |
 
-依赖方向固定为：`Ant 页面/宿主 → AdsManager/AdAnalytics 门面 → AdSdkRuntime/Tracking → Platform 契约 → 平台适配器 → 第三方 SDK`；`Flow/Decision/Inventory` 只依赖现有的 `Decision`/`Utils`/`Storage` 契约，不新增对 Firebase、Adjust 或 MAX 初始化模块的依赖。`Tracking/Analytics` 只依赖 `Platform/Contracts` 与自身事件模型，测试时可直接注入假的门面后端。
+依赖方向固定为：`Ant 页面/宿主 → AdsManager/AntAdsService、FirebaseReporter、AdsLog 公共入口 → AdSdkRuntime/Tracking → Platform 契约 → 平台适配器 → 第三方 SDK`；`Flow/Decision/Inventory` 只依赖现有的 `Decision`/`Utils`/`Storage` 契约，不新增对 Firebase、Adjust 或 MAX 初始化模块的依赖；`Flow/Banner` 只依赖 Banner 平台契约与 `Tracking`，不依赖 `Decision`/`Inventory`。`Tracking` 只依赖 `Platform/Contracts` 与自身事件模型，测试时可直接注入假的平台后端。
 
 ### 3.4 配置收口方式
 
@@ -182,9 +232,20 @@ flowchart TD
 var config = new AdsConfig(
     interstitialIds: PlatformInterstitialIds(),
     interstitialBoundaries: PlatformInterstitialBoundaries(),
-    rewardedIds: rewardedIds)
+    rewardedIds: PlatformRewardedBaseIds(), // 激励暂无梯度 ID; 是否沿用现有 Base 待确认, 空数组时该格式停用.
+    rewardedBoundaries: null)
 {
     ModelContext = ReadAdModelContext,
+    Banner = new BannerConfig
+    {
+        AdUnitId = PlatformBannerId(),
+        Position = BannerPosition.BottomCenter,
+        Width = 330,
+        Height = 100,
+        Placement = "MY_PLACEMENT",
+        BackgroundColor = new BannerColor(0f, 0f, 0f, 0f),
+        AutoRefreshOnShow = true
+    },
     Firebase = new FirebaseConfig
     {
         Crashlytics = new CrashlyticsConfig { ReportUncaughtExceptionsAsFatal = true },
@@ -204,14 +265,14 @@ var config = new AdsConfig(
     },
     LegacyAdRevenue = new LegacyAdRevenueConfig
     {
-        // 配置 Ad_Impression_Revenue, Total_Ads_Revenue_001 和 Adjust 广告收入的统一映射.
+        // 配置 ad_impression, Ad_Impression_Revenue, Total_Ads_Revenue_001 和 Adjust 广告收入的统一映射.
     },
     Attribution = new AttributionConfig
     {
-        // 适配器由 SDK 的可选 Adjust 模块提供, Ant 不出现 AdjustSdk 类型.
-        Platform = AdjustAttributionPlatformFactory.Create(),
+        // Platform/Adjust 是 SDK 标准依赖, Ant 只提供配置值, 不出现 AdjustSdk 类型.
         AppToken = "<adjust app token>",
         Environment = AttributionEnvironment.Production,
+        LogLevel = AttributionLogLevel.Verbose,
         CostDataEnabled = true,
         InitialUserProperties = adjustInitialProperties,
         UserPropertyBindings = adjustPropertyBindings,
@@ -225,73 +286,86 @@ AdsManager.Init(config);
 
 配置所有权约定：
 
-- SDK 负责配置类型、默认值策略、校验、日志、状态流转、线程切换、持久化去重和失败降级；同一配置在 `Init` 时冻结，运行中不随意替换。RemoteConfig 快照和归因结果先映射为厂商无关的 `RemoteConfigSnapshot`、`AttributionInfo` 再交给宿主，Ant 不接触 Firebase/Adjust 类型。
-- Ant 负责提供真实单元 ID、分界、RemoteConfig 默认值与字段映射、初始用户属性、Adjust Token 映射、RemoteConfig 与归因回调中的业务状态更新；这些值集中在一个配置源，不得再保留一套并行的 Firebase/Adjust 初始化配置。
-- 今后接入其他分析平台时，按同样的 `Platform/Contracts` + `Tracking/Analytics` 方式扩展，不修改 `Flow`/`Decision`/`Inventory` 和页面。
+- SDK 负责配置类型、默认值策略、校验、日志、状态流转、线程切换、持久化去重、失败降级以及 Banner 生命周期和收入映射；同一配置在 `Init` 时冻结，运行中不随意替换。RemoteConfig 快照和归因结果先映射为厂商无关的 `RemoteConfigSnapshot`、`AttributionInfo` 再交给宿主，Ant 不接触 Firebase/Adjust 类型。
+- Ant 负责提供真实单元 ID 与分界（含 iOS 插屏其余档位；激励 Base 配置位按确认结果传入或留空）、Banner 平台单元 ID 与业务展示条件、RemoteConfig 默认值与字段映射、初始用户属性、Adjust Token/环境/日志/成本开关等配置值和业务状态回写；这些值集中在一个配置源，不得再保留一套并行的 Firebase/Adjust 初始化配置。
+- 业务事件、用户属性、Adjust 业务事件与广告收入写入复用 SDK 现有 `Tracking` 公共入口（`FirebaseReporter.LogEvent` 保持现有签名并扩展）；Ant 新接入层日志直接复用 `AdsLog`，不新增第二套日志或上报实现。
+- 今后接入其他分析或归因平台时，按同样的 `Platform/Contracts` + `Tracking` 方式扩展，不修改 `Flow`/`Decision`/`Inventory`、`Flow/Banner` 和业务页面。
 
 ## 4. 13.9.9 游戏初始化
 
 ### 4.1 启动时序
 
-`CommonSdkManager` 的“等 10 帧、等 5 帧”改为显式完成信号。`AdsManager.Init(config)` 统一受理 MAX、Firebase 与 Adjust 的初始化和配置，SDK 暴露只读状态快照及状态变化回调，至少包含 `CountryCode`、Consent Flow 地理区域、iOS ATT 状态、`MaxReady`、`FirebaseReady`、`RemoteConfigApplied`、`AttributionReady` 和失败原因。默认方案如下：
+初始化顺序严格沿用旧 SDK：Ant 等 `LoadingHeavyWorkGate` 后在主线程调用一次 `AdsManager.Init(config)`，SDK 内部按旧链路的帧节奏执行，不再让 Ant 自己写固定帧数，也不把 Firebase、Adjust、MAX 做成互不等待的并行初始化。`AdsManager` 暴露只读状态快照及状态变化回调，至少包含 `CountryCode`、Consent Flow 地理区域、iOS ATT 状态、`MaxReady`、`FirebaseReady`、`RemoteConfigApplied`、`AttributionReady` 和失败原因。时序如下：
 
-1. 等待 `LoadingHeavyWorkGate`，Loading 场景继续覆盖游戏 UI。
-2. 组装 `AdsConfig`：双端各自的插屏单元表与分界、激励 Base、`ModelContext`、`FirebaseConfig`、`AttributionConfig`、测试环境用的本地 `Sink`。Firebase 默认值、属性映射、Adjust 配置和业务回调也在这一步交给 SDK，初始化开始后不再补改配置。
-3. 在 Unity 主线程调用一次 `AdsManager.Init(config)`。返回值 `true` 只表示 SDK 已受理，不代表广告库存或第三方平台已就绪。
-4. `AdSdkRuntime` 校验并冻结配置，然后独立启动 MAX、Firebase、归因三个平台生命周期。三者互不等待，各自只启动一次，各自维护 `Initializing`、`Ready`、`Failed` 或 `TimedOut` 状态。
-5. **MAX 生命周期**：`MaxSdkLifecycle` 先订阅回调，再检查 `MaxSdk.IsInitialized()`。若宿主或其他旧入口已经初始化 MAX，则用 `MaxSdk.GetSdkConfiguration()` 取回配置并直接标记就绪，不重复调用 `MaxSdk.InitializeSdk()`；否则调用一次初始化。成功后保存 `SdkConfiguration.CountryCode`、`ConsentFlowUserGeography` 和 iOS `AppTrackingStatus`，再开放全屏流程首轮预加载。国家码由 SDK 提供给 `AdModelContext`，Ant 不直接读 MAX 类型。
-6. **Firebase 生命周期**：`FirebaseBootstrap` 调用一次 `FirebaseApp.CheckAndFixDependenciesAsync()`。返回 `Available` 后按配置完成 Crashlytics 开关、首次版本只写一次、初始用户属性、RemoteConfig 默认值设置、拉取、激活、应用与用户属性同步。`FirebaseReady` 只表示 Firebase App 可用；RemoteConfig 有独立状态，拉取失败、无网络或超时时回填默认值并调用一次 `OnApplied`，不阻塞广告和其他平台。全部 Firebase/RemoteConfig 逻辑都在 SDK 内执行，不再由 Ant 执行“Firebase 后置配置”。
-7. **归因生命周期**：`AttributionBootstrap` 在配置了归因平台且工程包含 SDK 的可选 Adjust 模块时，调用一次 Adjust 初始化和归因回调注册；未提供配置或工程没有 Adjust 时跳过并记录日志，标记 `AttributionReady=false`，不阻断广告。归因回调到达后，SDK 完成用户属性同步、`ls_adjust_callback` 和业务回调；同一进程首次有效归因只上报一次，与现网 `WalletService.IsAdjustCallback` 口径一致。
-8. 宿主通过 SDK 回调只做业务状态衔接：MAX 就绪后把 `CountryCode` 传给 Banner/AB 逻辑并按需调用旧 `BannerAdsManager.InitializeBannerAds(...)`；RemoteConfig 应用后由 SDK 把快照交给 `AbTestConfig.ApplyRemoteValues(...)`；归因回调后更新 `WalletService`、`MsgLogger` 等业务状态。Banner 只使用 MAX 的 Banner API，不创建旧插屏、激励管理器，也不再次初始化 MAX。
-9. 各平台失败、超时或迟到成功都不阻塞其余平台。`MaxReady=false` 时请求按 SDK 现状安全收尾；`FirebaseReady=false` 时远程事件丢弃且不补发；`AttributionReady=false` 时归因事件与收入丢弃，广告继续；迟到成功只更新状态并允许之后的事件，不重放此前事件，也不重复初始化其他平台。
+1. 等待 `LoadingHeavyWorkGate`，Loading 场景继续覆盖游戏 UI；由 `AntAdHostBootstrap` 在 Gate 完成后调用 `AdsManager.Init(config)`。
+2. 组装 `AdsConfig`：双端插屏单元表与分界、激励 Base 配置位、`BannerConfig`、`ModelContext`、`FirebaseConfig`、`AttributionConfig`、测试环境用的本地 `Sink`。Firebase 默认值、属性映射、Adjust 配置（App Token、Production、Verbose、成本数据开关）和业务回调也在这一步交给 SDK，初始化开始后不再补改配置。
+3. `AdSdkRuntime` 校验并冻结配置；返回值 `true` 只表示 SDK 已受理，不代表广告库存或第三方平台已就绪。
+4. **+0 帧，Firebase 发起**：`FirebaseBootstrap` 先注册所需回调，再调用一次 `FirebaseApp.CheckAndFixDependenciesAsync()`，不等待结果。返回 `Available` 后由 SDK 在内部完成 Crashlytics 开关、首次版本只写一次、初始用户属性、RemoteConfig 默认值设置、拉取、激活、应用与用户属性同步；`FirebaseReady` 只表示 Firebase App 可用，RemoteConfig 有独立状态。无论 Firebase 何时返回，都不阻塞后续帧步骤。
+5. **+5 帧，Adjust 初始化**：`AttributionBootstrap` 调用一次 `Adjust.InitSdk(config)` 并注册归因回调。Adjust 是 SDK 标准依赖，不存在“未安装 Adjust 模块”的分支。初始化调用成功即允许归因事件与收入上报，归因信息以回调为准；回调到达后由 SDK 完成用户属性同步、`ls_adjust_callback` 和业务回调，同一进程首次有效归因只上报一次，与现网 `WalletService.IsAdjustCallback` 口径一致。
+6. **+10 帧（Adjust 后 +5 帧），MAX 初始化**：`MaxSdkLifecycle` 先订阅 `OnSdkInitializedEvent`，再检查 `MaxSdk.IsInitialized()`。若 MAX 已初始化，则用 `MaxSdk.GetSdkConfiguration()` 取回配置并直接标记就绪，不重复调用 `MaxSdk.InitializeSdk()`；否则调用一次 `MaxSdk.InitializeSdk()`。成功后保存 `SdkConfiguration.CountryCode`、`ConsentFlowUserGeography` 和 iOS `AppTrackingStatus`，把 `CountryCode` 提供给 `AdModelContext` 与 Ant 的 `AbTestConfig.SetBannerCountryCode(...)`，Ant 不直接读 MAX 类型。
+7. **MAX 就绪后 +5 帧，Banner 创建与全屏预加载**：`Flow/Banner` 通过 `MaxBannerPlatform` 创建 Banner（初始隐藏，按 `BannerConfig` 设置 BottomCenter、透明背景、宽 330、高 100、placement 和自动刷新策略）并触发首轮加载；同时启动插屏/激励首轮预加载（仅对已启用格式）。若 MAX 进入本步时已经初始化，同样按 +5 帧节奏执行，不重复调用初始化。
+8. 宿主通过 SDK 回调只做业务状态衔接：MAX 就绪后由 SDK 回传国家码；RemoteConfig 应用后由 SDK 把快照交给 `AbTestConfig.ApplyRemoteValues(...)`；归因回调后更新 `WalletService`、`MsgLogger` 等业务状态；Banner 显隐由 Ant 根据业务条件调用 `AntAdsService.ShowBanner()/HideBanner()`（最终转发到 `AdsManager`），SDK 不读取 `AbTestConfig`、`HasRemoveAD` 或 `WalletService`。新链路不创建旧 `InterstitialAdsManager`、`RewardedAdsManager`、`BannerAdsManager`。
+9. 失败、超时或迟到成功不改变已排定步骤：Firebase 失败时 Adjust 仍在 +5 帧、MAX 仍在 +10 帧启动，远程事件丢弃且不补发；Adjust 失败时 MAX 仍在 +10 帧启动；MAX 失败时 Banner 与全屏请求安全收尾，Firebase/Adjust 不受影响；迟到成功只更新状态并允许之后的事件，不重放此前事件，也不重复初始化其他平台。
+
+```text
+旧 SDK 顺序（SDK 内部实现；Ant 只等 Gate 后调用一次 AdsManager.Init）
+Gate 完成
+  ├─ 0 帧：Firebase CheckAndFixDependenciesAsync 发起（不等待）
+  ├─ +5 帧：Adjust.InitSdk + 注册归因回调
+  ├─ +10 帧：MaxSdk.InitializeSdk（已初始化则复用配置）
+  └─ MAX OnSdkInitializedEvent（保存 CountryCode / 地理区域 / ATT）
+        └─ +5 帧：创建 Banner（初始隐藏）+ 插屏/激励首轮预加载
+```
 
 **这里说的 Consent Flow 是什么**：它是 AppLovin MAX 自带的条款与隐私政策同意流程，不是 Ant 自写的第二个弹窗，也不是分析采集同意。Ant 的 `ProjectSettings/AppLovinInternalSettings.json` 已经设置 `consentFlowEnabled=true`，并配置了隐私政策、服务条款和 iOS 多语言 ATT 文案。只要调用 `MaxSdk.InitializeSdk()`，MAX 会按用户地区和系统平台自动执行对应的 CMP（Android Google UMP、iOS UMP/ATT）流程，完成后才触发 `OnSdkInitializedEvent`。不要每次启动手动调用 `MaxSdk.CmpService.ShowCmpForExistingUser()`；只有产品明确需要“老用户重新同意”时才主动重弹，并在调用前检查 `HasSupportedCmp` 并处理 `FormNotRequired`、`FormUnavailable`、`IntegrationError`。`MaxSdkLifecycle` 负责保存结果，不把 Consent Flow 当成 Firebase/Adjust 的采集门禁。
 
-如果以后还要把 Facebook、Taichi 等其他 SDK 纳入统一初始化，也按同样的可选平台模块接入，不改动 `Flow`/`Decision`/`Inventory`。是否要让 Firebase/Adjust 等待 MAX Consent Flow 是独立的产品与技术选择，见第 10 章；本方案默认独立初始化，与现网行为一致且故障隔离更好。
+如果以后还要把 Facebook、Taichi 等其他 SDK 纳入统一初始化，按同样的标准平台模块扩展，不改动 `Flow`/`Decision`/`Inventory` 和 `Flow/Banner`。本方案不再把 Firebase/Adjust/MAX 设计成并行初始化，也不让 Firebase/Adjust 等待 MAX Consent Flow；Firebase 只发起依赖检查且不阻塞后续帧，Adjust 按 +5 帧、MAX 按 +10 帧推进，与旧 SDK 一致。
 
 ### 4.2 阶梯竞价与单元配置
 
-本阶段 Android 和 iOS 插屏都要配置有效梯度，继续使用现有 `ecpm-v1` 模型、选档和上探能力；激励与 Banner 暂保持 Base。只要任一格式存在有效梯度，SDK 会在 `Init` 时自动加载内置模型：
+本阶段 Android 和 iOS 插屏都要配置有效梯度。SDK 的插屏梯度选档、模型与上探结构已经完善，本阶段不重写算法，只把写死在 `UseUsInterstitialExperiment()` 里的 Android 单元迁移到宿主配置，并补齐 iOS 配置。Banner 收进 SDK 后只走单 Base；激励暂无梯度 ID，只保留 Base 配置位。只要任一格式存在有效梯度，SDK 会在 `Init` 时自动加载内置模型：
 
 | 格式与平台 | Base 单元 | 梯度与分界 | 本阶段处理 |
 | --- | --- | --- | --- |
-| Android 插屏 | `f5633c43d560e0a1` | 11 个 Android 单元（Base + 十档）和 9 个分界，当前写在 `UseUsInterstitialExperiment()` | 把这组游戏专有单元与分界迁到 `AntAdConfigSource`；核对 MAX 后台底价严格递增后配置 `InterstitialProbe.ConfirmAscendingFloors` |
-| iOS 插屏 | `05a0a6a4f2ca34e2` | 待提供 iOS Base、各档单元与分界；SDK 不限制档位数 | 必须用与 Android 相同的 `InterstitialIds`、`InterstitialBoundaries` 配置接入，不再退化为“iOS 只走 Base”；底价清单和可上探地区由第 10 章确认 |
-| Android 激励 | `7dd0cd2be7eeefea` | 暂不配置 `RewardedBoundaries` | `RewardedIds` 只传 Base，本阶段不启用激励上探 |
-| iOS 激励 | `360d1a88c977eff6` | 暂不配置 `RewardedBoundaries` | `RewardedIds` 只传 Base，本阶段不启用激励上探 |
-| Banner | `b5c66d3ad8929676` | 继续由旧 `BannerAdsManager` 使用单 Base | 本阶段不做 Banner 阶梯或新 SDK 库存迁移 |
+| Android 插屏 | `f5633c43d560e0a1` | 11 个 Android 单元（Base + P5 至 P95 十档）和 9 个分界，当前写在 `UseUsInterstitialExperiment()` | 把这组游戏单元与分界迁到 `AntAdConfigSource`；核对 MAX 后台底价严格递增后显式配置 `InterstitialProbe.ConfirmAscendingFloors` 与 `Enabled` |
+| iOS 插屏 | `05a0a6a4f2ca34e2` | 现有 iOS 插屏 ID 直接作为 Base；其余档位需提供独立 iOS 单元 ID 和分界。若与 Android 同为 11 个单元（Base + 十档），还需 10 个唯一 iOS 单元 ID 与 9 个分界；SDK 不限制档位数 | 用与 Android 相同的 `InterstitialIds`、`InterstitialBoundaries` 配置接入；不能把现有 ID 重复填入多档，`AdUnitConfig` 会拒绝重复 ID，MAX 库存与回调也会混在一起；完整清单与可上探地区见第 10 章 |
+| Android 激励 | `7dd0cd2be7eeefea`（Ant 现有 Base，待确认是否沿用） | 暂无梯度 ID；不配置 `RewardedBoundaries` | `RewardedIds` 只传 Base（或留空停用），不启用激励上探；不阻断插屏和 Banner |
+| iOS 激励 | `360d1a88c977eff6`（Ant 现有 Base，待确认是否沿用） | 暂无梯度 ID；不配置 `RewardedBoundaries` | 同 Android 激励 |
+| Banner | Android `b5c66d3ad8929676`；iOS `24ef94982ba1d703` | SDK 内单 Base，不走梯度 | 收进 SDK 的 `BannerConfig`、`Flow/Banner`、`MaxBannerPlatform`，由 SDK 创建、加载、显隐、刷新和上报收入 |
 
-**iOS 与 Android 的差异只在配置值和放量范围，不在 SDK 算法。** `InterstitialIds`、`InterstitialBoundaries`、`InterstitialProbe` 和 `ecpm-v1` 都不区分平台。`AntAdConfigSource` 按构建平台提供对应的单元表与分界；MAX 后台为 iOS 配好同结构单元后即可复用同一套选档、退档和上探逻辑，无需新增 iOS 特例。是否有首批国家/平台放量限制属于启动配置或第四阶段远程配置，不写进 SDK 核心。
+**iOS 与 Android 的差异只在配置值和放量范围，不在 SDK 算法。** `InterstitialIds`、`InterstitialBoundaries`、`InterstitialProbe` 和 `ecpm-v1` 都不区分平台。`AntAdConfigSource` 按构建平台提供对应的单元表与分界；iOS 现有 Base 不需要更换，MAX 后台补齐其余 iOS 梯度单元后即可复用同一套选档、退档和上探逻辑，无需新增 iOS 特例。是否有首批国家/平台放量限制属于启动配置或第四阶段远程配置，不写进 SDK 核心。
 
 SDK 已有的模型与上探能力不需要重新实现，第二阶段直接接入并验收：
 
 - **eCPM 预测模型**：`AdsConfig.ResolveModel` 在任一格式有有效梯度和分界时读取内置 `model.bytes`，由 `EcpmPredictor` 根据 19 项候选预测美元 eCPM。当前 `ecpm-v1` 入选地区、格式和 7 项同格式历史共 9 项；预测价按分界查常规档 N。没有历史或模型失败时按最近结算价或 Base 兜底；之后随本机展示、结算数据积累逐轮选档。空值进入模型缺失分支，不视为推理失败。
-- **主动上探**：`InterstitialProbe` 和 `RewardedProbe` 已实现，默认关闭。`ConfirmAscendingFloors` 用于确认某国家/这套单元底价严格递增，`Enabled` 控制是否启用上探；两者必须分开配置。上探使用最近三次已结算普通展示的连跌信号计算候选 H，并受 Base 就绪、同格式在途、30 分钟间隔、三次普通展示和 24 小时最多三次等频控限制。双端都具备启用能力；本阶段 Android、iOS 各自是否启用及开放哪些国家见第 10 章，激励上探保持关闭。
+- **主动上探**：`InterstitialProbe` 和 `RewardedProbe` 已实现，默认关闭。`ConfirmAscendingFloors` 用于确认某国家/这套单元底价严格递增，`Enabled` 控制是否启用上探；两者必须分开配置。上探使用最近三次已结算普通展示的连跌信号计算候选 H，并受 Base 就绪、同格式在途、30 分钟间隔、三次普通展示和 24 小时最多三次等频控限制。Android、iOS 都配置插屏梯度，是否开启主动上探及各自开放哪些国家见第 10 章；激励上探保持关闭。
 - **移除游戏特例**：删除 `AdsConfig.UseUsInterstitialExperiment()`，不再把美国 Android 单元 ID、分界和“仅 US”上探确认硬编码在 SDK 核心。原方法中的 Android 清单迁到 Ant 配置源；上探必须显式配置 `InterstitialProbe.Enabled` 与 `ConfirmAscendingFloors`，避免调用预置方法时隐式开启。
 
 配置和规则要求：
 
-- 每个平台的插屏单元表从 Base 开始，后续按实际底价升序排列；有 N 个单元时必须有 N−1 个正数分界，等值进入较高档。激励本阶段只传 Base、不传分界。Android 与 iOS 的单元数量可以不同，但各自必须满足同一校验规则。
-- 单元、分界、Firebase/Adjust 配置统一收拢到一个只读配置源，不在多个页面重复硬编码。不要恢复当前未接入的 `MonetizationSettings` 第二套入口；旧 `ApplovinSDKManager` 只保留尚未迁移的 Banner、`HasRemoveAD` 等兼容访问，不再作为新链路的初始化入口。
+- 每个启用格式的单元表从 Base 开始，后续按实际底价升序排列。只有 1 个单元时只走 Base，不需要分界；有 N≥2 个单元时，所有 ID 必须非空且互不相同，分界数量必须恰好为 N−2，且严格递增、有限、大于 0。Base 不参与分界，Base 之上的首档预测梯度从 0 开始，其余 N−2 个预测梯度各对应一个下界；等值进入较高档。激励本阶段只传 Base、不传分界（或留空停用）。Android 与 iOS 的单元数量可以不同，但各自必须满足同一校验规则。
+- 单元、分界、Banner、Firebase/Adjust 配置统一收拢到一个只读配置源，不在多个页面重复硬编码。不要恢复当前未接入的 `MonetizationSettings` 第二套入口；旧 `ApplovinSDKManager` 只保留 `HasRemoveAD` 等尚未迁移的兼容访问，不再作为新链路的初始化入口或 Banner 管理器。
 - 初始化前设置 `config.ModelContext = ReadAdModelContext`。插屏有有效梯度时，SDK 会在 `Init` 时加载 `ecpm-v1` 并读取 8 项宿主特征；`Tracking.LocalStatistics = true` 必须开启，模型历史、上探频控和落地存档都依赖本地统计。
 - `Tracking.LocalFiles` 沿用默认值，编辑器和开发包开启、正式包关闭；QA 可显式打开或改绑本地接收器。激励上探 `RewardedProbe.Enabled` 保持关闭。
 - **常规插屏阶梯**和**主动上探**分开验收。常规阶梯是“模型预测价选档 N，加载失败退相邻档，再失败用 Base”；主动上探是满足连跌条件后按频控尝试更高档。关闭 `InterstitialProbe.Enabled` 时只运行常规阶梯。
-- 启动时必须校验平台对应的插屏单元数量、分界长度、正数/有限值以及 Base 是否存在。校验不通过记录错误并退回可用 Base，但验收不得把这种降级当成阶梯通过，也不得用另一平台的单元表兜底。
+- 启动时必须校验平台对应的插屏单元数量、分界长度、正数/有限值以及 Base 是否存在。校验不通过记录错误或告警并退回可用 Base，但验收不得把这种降级当成阶梯通过，也不得用另一平台的单元表兜底。
 - 新装用户没有历史时首轮使用 Base 或最近结算价兜底；产生展示和结算历史后再预测。验收要分别用 Android 与 iOS 配置构造已有历史后的选档、退档、Base 兜底、实际展示单元点位，以及开启上探时的连跌触发和频控，而不是只验证初始化成功。
 
 ### 4.3 启动开关与失败处理
 
-增加一个启动期枚举，例如 `LegacyMax`、`AdsManager`。开发期本地可默认 `LegacyMax` 方便对照旧行为，QA 用例和测试注入显式选择 `AdsManager`；读取后缓存，不允许运行中改写。13.9.13 验收通过后，上线配置必须切到 `AdsManager` 并启用已确认的插屏梯度；继续默认旧链路或不接插屏梯度不能算第二阶段完成。第四阶段再把配置迁到远程控制并正式替换旧全屏入口。
+增加一个启动期枚举，例如 `LegacyMax`、`AdsManager`。开发期本地可默认 `LegacyMax` 方便对照旧行为，QA 用例和测试注入显式选择 `AdsManager`；读取后缓存，不允许运行中改写。13.9.13 验收通过后，上线配置直接切到 `AdsManager`，同时启用已确认的双端插屏梯度、Banner 新流程与激励配置；继续默认旧链路或不接插屏梯度不能算第二阶段完成。第四阶段只新增广告策略远程配置和隔离真机验收，不再二次切换链路。
 
 | 场景 | 行为 |
 | --- | --- |
 | MAX 已被宿主初始化 | 订阅回调后用 `MaxSdk.GetSdkConfiguration()` 取回国家码、地理区域和 ATT 状态，直接标记就绪，不重复调用 `InitializeSdk()` |
-| MAX 初始化失败或长时间无回调 | 记录错误和当前状态；页面展示请求安全结束，不影响 Firebase/归因初始化，不自动改走旧链路 |
-| Firebase 依赖失败或超时 | 记录错误并置 `FirebaseReady=false`；广告和归因仍可初始化，远程事件不发送，本地统计保留；迟到成功只更新状态，不补发旧事件 |
+| MAX 初始化失败或长时间无回调 | 记录错误和当前状态；Banner 与全屏展示请求安全结束，Adjust 仍按 +5 帧启动，不自动改走旧链路 |
+| Firebase 依赖失败或超时 | 记录错误并置 `FirebaseReady=false`；Adjust 仍按 +5 帧、MAX 仍按 +10 帧启动，远程事件不发送，本地统计保留；迟到成功只更新状态，不补发旧事件 |
 | RemoteConfig 拉取失败、无网络或超时 | 应用默认值并调用一次 `OnApplied`，记录降级原因；不阻塞广告、不重复回调业务，后续成功只在新会话或显式刷新时应用 |
-| 归因初始化失败、缺少配置或缺少可选 Adjust 模块 | 记录错误/警告并把 `AttributionReady` 置为假；广告仍可用，不重复调用初始化，也不回退旧链路 |
+| Adjust 初始化失败或配置缺失 | 记录错误并把 `AttributionReady` 置为假；MAX 仍按 +10 帧启动，广告可用，不重复调用初始化，也不回退旧链路 |
 | `AdsManager.Init` 返回 `false` 或抛错 | 记录错误，置为新链路不可用；`onClose` 或 `Failed` 必须恰好回调一次 |
-| 单元数组为空 | 对应格式停用；展示请求按无库存或失败安全收尾，不在页面层自行补发奖励 |
+| 插屏/激励单元数组为空 | 对应格式停用；插屏按无库存安全收尾，激励返回 `Failed`，不在页面层自行补发奖励；不影响其他格式 |
+| 激励未提供 ID | 本阶段按确认结果沿用现有 Base 或停用；不配置分界、不启用上探，不阻断插屏与 Banner |
+| Banner 创建或加载失败 | 记录日志并保持隐藏，等待后续加载回调或下次显示请求；不影响插屏、激励和 Firebase/Adjust |
 | 插屏阶梯配置缺失或无效 | 明确记录插屏梯度配置错误；该格式至少保留 Base 兜底，但上线验收不得通过 |
 | 重复进入启动流程 | 初始化幂等；不会重复调用 `AdsManager.Init`、`MaxSdk.InitializeSdk`、`CheckAndFixDependenciesAsync`、`Adjust.InitSdk` 或重复订阅 MAX |
 | 新链路运行中出错 | 不回退旧链路；下次冷启动按开关重新选择 |
@@ -303,9 +377,9 @@ SDK 已有的模型与上探能力不需要重新实现，第二阶段直接接�
 本阶段把广告隐私与数据采集分开，但不新增分析同意系统：
 
 - **广告与个性化同意**仍由 MAX 内置 Consent Flow、CMP 和 iOS ATT 处理，由 `ProjectSettings/AppLovinInternalSettings.json` 配置。它决定广告平台如何使用设备数据与是否个性化，不是 Firebase/Adjust 的采集开关。
-- **Firebase 采集**沿用旧 SDK 行为：`FirebaseApp` 依赖检查成功后即可自动采集和接收 `AdAnalytics` 事件；不调用 `SetAnalyticsCollectionEnabled(false)`，不让 MAX Consent Flow 阻塞 Firebase 初始化。
+- **Firebase 采集**沿用旧 SDK 行为：`FirebaseApp` 依赖检查成功后即可自动采集和接收 `FirebaseReporter` 事件；不调用 `SetAnalyticsCollectionEnabled(false)`，不让 MAX Consent Flow 阻塞 Firebase 初始化。
 - **Adjust 采集**沿用旧 SDK 行为：Adjust 初始化成功后即可归因、发送事件和广告收入；不调用 `TrackMeasurementConsent(false)` 或 `Disable`。
-- 因此不引入 `AdAnalyticsGate`、不增加首启分析同意弹层、不定义分析同意的默认值或持久化键，也不新增“拒绝分析时关闭 Firebase 全局自动采集”的分支。将来若产品/法务要求分析同意，应作为一个独立需求修改 SDK 与 Ant，不在本阶段暗含。
+- 因此不引入分析采集门禁、不增加首启分析同意弹层、不定义分析同意的默认值或持久化键，也不新增“拒绝分析时关闭 Firebase 全局自动采集”的分支。将来若产品/法务要求分析同意，应作为一个独立需求修改 SDK 与 Ant，不在本阶段暗含。
 
 旧链路（迁移前 Ant 现网代码）的基线与此一致：
 
@@ -318,19 +392,19 @@ SDK 已有的模型与上探能力不需要重新实现，第二阶段直接接�
 
 | 状态 | 行为 |
 | --- | --- |
-| `FirebaseReady=false` | `AdAnalytics` 的 Firebase 事件和属性直接丢弃，不排队、不补发；SDK 七点位同样丢弃；本地统计和广告继续 |
-| `FirebaseReady=true` | Firebase 自动采集正常开启；`AdAnalytics`、`FirebaseReporter` 和 SDK 七点位正常发送 |
+| `FirebaseReady=false` | `FirebaseReporter` 的 Firebase 事件和用户属性直接丢弃，不排队、不补发；SDK 七点位同样丢弃；本地统计和广告继续 |
+| `FirebaseReady=true` | Firebase 自动采集正常开启；`FirebaseReporter`（含现有 `LogEvent` 与扩展方法）和 SDK 七点位正常发送 |
 | `RemoteConfigApplied=false` | 不阻塞 Firebase 事件；就绪后应用默认值或远程值并通知一次业务 |
 | `AttributionReady=false` | Adjust 事件和收入丢弃且不补发；广告与 Firebase 不受影响 |
 | `AttributionReady=true` | 归因回调、映射事件和广告收入正常上报 |
-| `MaxReady=false` | 广告库存不可用、展示请求安全结束；Firebase/Adjust 初始化与采集不因此停摆 |
+| `MaxReady=false` | 广告库存不可用、展示请求安全结束；Firebase/Adjust 仍按旧顺序初始化与采集 |
 | `onClose` / `onResult` | 始终按展示结果交付一次，不依赖 Firebase/Adjust 状态 |
 
 `Tracking.CanSend` 仅保留为宿主附加过滤扩展点，默认返回 `true`，不再承担分析同意或 `FirebaseReady` 判断。默认 Firebase 出口的有效发送条件统一为“SDK 已初始化、Firebase 就绪、`CanSend` 允许”；默认归因出口为“归因就绪、`CanSend` 允许”。Ant 不需要设置 `config.Tracking.CanSend`。
 
 ### 5.2 Firebase、RemoteConfig、归因与收入全部由 SDK 执行
 
-原来说的“Firebase 后置配置”不再留给 Ant，全部落到 SDK 的 `Platform/Firebase`、`Platform/Attribution`、`Tracking/Analytics`，由配置驱动、统一切回 Unity 主线程执行：
+原来说的“Firebase 后置配置”不再留给 Ant，全部落到 SDK 的 `Platform/Firebase`、`Platform/Attribution`、标准 `Platform/Adjust` 与 `Tracking`，由配置驱动、统一切回 Unity 主线程执行：
 
 | 能力 | SDK 内归属 | 从 Ant 迁入的内容 |
 | --- | --- | --- |
@@ -338,9 +412,9 @@ SDK 已有的模型与上探能力不需要重新实现，第二阶段直接接�
 | 首次版本 | `Platform/Firebase` + `Storage` 键值存储 | `PlayerPrefs["FirstVersion"]` 为空时写入 `Application.version`，并写 `first_version` 用户属性；已存在时不重复写 |
 | 初始用户属性 | `Platform/Firebase` | 通过 `FirebaseConfig.InitialUserProperties` 提供设置类属性（`sound`、`music`、`vibration`、`night_mode` 等）、`language`、归因初始值和其他游戏属性；Firebase 就绪时统一写入，不再由 Ant 在多个 `Push*` 方法里直接调用 |
 | RemoteConfig | `Platform/Firebase/RemoteConfig` | 默认值（`test_group_1` 至 `test_group_6`、`AbTestConfig.KeyLevelSource`、`AbTestConfig.KeyBanner`）、12 小时缓存、拉取、激活、离线/失败回退默认值、用户属性字段映射和业务回调全部由 SDK 编排 |
-| Adjust 初始化与归因 | `Platform/Attribution` + 可选 `Platform/Adjust` | App Token、Production 环境、日志级别、成本数据开关、归因初始属性、首次有效归因去重、`ls_adjust_callback`、归因用户属性（`ad_group`、`campaign`、`network`、`creative`、`cost_type`、`cost_amount`、`cost_currency`）以及业务回调 |
+| Adjust 初始化与归因 | `Platform/Attribution` + 标准 `Platform/Adjust` | App Token、Production 环境、日志级别、成本数据开关、归因初始属性、首次有效归因去重、`ls_adjust_callback`、归因用户属性（`ad_group`、`campaign`、`network`、`creative`、`cost_type`、`cost_amount`、`cost_currency`）以及业务回调 |
 | Adjust 业务事件 | `Platform/Attribution` | 主线通关等级到 `Complete_Level_*` Token 的映射迁入 `AttributionConfig`；Ant 只传业务事件键和关号，SDK 用 `Storage` 的持久化键去重，替代 `AdjustManager` 中的 Token 表和 `adjust_event_sent_*` |
-| 旧广告收入映射 | `Tracking/Analytics/LegacyAdRevenueMapper` | `Ad_Impression_Revenue`、`Total_Ads_Revenue_001`（0.01 USD 阈值与持久化累计）和 Adjust `applovin_max_sdk` 广告收入的字段映射与去重；全屏由 SDK 展示事件驱动，Banner 由 `AdAnalytics` 显式上报原始收入，底层分别委托 `IFirebasePlatform` 与 `IAttributionPlatform` |
+| 旧广告收入映射 | `Tracking` + `LegacyAdRevenueMapper` | `ad_impression`、`Ad_Impression_Revenue`、`Total_Ads_Revenue_001`（0.01 USD 阈值与持久化累计）和 Adjust `applovin_max_sdk` 广告收入的字段映射与去重；全屏由 SDK 展示事件驱动，Banner 由 SDK `Flow/Banner` 把原始收入交给同一映射器，底层分别委托 `IFirebasePlatform` 与 `IAttributionPlatform` |
 
 RemoteConfig 的具体行为：
 
@@ -353,37 +427,43 @@ RemoteConfig 的具体行为：
 
 - 归因回调只处理本进程第一次非空归因，保持旧 `WalletService.IsAdjustCallback` 的语义；初始属性在 Firebase 就绪时写入默认值（`campaign`、`ad_group`、`network`、`creative`、`cost_amount` 为 `"null"`，`cost_type`、`cost_currency` 为空字符串），有效回调到达后再覆盖。
 - 全屏展示由 SDK 自己的七点位发送标准 `ad_impression`；`LegacyAdRevenueConfig` 只为同一笔已归属实收补发 `Ad_Impression_Revenue`、达到阈值的 `Total_Ads_Revenue_001` 和 Adjust 广告收入，不再发送第二笔 `ad_impression`。
-- 旧 Banner 仍由 `BannerAdsManager` 接收 MAX 回调；在新链路下它把原始收入交给 `AdAnalytics.TrackAdRevenue(...)`，由 SDK 按旧口径发送 Banner 的 `ad_impression`、`Ad_Impression_Revenue`、`Total_Ads_Revenue_001` 与 Adjust 广告收入。两条收入入口共用同一配置和累计存储。
+- 新链路下 Banner 由 SDK 的 `Flow/Banner` 与 `MaxBannerPlatform` 接收 MAX 回调，把原始收入交给 `LegacyAdRevenueMapper`，按旧口径发送 Banner 的 `ad_impression`、`Ad_Impression_Revenue`、`Total_Ads_Revenue_001` 与 Adjust 广告收入；旧 `BannerAdsManager` 只在 `LegacyMax` 路径保留，两条路径互斥，避免重复上报。全屏与 Banner 共用同一配置和累计存储。
 - `Total_Ads_Revenue_001` 累计达到 0.01 USD 才发送，发送后同时清空内存值与持久化累计值，避免旧实现只改 `PlayerPrefs` 导致同一进程后续累计重复计入。此项在第三阶段 BQ 对账时专项核验。
 
-### 5.3 `AdAnalytics` 门面与 Ant 迁移清单
+### 5.3 复用 `FirebaseReporter` 公共入口与 `AdsLog`
 
-Ant 只通过 `LSFramework.Ads.Tracking.Analytics.AdAnalytics` 发送游戏事件、用户属性、归因事件和原始广告收入。门面统一处理线程切换、就绪判断和分发，不向 Ant 暴露任何 Firebase/Adjust 类型：
+Ant 不新建第二套埋点门面。现有 `FirebaseReporter.LogEvent(string name, IReadOnlyDictionary<string, object> parameters = null)` 是游戏业务点位与 SDK 默认埋点共用的公共入口，内部复用 `UnityFirebaseReporter`，保持主线程发送、未就绪丢弃且不补发的语义。保留该方法签名，并在同一公共入口补齐用户属性、Adjust 业务事件与广告收入写入，底层分别委托 `Platform/Firebase` 与 `Platform/Attribution`：
 
 ```csharp
-AdAnalytics.LogEvent("ls_enter_page", parameters);
-AdAnalytics.SetUserProperty("coins", value);
-AdAnalytics.SetUserProperties(attributes);
-AdAnalytics.TrackAttributionEvent("main_level_complete", clearedLevel);
-AdAnalytics.TrackAdRevenue(revenue);
+FirebaseReporter.LogEvent("ls_enter_page", parameters); // 现有入口, 直接复用.
+FirebaseReporter.SetUserProperty("coins", value);
+FirebaseReporter.SetUserProperties(attributes);
+FirebaseReporter.TrackAttributionEvent("main_level_complete", clearedLevel); // Token 映射与去重由配置驱动.
+FirebaseReporter.TrackAdRevenue(revenue); // 全屏与 Banner 由 SDK 内部调用, Ant 一般不需要直接调用.
 ```
+
+- 保留 `FirebaseReporter.LogEvent` 的现有签名和 `UnityFirebaseReporter` 实现，不另建 `AdAnalytics` 或复制一份 Firebase 发送逻辑；新增方法只是同一公共入口的扩展，统一处理主线程切换、就绪判断、标量转换和未就绪丢弃。
+- 非 Unity 条件分支保持离线 .NET 构建可用，不因新增 Firebase/Adjust 类型破坏 `AdsManager.slnx` 构建与测试。
+- 日志统一复用 `LSFramework.Ads.Utils.Logging.AdsLog` 的 `Info/Warn/Error`：Ant 新接入层与 SDK 新模块都使用 `AdsLog`，不再直接使用 `Debug.Log`、`Debug.LogWarning`、`Debug.LogError` 或 `FrameworkLog` 记录广告链路日志；日志说明操作、相关标识、处理结果，异常时保留异常详情。
 
 迁移对应关系如下：
 
 | Ant 现有入口 | 新链路处理 | 迁移后 Ant 保留的职责 |
 | --- | --- | --- |
-| `MsgLogger.LogEvent()`、`MsgLogger.SetUserProperty()` | 改调 `AdAnalytics`，不再检查 `FireBaseManager.IsReady`，不再使用 `Task.Run` 调 Firebase | 业务事件名、参数字典和上下文字段拼装 |
-| `MsgLogger.PopupSession.ProfileEdit` 的 `avatar`、`avatar_frame` 写入 | 改调 `AdAnalytics.SetUserProperty` | 头像业务值读取 |
-| `GameSettings.PushAnalyticsUserProperties()`、`AntLocalization.PushLanguageUserProperty()` | 改为 `FirebaseConfig.InitialUserProperties` 的取值来源；运行中变化改调 `AdAnalytics.SetUserProperty` | 提供当前设置/语言值，不判断 Firebase 就绪 |
+| `MsgLogger.LogEvent()`、`MsgLogger.SetUserProperty()` | 改调 `FirebaseReporter.LogEvent` / `FirebaseReporter.SetUserProperty`，不再检查 `FireBaseManager.IsReady`，不再使用 `Task.Run` 调 Firebase | 业务事件名、参数字典和上下文字段拼装 |
+| `MsgLogger.PopupSession.ProfileEdit` 的 `avatar`、`avatar_frame` 写入 | 改调 `FirebaseReporter.SetUserProperty` | 头像业务值读取 |
+| `GameSettings.PushAnalyticsUserProperties()`、`AntLocalization.PushLanguageUserProperty()` | 改为 `FirebaseConfig.InitialUserProperties` 的取值来源；运行中变化改调 `FirebaseReporter.SetUserProperty` | 提供当前设置/语言值，不判断 Firebase 就绪 |
 | `FireBaseManager.InitSDK()`、内部 `RemoteConfig` 类 | 删除新链路调用；由 `Platform/Firebase` 执行 | 只提供默认值、字段映射与 `ApplyRemoteValues` 业务回调 |
 | `FireBaseManager.SendFirebaseMaxSDKAdRevenuePaidEvent()` | 删除新链路调用；由 SDK 收入映射执行 | 提供配置与必要的历史累计键名 |
-| `AdjustCallback.Start()` | 删除；由 SDK 可选 Adjust 适配器初始化一次 | 只提供 Token、环境、成本开关等配置值 |
+| `BannerAdsManager` 的创建、加载、显隐、刷新与收入回调 | 新链路删除调用；由 SDK `Flow/Banner` + `MaxBannerPlatform` 执行，Ant 只保留业务条件并调用 `ShowBanner`/`HideBanner` | `ShouldShowBanner`、AB/去广告/最低关卡/每日挑战/NoAds 判断与布局偏移；旧 `BannerAdsManager` 只留 `LegacyMax` 路径 |
+| `AdjustCallback.Start()` | 删除；由 SDK 标准 `Platform/Adjust` 初始化一次 | 只提供 Token、环境、日志级别、成本开关等配置值 |
 | `AdjustCallback.AttributionChangedDelegate()` | SDK 执行去重、事件与属性写入，再把 `AttributionInfo` 交给业务回调 | 更新 `WalletService.IsAdjustCallback`、`MsgLogger` 等业务状态 |
 | `AdjustManager.SendAdjustRevenue()` | 删除；由 SDK 统一广告收入映射执行 | 无 |
-| `AdjustManager.TrackMainLevelComplete()`、`SendAdjustEvent()` | 改调 `AdAnalytics.TrackAttributionEvent(...)`，Token 与去重键在 `AttributionConfig` | 只传业务事件语义与关号 |
+| `AdjustManager.TrackMainLevelComplete()`、`SendAdjustEvent()` | 改调 `FirebaseReporter.TrackAttributionEvent(...)`，Token 与去重键在 `AttributionConfig` | 只传业务事件语义与关号 |
+| 广告链路中的 `Debug.Log` / `FrameworkLog` | 新接入层统一改用 `AdsLog.Info/Warn/Error` | 只负责组织日志正文中的业务上下文 |
 | 未启用的 `ProjectAnalyticsService`、`SdkServiceInstaller`、`MaxAdService` | 保持禁用或删除 | 无，禁止重新启用造成双初始化 |
 
-新链路下，`FireBaseManager`、`AdjustCallback`、`AdjustManager` 不再作为运行时依赖；可在开发对照分支暂时保留旧实现，但不能被 `AdsManager` 链路创建或调用。代码评审要求新链路相关文件搜索不到 `FirebaseAnalytics.`、`FirebaseRemoteConfig.`、`Crashlytics.`、`FirebaseApp.`、`Adjust.`、`AdjustSdk.` 直接调用。
+新链路下，`FireBaseManager`、`AdjustCallback`、`AdjustManager`、`BannerAdsManager` 不再作为运行时依赖；可在开发对照分支暂时保留旧实现，但不能被 `AdsManager` 链路创建或调用。代码评审要求新链路相关文件搜索不到 `FirebaseAnalytics.`、`FirebaseRemoteConfig.`、`Crashlytics.`、`FirebaseApp.`、`Adjust.`、`AdjustSdk.` 直接调用，且不出现第二套 `FirebaseReporter` 或 `AdsLog` 实现。
 
 ### 5.4 新旧链路的阶段口径
 
@@ -391,9 +471,9 @@ AdAnalytics.TrackAdRevenue(revenue);
 
 - SDK 默认绑定 `FirebaseEventSink`，按七点位映射发送；QA 改绑本地接收器，并注入假 Firebase、假归因平台或禁用远程初始化，不实际发送线上事件。
 - `InterstitialAdsManager`、`RewardedAdsManager` 不再创建，不再触发全屏的旧 Firebase/Adjust 收入回调；全屏七点位、`Ad_Impression_Revenue`、`Total_Ads_Revenue_001` 和 Adjust 广告收入由新 SDK 各上报一次。
-- `BannerAdsManager` 仍保留，但新链路下只复用 MAX、只接收 Banner 事件，收入经 `AdAnalytics` 统一映射；不与 SDK 全屏库存冲突。
+- `BannerAdsManager` 在新链路下不再创建；Banner 由 SDK 的 `Flow/Banner` 与 `MaxBannerPlatform` 统一创建、加载、显隐、刷新并上报收入，旧 `BannerAdsManager` 只在 `LegacyMax` 路径保留。
 - `ls_ad_click`、`ls_ad_hidden` 暂不由新链路发送，第三阶段通过 `Tracking.OnShowEvent` 接入；这是阶段边界，不作为第二阶段回归失败。
-- `level_start`、`level_end`、`ls_reward_ad`、`ls_continue_level` 等游戏业务事件保持原义与参数，改为经 `AdAnalytics` 输出，不在本阶段改写数据口径。
+- `level_start`、`level_end`、`ls_reward_ad`、`ls_continue_level` 等游戏业务事件保持原义与参数，改为经 `FirebaseReporter.LogEvent` 输出，不在本阶段改写数据口径。
 - 第三阶段重点做 BQ 对账、全链路收入去重验证、Taichi 迁移确认以及点击/关闭接入，不再承担“首次把 Firebase/Adjust 接入 SDK”的职责。
 - 旧链路的业务事件、Adjust、Taichi 行为保持不变，避免在尚未完成去重验收前影响正式版本。选择 `LegacyMax` 时仍由旧 `FireBaseManager`、`ApplovinSDKManager` 和 `AdjustCallback` 负责初始化，不调用 `AdsManager.Init`；两条链路不可在同一进程混用。
 
@@ -461,7 +541,7 @@ AdAnalytics.TrackAdRevenue(revenue);
 2. **7 日活跃**：应用进入可交互前台、开始关卡或恢复游戏时标记当天一次，不需要每帧写入。新装用户从安装日开始，安装前不存在活动的日期不计为缺失；升级用户从台账建立日开始，在覆盖不足 7 天时 `ActiveDays7D` 返回空。
 3. **会话时长**：使用单调时钟分段累计前景时间，不依赖 `DateTime.UtcNow` 差值；读取特征时只计算当前累计值，不修改状态。
 4. **当日游玩时长**：在所有实际产生 `level_end` 的路径统一记录最终 `play_time`。复活后再次结算同一 `unit_id` 时，用新值替换该 `unit_id` 的旧值，只补差额，不累加两次。跨 UTC 日时切换到新的一天。记录动作独立于远程采集，不能用 Firebase/Adjust 就绪状态或 `CanSend` 阻断本地特征台账。
-5. **时钟异常与损坏**：设备时间回拨时不做负天数或突然清空，记录告警并保留已有覆盖标记；台账损坏时记录告警、以当天为新覆盖起点，未覆盖字段返回空。
+5. **时钟异常与损坏**：设备时间回拨时不做负天数或突然清空，通过 `AdsLog.Warn` 记录告警并保留已有覆盖标记；台账损坏时通过 `AdsLog.Warn` 记录告警、以当天为新覆盖起点，未覆盖字段返回空。
 
 对老用户的固定规则：
 
@@ -508,23 +588,28 @@ AdAnalytics.TrackAdRevenue(revenue);
 
 页面只依赖 `AntAdsService`，不直接访问 MAX、`AdsManager` 或旧全屏管理器。后端在启动时固定为以下之一：
 
-- `LegacyMaxBackend`：调用现有 `InterstitialAdsManager`、`RewardedAdsManager`，保持旧链路行为，只用于逐页迁移对照和开发期回退；它只在启动开关选择 `LegacyMax` 时使用，依赖旧 MAX/Firebase/Adjust 初始化链路，不能和 `AdsManager.Init` 同进程混用，也不用于最终上线配置。
-- `AdsManagerBackend`：调用新 `AdsManager`，是 QA 验收和上线目标后端；它使用 SDK 已统一初始化的 MAX、MaxSdkLifecycle 持有的环境信息、Android/iOS 各自的插屏梯度配置和统一展示会话，激励仍使用各自 Base 单元。全屏收益由 SDK 统一映射，页面不直接上报。
+- `LegacyMaxBackend`：调用现有 `InterstitialAdsManager`、`RewardedAdsManager` 和旧 `BannerAdsManager`，保持旧链路行为，只用于逐页迁移对照和开发期回退；它只在启动开关选择 `LegacyMax` 时使用，依赖旧 MAX/Firebase/Adjust 初始化链路，不能和 `AdsManager.Init` 同进程混用，也不用于最终上线配置。
+- `AdsManagerBackend`：调用新 `AdsManager`，是 QA 验收和上线目标后端；它使用 SDK 已统一初始化的 MAX、`MaxSdkLifecycle` 持有的环境信息、Android/iOS 各自的插屏梯度配置、统一展示会话和 SDK 内 Banner 流程；激励按确认结果使用 Base 或停用，不配置梯度。全屏与 Banner 收益由 SDK 统一映射，页面不直接上报。
 
 建议适配方法语义如下：
 
 ```csharp
 bool IsInterstitialReady { get; }
 bool IsRewardedReady { get; }
+bool IsBannerShowing { get; }
+float BannerHeight { get; }
 
 void ShowInterstitial(AdInterstitialRequest request, Action onClosed);
 void ShowRewarded(AdRewardedRequest request, Action<SdkAdShowResult> onResult);
+void ShowBanner();
+void HideBanner();
 ```
 
 其中：
 
 - `AdInterstitialRequest` 包含 `placement`、可选叶子合上标记和是否属于当前对局。
 - `AdRewardedRequest` 包含 `placement`、明确的 `rewardType` 和是否属于当前对局。
+- `ShowBanner()`/`HideBanner()` 只表达业务希望显示或隐藏；业务资格由 Ant 在调用前计算。`BannerHeight` 读取 SDK 的 Banner 配置高度，供 Ant 保持道具栏等布局偏移。
 - 适配层从 `AdGameContextProvider` 取当前快照，或对无对局的每日页面显式传空上下文；不要为 `rewardType` 设置全局可变字段。
 - 示例中的 `SdkAdShowResult` 是 `LSFramework.Ads.Flow.Show.AdShowResult` 的类型别名，用来与 `GameKit.Services.AdShowResult` 区分。后者多出的 `Skipped` 只用于旧服务接口，不能混入新三态逻辑。
 
@@ -553,7 +638,7 @@ void ShowRewarded(AdRewardedRequest request, Action<SdkAdShowResult> onResult);
 | `Failed` | 不发奖，恢复按钮和忙碌标记，按原页面习惯提示广告未就绪或直接返回 |
 
 4. `TryShowRewarded` 返回 `false` 只说明平台没有正常发起展示，页面不得据此重复调用回调或自行发奖。发奖和恢复统一等 `onResult`。
-5. 生产新链路中，SDK 未初始化、格式停用或单元缺失都走 `Failed`。旧代码在管理器为空时自动发奖的开发分支不能带入新链路；需要自动成功时使用测试专用的假后端。
+5. 生产新链路中，SDK 未初始化、格式停用或单元缺失都走 `Failed`；本阶段激励若确认沿用现有 Base ID 则只走 Base，若未提供或停用同样走 `Failed`，不阻断插屏和 Banner。旧代码在管理器为空时自动发奖的开发分支不能带入新链路；需要自动成功时使用测试专用的假后端。
 
 ### 7.4 互斥、异常与状态收尾
 
@@ -563,6 +648,27 @@ void ShowRewarded(AdRewardedRequest request, Action<SdkAdShowResult> onResult);
 - 每次展示进入一个统一的展示作用域。`MsgLogger.BeginAdPlacement()`、`MsgLogger.BeginRewardAd()` 和对应结束清理收拢到适配层成对调用，页面不再自行配对；进入时暂停 `LevelPlayTimer`，在终态回调 `finally` 中恢复并清理旧 `PendingAdPlacement`、`PendingRewardType` 等状态。这样成功回调里调用 `MsgLogger.RewardAd()` 再次写入挂起状态时，也会在外层 `finally` 被统一收尾，不出现中途关闭分支漏清理。
 - 回调本身抛出异常时，适配层仍应执行内部清理并记录错误，不能让忙碌标记和计时器永久卡住。
 - 旧链路的 `RewardedAdsManager` 自己已有隐藏后一帧补奖；`LegacyMaxBackend` 只做结果映射，不重复增加延迟或重发奖励。
+
+### 7.5 Banner 统一接入
+
+Banner 收进 SDK 后，`AntAdsService` 增加 `ShowBanner()`/`HideBanner()`/`IsBannerShowing`/`BannerHeight`，由 `AdsManagerBackend` 转发到 `AdsManager`；页面和 HUD 不再拿旧 `BannerAdsManager`，只在业务条件变化时重新计算并调用 `SyncBannerAd`。
+
+**SDK 侧职责：**
+
+- `BannerConfig` 沿用旧参数：Android `b5c66d3ad8929676`、iOS `24ef94982ba1d703`，`BottomCenter`、透明背景、宽 330、高 100、placement `MY_PLACEMENT`、显示时自动刷新；字段名与颜色类型实现时定稿。
+- MAX 就绪后 +5 帧由 `Flow/Banner` 经 `MaxBannerPlatform` 创建一次并先隐藏，同时触发首轮加载；重复初始化、重复 `Create` 或重复订阅回调均为非法。
+- `ShowBanner()` 设置期望展示：若已加载且未展示，则 `ShowBanner` 并 `StartBannerAutoRefresh`；若尚未加载，则等待加载成功回调后再展示；SDK 未就绪或创建失败时记录日志并保持隐藏，返回失败但不抛异常。
+- `HideBanner()` 清除期望展示，调用 `StopBannerAutoRefresh` 与 `HideBanner`，更新 `IsBannerShowing=false`；重复调用幂等。`ShowBanner()` 重复调用幂等，不重复创建或重复启动刷新。
+- Banner 加载失败时保持隐藏并记录日志，等待 MAX 后续加载回调或下次显示请求；不影响插屏、激励、Firebase 与 Adjust。
+- Banner 收入回调交给 `LegacyAdRevenueMapper`，与全屏共用旧收入映射和 `Total_Ads_Revenue_001` 累计存储，每个收入事件只上报一次；新链路不再调用 `FireBaseManager.SendFirebaseMaxSDKAdRevenuePaidEvent` 或 `AdjustManager.SendAdjustRevenue`。
+- Banner 不加入 `AdFormat`、`AdFlowConfig`、`ecpm-v1`、上探或全屏互斥状态机；Banner 展示不占用全屏在途状态，全屏展示也不阻止已加载的 Banner 按业务条件显示。
+
+**Ant 侧职责：**
+
+- 保留 `InGameHud.ShouldShowBanner(level)` 的业务来源：`AbTestConfig.BannerEnabled`、`HasRemoveAD()`、主线 `level < bannerMinLevel`、每日挑战默认展示、`WalletService.Get(CurrencyType.NoAds) > 0`。
+- `SyncBannerAd(bool show)` 改为调用 `AntAdsService.ShowBanner()/HideBanner()`；AB 策略变化（`BannerPolicyChanged`）、国家码更新、场景显示/隐藏、去广告发放（`IAPService.GrantRemoveAds()`）和 `WalletService.NoAds` 变化都重新计算并同步显隐。
+- 布局偏移（如 `ApplyBoosterBarBannerLayout`）保留在 Ant，读取 `AntAdsService.BannerHeight`；Banner 业务判断不写进 SDK。
+- 新链路不创建、不调用、不订阅旧 `BannerAdsManager`；`LegacyMax` 路径继续使用旧 `BannerAdsManager` 作对照，两条路径不混用、不重复上报收入。
 
 ## 8. 13.9.13 业务页面迁移
 
@@ -592,6 +698,7 @@ void ShowRewarded(AdRewardedRequest request, Action<SdkAdShowResult> onResult);
 ### 8.3 统一修改规则
 
 - 13 个调用点全部改为依赖 `AntAdsService`，页面不再判断 `rewardAdsManager == null` 或 `interstitialAdsManager == null`。
+- 所有 Banner 显隐统一走 `AntAdsService`/`AdsManager`；`InGameHud`、`IAPService` 与 `AbTestConfig` 策略变化后重新执行 `ShouldShowBanner` 判断，不再直接调用 `BannerAdsManager`，新链路不创建旧 Banner 管理器。
 - 页面不再调用 `MsgLogger.BeginAdPlacement()`、`MsgLogger.BeginRewardAd()` 和对应 End 清理来驱动计时；这些改为适配层统一管理，页面保留成功后的 `MsgLogger.RewardAd()` 等业务事件。
 - 现有业务前置条件、AB 判断、去广告判断、奖励金额计算和页面跳转顺序保持不变，只收拢重复的资格查询，不顺手改变运营策略。
 - `DailyRewardService.TryClaim*`、`DailyChallengeService.TryUnlockDayByAd`、`FreeSlotOffer.ClaimNow()` 等二次校验保留在成功分支内，防止回调期间外部状态变化造成重复领取。
@@ -601,11 +708,11 @@ void ShowRewarded(AdRewardedRequest request, Action<SdkAdShowResult> onResult);
 
 ### 8.4 建议实施顺序
 
-1. **先改 SDK 平台与配置层**：增加 `FirebaseConfig`、`RemoteConfigConfig`、`AttributionConfig`、`LegacyAdRevenueConfig` 与厂商无关的回调模型；拆出 `Platform/Max/MaxSdkLifecycle`；实现 `Platform/Firebase`、`Platform/Attribution`、可选 `Platform/Adjust`、`Storage` 键值存储、`Tracking/Analytics/AdAnalytics` 门面；移除 `AdsConfig.UseUsInterstitialExperiment()`，补齐 Firebase/Adjust 的 UPM、程序集与可选编译配置。此步先让 SDK 离线用例全绿，不让 Ant 反向驱动核心结构。
-2. **再接 Ant 宿主配置与数据层**：实现 `AntAdHostBootstrap`、`AntAdConfigSource`、`AdGameContextProvider`、`AdModelContextProvider`、`AdEngagementStore`，把双端插屏单元/分界、Firebase 默认值与字段、Adjust Token 与回调统一放进配置源；用回调更新 `AbTestConfig`、`WalletService`、`MsgLogger`，不在 Ant 保留 Firebase/Adjust 初始化或直连写入。
-3. **迁移页面与双后端**：引入 `AntAdsService`、`LegacyMaxBackend` 和 `AdsManagerBackend`，逐页迁移 13 个调用点；开发期 `LegacyMax` 用于旧行为对照，`AdsManager` 使用 SDK 的双端通用插屏梯度与激励 Base。
-4. **完成自动验证与编译**：用假后端、模拟平台、假 Firebase/Adjust、可控时钟和本地接收器覆盖初始化、RemoteConfig、归因、收入映射、上下文、缺失值、双端梯度选档与上探、同步回调和互斥；分别执行 AdsManager 的 Release 构建、离线测试、Unity Android/iOS 条件编译，以及 Ant 在 Unity `6000.3.30f1` 的编译和 ReSharper 零警告检查。
-5. **切上线配置并进入后续阶段**：13.9.13 验收后把启动配置切到 `AdsManager`，启用 Android/iOS 插屏梯度与已确认的上探地区；第三阶段做 BQ/收入对账与点击、关闭接入，第四阶段做广告策略远程配置、美国 Android 首批放量与隔离真机验收。不把旧全屏、只有 Android 梯度或开发期 `LegacyMax` 留作正式发布状态。
+1. **先改 SDK 平台与配置层**：增加 `BannerConfig`、`Flow/Banner`、`Platform/Max/MaxBannerPlatform`、`FirebaseConfig`、`RemoteConfigConfig`、`AttributionConfig`、`LegacyAdRevenueConfig` 与厂商无关的回调模型；拆出 `Platform/Max/MaxSdkLifecycle`；实现 `Platform/Firebase`、`Platform/Attribution`、标准 `Platform/Adjust`、`Storage` 键值存储；复用 `FirebaseReporter.LogEvent` 扩展用户属性/Adjust 事件/收入入口，复用 `AdsLog`；移除 `AdsConfig.UseUsInterstitialExperiment()`；在 SDK 包（含本地 Runtime 包口径）声明 Firebase 四个 13.4.0 依赖与 Adjust 5.6.0，补齐程序集引用。此步先让 SDK 离线用例全绿，不让 Ant 反向驱动核心结构。
+2. **再接 Ant 宿主配置与数据层**：实现 `AntAdHostBootstrap`、`AntAdConfigSource`、`AdGameContextProvider`、`AdModelContextProvider`、`AdEngagementStore`，把双端插屏单元/分界、Banner 单 ID、激励 Base 配置位、Firebase 默认值与字段、Adjust Token/环境/日志/成本开关与回调统一放进配置源；用回调更新 `AbTestConfig`、`WalletService`、`MsgLogger`，不在 Ant 保留 Firebase/Adjust 初始化或直连写入。同步完成 Ant 侧 Firebase/Adjust 插件去重方案，避免两份依赖。
+3. **迁移页面、Banner 与双后端**：引入 `AntAdsService`、`LegacyMaxBackend` 和 `AdsManagerBackend`，逐页迁移 13 个调用点，并把 `InGameHud`/`IAPService` 的 Banner 显隐与业务同步迁到 `AntAdsService`；开发期 `LegacyMax` 用于旧行为对照，`AdsManager` 使用 SDK 的双端通用插屏梯度、Banner 新流程与激励 Base（或停用）。
+4. **完成自动验证与编译**：用假后端、模拟平台、假 Firebase/Adjust、可控时钟和本地接收器覆盖旧顺序 0/+5/+10/+5 帧初始化、RemoteConfig、归因、收入映射、Banner 生命周期与去广告隐藏、上下文、缺失值、双端梯度选档与上探、同步回调和互斥；分别执行 AdsManager 的 Release 构建、离线测试、Unity Android/iOS 条件编译，以及 Ant 在 Unity `6000.3.30f1` 的编译和 ReSharper 零警告检查。自动测试不发送真实 MAX、Firebase 或 Adjust 请求。
+5. **切上线配置并进入后续阶段**：13.9.13 验收通过后直接把启动配置切到 `AdsManager`，启用 Android/iOS 插屏梯度、Banner SDK 流程与已确认的激励和上探配置；第三阶段做 BQ/收入对账与点击、关闭接入，第四阶段做广告策略远程配置、美国 Android 首批放量与隔离真机验收。不把旧全屏、旧 Banner、只有 Android 梯度或开发期 `LegacyMax` 留作正式发布状态。
 
 ## 9. 任务拆解与验收
 
@@ -613,11 +720,11 @@ void ShowRewarded(AdRewardedRequest request, Action<SdkAdShowResult> onResult);
 
 | 任务 | 主要产出 | 完成判定 |
 | --- | --- | --- |
-| 13.9.9 初始化 | SDK 的 `AdSdkRuntime`、`MaxSdkLifecycle`、`FirebaseBootstrap`、`AttributionBootstrap`、可选 `Platform/Adjust`、配置 DTO 与状态回调；双端插屏单元/分界配置；移除 `UseUsInterstitialExperiment()`；旧 Banner 单独衔接；启动期链路开关 | MAX、Firebase、归因各初始化一次且默认互不阻塞；已有 MAX 时不重复初始化并能取回 `CountryCode`、地理区域和 ATT 状态；Crashlytics、首次版本、用户属性、RemoteConfig 均由 SDK 完成；Android 与 iOS 各自梯度配置通过校验；新链路不创建旧全屏；激励保持 Base；Banner 在 MAX 就绪后正常创建 |
-| 13.9.10 采集与归因 | 初始化成功即可采集；`AdAnalytics` 统一门面；SDK 托管 Firebase/RemoteConfig/Adjust 配置与事件、属性、收入映射；移除 Ant 新链路直连；QA 本地出口 | 不新增分析同意或全局停采；未就绪事件丢弃不补发，就绪后正常发送；RemoteConfig 成功/失败都应用一次并回写属性；Adjust 归因事件、业务事件去重和广告收入各上报一次；全屏与 Banner 旧收入映射保留且不重复；Ant 新链路无 Firebase/Adjust 直连 |
+| 13.9.9 初始化 | SDK 的 `AdSdkRuntime`、`MaxSdkLifecycle`、`FirebaseBootstrap`、`AttributionBootstrap`、标准 `Platform/Adjust`、`Flow/Banner`/`MaxBannerPlatform`、配置 DTO 与状态回调；双端插屏单元/分界配置；移除 `UseUsInterstitialExperiment()`；SDK 包声明 Firebase 四件套与 Adjust 标准依赖；启动期链路开关 | 按旧 SDK 顺序：Gate 后 0 帧 Firebase 发起（不等待）→ +5 帧 Adjust → 累计 +10 帧 MAX → MAX 就绪后 +5 帧创建 Banner（隐藏）与全屏预加载；每个平台只初始化一次；已有 MAX 时不重复初始化并能取回 `CountryCode`、地理区域和 ATT 状态；Crashlytics、首次版本、用户属性、RemoteConfig 均由 SDK 完成；Android 与 iOS 各自梯度配置通过校验（iOS 现有 ID 作 Base，其余档位补齐）；新链路不创建旧全屏和旧 Banner；激励按确认结果仅 Base 或停用；Banner 初始隐藏 |
+| 13.9.10 采集与归因 | 初始化成功即可采集；复用 `FirebaseReporter.LogEvent` 并扩展同一入口；复用 `AdsLog`；SDK 托管 Firebase/RemoteConfig/Adjust 配置与事件、属性、收入映射；移除 Ant 新链路直连；QA 本地出口 | 不新增分析同意或全局停采；未就绪事件丢弃不补发，就绪后正常发送；RemoteConfig 成功/失败都应用一次并回写属性；Adjust 归因事件、业务事件去重和广告收入各上报一次；全屏与 Banner 旧收入映射保留且不重复；Ant 新链路无 Firebase/Adjust/MAX 直连，无第二套埋点或日志实现 |
 | 13.9.11 对局与特征 | `AdGameContextProvider`、`AdModelContextProvider`、版本化台账、奖励类型映射 | 8 项特征口径与文档一致；结算和每日页面上下文正确；跨 UTC 日、复活重算、升级覆盖不足时 `ActiveDays7D=null`、升级当天 `TodayPlayTime=null` 可验证且不写成 0；快照原样保留空值，模型走缺失分支 |
-| 13.9.12 全屏接入 | `AntAdsService`、旧/新后端、内置 `ecpm-v1` 模型、Android/iOS 通用插屏梯度与上探接入、插屏提示与叶子转场、激励三态回调、统一计时清理 | Android 与 iOS 各自按配置执行模型预测档、退档和 Base 兜底，上探按显式开关、国家确认与频控执行；激励保持 Base；同步/异步回调只交付一次；`Rewarded` 才发奖；全屏互斥和失败路径无卡死 |
-| 13.9.13 业务回调 | 4 处插屏和 9 处激励迁移、逐页忙碌与幂等处理、QA 验收记录、上线配置切换 | 13 处版位、奖励类型、上下文和回调全部符合下表；开发期 `LegacyMax` 对照无回归；上线配置为 `AdsManager` 且启用双端插屏梯度，不保留旧全屏或双链路并行 |
+| 13.9.12 全屏与 Banner 接入 | `AntAdsService`、旧/新后端、内置 `ecpm-v1` 模型、Android/iOS 通用插屏梯度与上探接入、Banner SDK 生命周期与业务显隐、插屏提示与叶子转场、激励三态回调、统一计时清理 | Android 与 iOS 各自按配置执行模型预测档、退档和 Base 兜底，上探按显式开关、国家确认与频控执行；激励按确认结果仅 Base 或安全 `Failed`；Banner 创建一次、初始隐藏、加载后展示、隐藏停止刷新、重复 Show/Hide 幂等、去广告后隐藏、收入只报一次；同步/异步回调只交付一次；`Rewarded` 才发奖；全屏互斥和失败路径无卡死 |
+| 13.9.13 业务回调与切换 | 4 处插屏、9 处激励和 Banner 业务同步迁移、逐页忙碌与幂等处理、QA 验收记录、上线配置切换 | 13 处版位、奖励类型、上下文和回调全部符合下表；Banner 业务条件仍由 Ant 判断；`AbTestConfig.BannerPolicyChanged` 与 `IAPService.GrantRemoveAds()` 正确同步 Banner；开发期 `LegacyMax` 对照无回归；13.9.13 验收通过后上线配置直接切为 `AdsManager` 且启用双端插屏梯度与 SDK Banner，不保留旧全屏、旧 Banner 或双链路并行 |
 
 ### 9.2 自动化验收矩阵
 
@@ -625,35 +732,40 @@ void ShowRewarded(AdRewardedRequest request, Action<SdkAdShowResult> onResult);
 
 | 范围 | 必测场景 | 预期 |
 | --- | --- | --- |
-| 初始化生命周期 | 重复启动、MAX 未初始化/已初始化/失败/超时、Firebase 成功/失败/超时/迟到成功、归因成功/抛错/缺配置/可选模块缺失、`Init` 失败、场景重载；每个平台只允许一次调用 | MAX、Firebase、归因默认各自独立启动，状态互不阻塞；重复调用幂等，不重复订阅 MAX 或重复初始化任何平台；已初始化 MAX 时不调用 `InitializeSdk()`，能通过 `GetSdkConfiguration()` 取回国家码等环境；迟到成功只更新状态不补发；任一平台失败不阻断广告；新链路不创建旧全屏、不回退旧链路 |
+| 初始化生命周期 | 重复启动、可控帧时钟、MAX 未初始化/已初始化/失败/超时、Firebase 成功/失败/超时/迟到成功、Adjust 成功/失败、`Init` 失败、场景重载；每个平台只允许一次调用 | 严格按 Gate 后 0 帧 Firebase 发起（不等待）→ +5 帧 Adjust → +10 帧 MAX → MAX 就绪 +5 帧创建 Banner（初始隐藏）与全屏预加载；Firebase 失败或迟到不改变 Adjust/MAX 的帧调度；Adjust 失败不阻塞 MAX；MAX 失败不影响 Firebase/Adjust；重复调用幂等，不重复订阅 MAX 或重复初始化任何平台；已初始化 MAX 时不调用 `InitializeSdk()`，能通过 `GetSdkConfiguration()` 取回国家码等环境；迟到成功只更新状态不补发；新链路不创建旧全屏和旧 Banner，不回退旧链路 |
+| 依赖与程序集 | SDK 包依赖声明、Ant 实际引用方式、Firebase/Adjust 去重、程序集引用、无 Adjust 类型外泄、离线 .NET 构建 | `SDK/package.json`（及 Ant 实际引用的本地 Runtime 包）包含 Firebase App/Analytics/RemoteConfig/Crashlytics 13.4.0 与 Adjust 5.6.0；工程中只解析到一份 Firebase/Adjust 程序集；`AdsManager.asmdef` 可解析 MAX、Firebase 与 `AdjustSdk.Scripts` 引用；Ant 新链路不出现 `AdjustSdk` 类型；离线 .NET Release 构建通过 |
 | Firebase 托管配置 | Crashlytics、首次版本已有/首次写入、初始用户属性、RemoteConfig 成功/缓存/无网络/失败/超时、字段归一化与属性映射、业务回调 | `CheckAndFixDependenciesAsync()` 只一次；`FirebaseReady` 之后自动采集可用；首次版本跨重启只写一次；初始属性包含设置、语言与归因默认值；RemoteConfig 无论成功或降级都只调用一次 `OnApplied`，业务得到确定参数且属性同步；Ant 新链路不执行任何 Firebase 初始化或写入 |
-| 归因与 Adjust 适配 | Adjust 初始化一次、首次非空归因、重复归因、初始归因属性、有效归因覆盖、主线关卡 Token、重复领取、广告收入、可选适配器缺失 | 归因初始化只一次；首次非空归因发送一次 `ls_adjust_callback` 并更新业务状态，重复回调不再重复上报；归因属性初值与覆盖值正确；Token 映射来自配置且 `Storage` 去重跨重启有效；收入只上报一次；无 Adjust 模块时跳过且不抛错；Ant 不出现 `AdjustSdk` 类型 |
-| 双端插屏配置 | Android 单元/分界、iOS 不同单元/分界、单元数量与分界数量不匹配、非正分界、Base 缺失、另一平台配置不串用、移除 `UseUsInterstitialExperiment()` 后迁移配置 | 两个平台分别选择自己的完整单元表与分界；SDK 核心无平台分支；数量为 N 的单元必须有 N−1 个正分界；非法配置记录错误并只用本平台 Base 兜底，验收不通过；激励只传 Base |
-| 插屏梯度、上探与模型 | 首装无历史、已有历史后预测到各档、首档失败退一档、两档失败用 Base、并发上限、常规阶梯关闭/开启上探、各国家 `ConfirmAscendingFloors` 确认/未确认、连跌触发与频控 | 只有插屏有有效梯度时加载内置 `ecpm-v1` 并记录预测价与档位；无历史按规则退回；退档与 Base 兜底正确；上探必须同时满足显式开关、国家确认与频控，未确认国家不提升；Android/iOS 各自通过同一组算法验证，常规阶梯与上探分别判定 |
+| 归因与 Adjust 适配 | Adjust 在 +5 帧初始化一次、首次非空归因、重复归因、初始归因属性、有效归因覆盖、主线关卡 Token、重复领取、广告收入、标准依赖初始化失败 | Adjust 在 +5 帧初始化只一次；首次非空归因发送一次 `ls_adjust_callback` 并更新业务状态，重复回调不再重复上报；归因属性初值与覆盖值正确；Token 映射来自配置且 `Storage` 去重跨重启有效；收入只上报一次；初始化失败记录错误并把 `AttributionReady` 置假，不阻塞 MAX、不抛到业务层；Ant 不出现 `AdjustSdk` 类型 |
+| 双端插屏配置 | Android 单元/分界、iOS 现有 Base + 其余梯度 ID/分界、单元数量与分界数量不匹配、重复 ID、非递增/非正分界、Base 缺失、另一平台配置不串用、移除 `UseUsInterstitialExperiment()` 后迁移配置 | 两个平台分别选择自己的完整单元表与分界；SDK 核心无平台分支；1 个单元只走 Base，N≥2 时 ID 全部唯一且分界恰好 N−2 个、严格递增；重复同一 ID 或非法配置记录告警并只走 Base，验收不通过；激励仅 Base 或空数组停用 |
+| 插屏梯度、上探与模型 | 首装无历史、已有历史后预测到各档、首档失败退一档、两档失败用 Base、并发上限、常规阶梯关闭/开启上探、各国家 `ConfirmAscendingFloors` 确认/未确认、连跌触发与频控 | 只有插屏有有效梯度时加载内置 `ecpm-v1` 并记录预测价与档位；无历史按规则退回；退档与 Base 兜底正确；上探必须同时满足显式开关、国家确认与频控，未确认国家不提升；Android/iOS 各自通过同一组算法验证，iOS 现有 ID 作为 Base 参与选档，常规阶梯与上探分别判定 |
 | 对局上下文 | 新关、重开、复活、通关推进关号、失败、回大厅、每日关、每日奖励、每日解锁 | 同局 `UnitId` 稳定，新局更换；结算取已完成关号；无对局页面上下文为空，不串上一局 |
 | 8 项特征与缺失值 | 首日、UTC 跨日、7 日窗口滑动、升级覆盖不足、后台暂停与恢复、复活后二次 `level_end`、同一局多次结束、真实 `0` 与空值、Firebase/Adjust 未就绪 | 安装日首日 0；升级当天 `TodayPlayTime=null`，7 日覆盖不足时 `ActiveDays7D=null`，新装与覆盖完整后返回真实计数或真实 `0`；`null` 不改写成 0 且原样进入快照并走模型缺失分支；远程采集未就绪不影响台账；同一 `unit_id` 只补差额；读取无副作用且每轮至多读取一次 |
-| 采集与收入映射 | `FirebaseReady=true/false`、迟到就绪、本地统计、七点位、`Ad_Impression_Revenue`、`Total_Ads_Revenue_001` 阈值前后与跨重启、Adjust 广告收入、全屏与 Banner 双入口、重复收入 | `FirebaseReady=false` 或 `AttributionReady=false` 时事件丢弃且不补发，本地统计仍正常；就绪后事件正常；全屏标准 `ad_impression` 只有一笔，旧收入映射不再补第二笔；Banner 旧收入经 `AdAnalytics` 只报一次；累计达到 0.01 USD 后发送并清空内存与持久化值；无默认分析同意开关，不调用停采 API |
+| 采集与收入映射 | `FirebaseReady=true/false`、迟到就绪、本地统计、七点位、`Ad_Impression_Revenue`、`Total_Ads_Revenue_001` 阈值前后与跨重启、Adjust 广告收入、全屏与 Banner 双入口、重复收入 | `FirebaseReady=false` 或 `AttributionReady=false` 时事件丢弃且不补发，本地统计仍正常；就绪后事件正常；全屏标准 `ad_impression` 只有一笔，旧收入映射不再补第二笔；Banner 旧收入由 SDK `Flow/Banner` 经同一映射只报一次；累计达到 0.01 USD 后发送并清空内存与持久化值；无默认分析同意开关，不调用停采 API |
+| 公共入口与日志 | `FirebaseReporter.LogEvent` 签名与底层实现、Ant 业务事件与用户属性调用、Adjust 业务事件与收入扩展、`AdsLog` 使用、代码搜索 | `FirebaseReporter.LogEvent` 保留现有签名并继续复用 `UnityFirebaseReporter`，未就绪丢弃不补发；扩展方法走同一公共入口，不新建 `AdAnalytics` 或第二套实现；Ant 新接入层统一调用 `AdsLog.Info/Warn/Error`，不再直接 `Debug.Log`/`FrameworkLog`；新链路代码搜索不到 Firebase/Adjust/MAX 直连 |
 | 插屏流程 | 有库存、无库存、提示动画期间库存失效、全屏忙、启动中、同步回调、去广告/AB 不满足 | 业务不选不记机会；业务选中但无货仍调用 `TryShow` 记录拦截；`onClose` 恰一次；每个页面均恢复忙碌和计时 |
-| 激励流程 | `Rewarded`、`Dismissed`、`Failed`、先隐藏后补奖、重复通知、回调内重入、二次点击、幂等校验失败 | 只有 `Rewarded` 发奖；三态全部复位；重复点击被拒且不二次发奖；异常不遗留挂起状态；全程保持 Base 单元 |
-| 链路隔离与 Banner | 新链路启动、旧链路启动、Banner 创建/展示/刷新、Banner 收入路由 | 新链路只由 SDK 初始化 MAX、Firebase 与 Adjust，旧 `FireBaseManager`/`AdjustCallback`/`ApplovinSDKManager` 不参与，无旧全屏监听与加载；旧链路不调用 `AdsManager.Init`；Banner 在两条链路上均正常且不重复初始化 MAX，新链路收入走 `AdAnalytics` |
+| 激励流程 | `Rewarded`、`Dismissed`、`Failed`、先隐藏后补奖、重复通知、回调内重入、二次点击、幂等校验失败、激励未配置 | 只有 `Rewarded` 发奖；三态全部复位；重复点击被拒且不二次发奖；异常不遗留挂起状态；确认沿用现有 Base 时全程 Base，未配置/停用时安全返回 `Failed`，不阻断插屏与 Banner |
+| 链路隔离 | 新链路启动、旧链路启动、旧管理器残留检查 | 新链路只由 SDK 初始化 MAX、Firebase 与 Adjust，旧 `FireBaseManager`/`AdjustCallback`/`ApplovinSDKManager`/`BannerAdsManager`/旧全屏管理器不参与；旧链路不调用 `AdsManager.Init`；同一进程不混用；新链路不直接调用 Firebase/Adjust/MAX 或 `Debug.Log`/`FrameworkLog` |
+| Banner 生命周期与业务边界 | MAX 就绪后创建、初始隐藏、未加载时 Show、加载后 Show、重复 Show/Hide、Hide 停止刷新、再 Show、加载失败、Banner 与全屏并行、AB 关闭/去广告/`bannerMinLevel`/每日挑战/`WalletService.NoAds`、收入回调、切换链路 | 创建一次并初始隐藏；加载成功且业务请求时才展示；Show 启动刷新、Hide 停止刷新且幂等；不占用全屏互斥、不进入梯度/模型；业务条件由 Ant 计算，去广告或 NoAds 后立即隐藏；Banner 收入只报一次；`AdsManager` 路径不创建旧 `BannerAdsManager`，`LegacyMax` 路径才使用旧管理器 |
 | 页面映射 | 13 个调用点的版位、`reward_type`、上下文、成功/关闭/失败分支 | 与第 8 节表格逐项一致；结算叶子时序与每日解锁进关保持原样；失败路径不自动发奖 |
 | 本地接收与隔离 | QA 本地 `FirebaseEventSink` 接收器、决策/快照/请求/加载/机会/失败/收益本地输出、事件参数映射 | 七点位参数与 `ShowContext` 一致；所有自动测试使用假平台/本地接收器，不发出任何真实 MAX 请求、Firebase 事件或 Adjust 请求 |
 
 ### 9.3 构建与证据
 
-- **SDK 依赖清单**：根 `SDK/package.json` 当前只有 MAX 9.7.1 和 Firebase Analytics 13.4.0；但 App、RemoteConfig、Crashlytics 也是 13.4.0，均可作为标准 Firebase 依赖显式补入（`com.google.firebase.app`、`com.google.firebase.analytics`、`com.google.firebase.remote-config`、`com.google.firebase.crashlytics`）。同步更新 `SDK/README.md` 的安装说明、`Tool/AI.Scripts/Get-AdsDependencies.ps1`、发布脚本和离线 ZIP 导出清单。`SDK/Runtime/package.json` 继续作为本地源码入口不声明依赖，Ant 的 `Assets/Firebase/Plugins` 已提供全部 13.4.0 DLL。
-- **Adjust 可选打包**：`Platform/Adjust` 作为 SDK 可选集成程序集或独立可选包，按 `ADJUST_SDK`/UPM 版本定义启用；核心 `AdsManager` 程序集不硬引用 `AdjustSdk.Scripts`。必须验证“有 Adjust”和“无 Adjust”两种工程都能编译，Ant 只通过 SDK 类型选择适配器，不直接出现 `AdjustSdk`。
-- **程序集与条件编译**：核对 `SDK/Runtime/AdsManager.asmdef` 对 MAX 源码程序集、Firebase DLL/程序集和可选 Adjust 的程序集引用；Unity 下 Android、iOS 与编辑器条件的 `UNITY_*`/ATT 分支分别编译，离线 .NET 构建仍需可用。普通修改不改 MAX/Firebase 厂商插件本身。
+- **SDK 依赖清单**：`SDK/package.json` 直接声明以下标准依赖：MAX 9.7.1（`com.applovin.mediation.ads`）、Firebase 13.4.0 四件套（`com.google.firebase.app`、`com.google.firebase.analytics`、`com.google.firebase.remote-config`、`com.google.firebase.crashlytics`）、Adjust 5.6.0（`com.adjust.sdk`，具体 UPM 来源按第 10 章确认后写入）。Ant 当前通过 `file:.../SDK/Runtime` 引用本地包，因此同步在 `SDK/Runtime/package.json` 声明相同依赖（或把 Ant 改为引用根 `SDK` 包），确保依赖真的由 SDK 带入；同时更新 `SDK/README.md`、`Tool/AI.Scripts/Get-AdsDependencies.ps1`、发布脚本和离线 ZIP 导出清单。Ant 现有 `Assets/Firebase/Plugins`（13.4.0）和嵌入式 `Assets/Adjust`（5.6.0）必须按第 10 章确认的来源迁移或去重，保证工程只解析到一份 Firebase/Adjust 程序集。
+- **Adjust 标准依赖**：`Platform/Adjust` 作为 SDK 标准平台模块直接引用 `AdjustSdk.Scripts`，新 SDK 代码不再使用可选编译宏或“无 Adjust 工程”分支；核心 `Flow`/`Decision`/`Inventory`/`Flow/Banner` 不引用 Adjust 类型，Ant 新链路只提供配置值和业务回调，不出现 `AdjustSdk`。旧对照分支如暂留到切换稳定，需与统一后的依赖一起通过编译，但新链路构建和验收只按标准依赖执行。
+- **程序集与条件编译**：核对 `SDK/Runtime/AdsManager.asmdef` 对 MAX 源码程序集、Firebase App/Analytics/RemoteConfig/Crashlytics 对应程序集和 `AdjustSdk.Scripts` 的引用；Unity 下 Android、iOS 与编辑器条件的 `UNITY_*`/ATT 分支分别编译，离线 .NET 构建仍需可用。`FirebaseReporter` 与 `AdsLog` 继续作为公共入口，不引入第二套实现；普通修改不改 MAX/Firebase/Adjust 厂商插件本身。
 - **AdsManager 验证**：执行 `dotnet build AdsManager.slnx -c Release`，再执行 `dotnet run --project Test/Ads.Tests.csproj -c Release --no-build`；Release 构建和改动处 ReSharper 零错误、零警告。新增/修改的模块职责与事件字段同步更新 [广告 SDK 代码分层](广告SDK代码分层.md) 和 [广告埋点对接](广告埋点对接.md)。
-- **Ant 验证**：在 Unity `6000.3.30f1` 至少完成 Android 编辑器目标编译，并验证 iOS 编译条件；改动文件 ReSharper 零错误、零警告。Ant 的 `ADJUST_SDK`、`FIREBASE_REMOTE_CONFIG`、`FIREBASE_CRASHLYTICS` 宏与旧 Banner/旧后端对照分支保留可编译状态。
-- **自动测试与证据**：为 Ant 增加可注入时钟、存储、平台就绪状态、远程配置与广告后端的测试；自动测试只使用假 Firebase/Adjust 初始化、假 MAX 与本地接收器，不依赖真实服务。保存本地接收记录、测试输出、Unity 编译结果和双端配置校验报告，作为 13.9.9–13.9.13 验收证据；真实请求、远程分析和隔离真机验证留到第四阶段 13.9.24。
+- **Ant 验证**：在 Unity `6000.3.30f1` 至少完成 Android 编辑器目标编译，并验证 iOS 编译条件；改动文件 ReSharper 零错误、零警告。新链路不依赖旧 `ADJUST_SDK`、`FIREBASE_REMOTE_CONFIG`、`FIREBASE_CRASHLYTICS` 宏；旧链路对照分支在删除前保持可编译。核对新链路不创建旧全屏和旧 `BannerAdsManager`，Ant 页面只通过 `AntAdsService`/`AdsManager` 使用 Banner 和全屏，并复用 `FirebaseReporter.LogEvent` 与 `AdsLog`。
+- **自动测试与证据**：为 Ant 增加可注入时钟、帧调度器、存储、平台就绪状态、远程配置与广告后端的测试；覆盖旧顺序 0/+5/+10/+5 帧初始化、Firebase 不阻塞后续帧、Adjust 标准依赖、Banner 创建/隐藏/加载/展示/刷新/收入、去广告隐藏、双端梯度、依赖单副本与离线构建；自动测试只使用假 Firebase/Adjust 初始化、假 MAX 与本地接收器，不依赖真实服务，也不发送任何真实 MAX 请求、Firebase 事件或 Adjust 请求。保存本地接收记录、测试输出、Unity 编译结果、依赖检查结果和双端配置校验报告，作为 13.9.9–13.9.13 验收证据；真实请求、远程分析和隔离真机验证留到第四阶段 13.9.24。
 
 ## 10. 待确认事项
 
-1. **iOS 插屏梯度清单与双端上探范围**：需要提供 iOS 插屏 Base 单元、全部梯度单元 ID 和分界。若与 Android 同为 11 个单元、9 个分界，请直接确认；若档位数不同，按实际数量配置即可。另请确认：Android 与 iOS 是否都开启主动上探，以及各自允许 `ConfirmAscendingFloors` 的国家列表。默认 Android 先沿用 `US`，iOS 未确认底价前不开启对应国家上探；美国 Android 只是首批放量，不限制 iOS 使用同一套梯度能力。
-2. **三平台初始化顺序**：本方案默认 MAX、Firebase、Adjust 各自独立初始化，任一平台就绪即可提供自身能力，采集口径为对应平台初始化成功即可，互不等待。如果要求 Firebase/Adjust 必须等 MAX Consent Flow 完成后再启动，请明确指定；否则按独立初始化实施，与现网行为一致且故障隔离更好。
-3. **依赖打包边界**：建议 `SDK/package.json` 显式声明 Firebase App、Analytics、RemoteConfig、Crashlytics 四个 13.4.0 依赖，作为 SDK 的标准能力；Adjust 作为 SDK 的可选平台扩展（独立可选程序集或包，安装 Adjust 才编译），Ant 新链路完全不出现 Adjust 类型。是否接受这一打包方式，还是希望 RemoteConfig/Crashlytics 也做成独立可选模块？
-4. **收入映射迁移范围**：为避免 Ant 继续直连 Firebase/Adjust，本方案计划在第二阶段一并迁移全屏与 Banner 的 `Ad_Impression_Revenue`、`Total_Ads_Revenue_001` 和 Adjust 广告收入映射，并修正 `Total_Ads_Revenue_001` 达到 0.01 USD 后内存累计未清零的问题。请确认按此实施，还是第二阶段只迁初始化与业务事件、收入暂时保留旧路径。
-5. **上线切换门槛**：开发期保留 `LegacyMax`/`AdsManager` 开关。13.9.13 验收通过后是否直接切上线为 `AdsManager`，第三、第四阶段只做 BQ 对账、远程配置和真机验收？如果必须等第三阶段收入对账完成才允许正式切换，请明确切换门槛。
+1. **iOS 插屏其余梯度 ID 与分界**：现有 `05a0a6a4f2ca34e2` 作为 Base 没有问题，请提供 iOS 其余档位的单元 ID 和分界。若与 Android 相同为 11 个单元（Base + P5 至 P95 十档）、9 个分界，补 10 个唯一 iOS 单元 ID 与 9 个分界即可；档位数不同按实际提供。另请确认 Android 与 iOS 是否都开启主动上探，以及各自 `ConfirmAscendingFloors` 的国家清单；默认 Android 沿用 `US`，iOS 待底价确认后再开上探。
+2. **激励 ID**：你说激励还没有提供 ID。请确认本阶段按哪种方式：A. 暂沿用 Ant 现有 Base（Android `7dd0cd2be7eeefea`、iOS `360d1a88c977eff6`），只走 Base；B. 本阶段停用激励，等提供 ID 后再开。两种方案都不配置梯度分界、不启用上探、不阻断插屏与 Banner。
+3. **Firebase/Adjust 依赖来源与去重**：SDK 包将直接声明 Firebase App/Analytics/RemoteConfig/Crashlytics 13.4.0 与 Adjust 5.6.0。Ant 目前 Firebase 是 `Assets/Firebase/Plugins` 下的 13.4.0 DLL，Adjust 是嵌入式 `Assets/Adjust`（`com.adjust.sdk` 5.6.0）。请确认：Adjust 使用 UPM 官方包、OpenUPM、Git URL 还是保留本地嵌入式来源？确定后按其来源在 SDK 包中声明，并删除或迁移 Ant 中重复的 `Assets/Firebase`、`Assets/Adjust`，统一由 SDK 依赖带入，保证只有一份；若继续引用 `file:.../SDK/Runtime`，按上文的“两处声明 + 单副本”处理。
+4. **Banner 业务边界与旧参数**：默认 Ant 保留 `BannerEnabled`、`HasRemoveAD`、主线 `bannerMinLevel`、每日挑战默认展示、`WalletService.NoAds` 与布局偏移；SDK 只负责创建、加载、显隐、刷新和收入；参数沿用 BottomCenter、透明背景、宽 330、高 100、placement `MY_PLACEMENT`、显示时自动刷新；新链路不创建旧 `BannerAdsManager`。如无异议按此实施，有差异请直接指出。
+5. **`Total_Ads_Revenue_001` 清零修复**：旧实现达到 0.01 USD 后只把 `PlayerPrefs["tmp_value"]` 写 0，内存累计 `taichiTroasCache` 未清零；本方案默认第二阶段迁移收入映射时一并改为内存与持久化同时清零，避免同进程重复计入。若希望留到第三阶段 BQ 对账时再修，请说明。
 
-以下小项如无异议，按现网口径保留：激励与 Banner 本阶段只走 Base；全局全屏间隔继续按旧逻辑保留 120 秒；`Daily_Challenge_Unlock` 暂沿用 `coin`；`SessionSeconds` 按进程前景时长累计，不模拟 GA 会话切分。已确认事项不再重复询问：Android/iOS 都做插屏梯度，模型与 SDK 保持通用，缺失值由模型处理并按积累数据选档，初始化成功即可采集，Firebase/Adjust 等配置与流程全部收进 SDK。
+以下小项如无异议，按现网口径保留：激励与 Banner 本阶段只走单 Base（激励是否启用按问题 2）；全局全屏间隔继续按旧逻辑保留 120 秒；`Daily_Challenge_Unlock` 暂沿用 `coin`；`SessionSeconds` 按进程前景时长累计，不模拟 GA 会话切分。
+
+已确认事项不再重复询问：Android/iOS 都做插屏梯度，模型与 SDK 保持通用，美国 Android 只是第一批测试；模型缺失值已处理，之后按积累数据选档；初始化顺序按旧 SDK；初始化成功即可采集；Firebase App/Analytics/RemoteConfig/Crashlytics 与 Adjust 作为 SDK 标准依赖，配置与流程全部收进 SDK；Banner 收进 SDK；激励暂无梯度 ID；复用 `FirebaseReporter.LogEvent` 与 `AdsLog`；13.9.13 验收通过后直接切到 `AdsManager`。
