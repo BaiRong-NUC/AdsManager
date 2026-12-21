@@ -66,9 +66,7 @@ namespace LSFramework.Ads.Platform.Max
                 {
                     var existing = MaxSdk.GetSdkConfiguration();
                     this.ApplyConfiguration(existing, "Reuse");
-                    // 已初始化路径不会再有平台回调, 配置无效时解除订阅避免残留静态引用.
-                    if (!this._ready)
-                        MaxSdkCallbacks.OnSdkInitializedEvent -= this.OnSdkInitialized;
+                    // 其他模块可能仍在提交最终配置, 无效时保留订阅, 只接受一次后续成功.
                     return;
                 }
 

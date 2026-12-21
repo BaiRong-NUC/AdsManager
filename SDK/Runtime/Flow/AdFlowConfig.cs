@@ -3,6 +3,7 @@ using System;
 using LSFramework.Ads.Decision.Data;
 using LSFramework.Ads.Tracking;
 using LSFramework.Ads.Decision.Features;
+using LSFramework.Ads.Utils.Logging;
 
 namespace LSFramework.Ads.Flow
 {
@@ -32,16 +33,27 @@ namespace LSFramework.Ads.Flow
             string[] interstitialIds = null, double[] rewardedBoundaries = null, double[] interstitialBoundaries = null,
             AdProbeConfig rewardedProbe = null, AdProbeConfig interstitialProbe = null)
         {
-            // 各格式独立启用, 仅校验有单元的数组.
-            if (rewardedIds?.Length > 0)
-            {
-                Rewarded = new AdUnitConfig(AdFormat.REWARDED, rewardedIds, rewardedBoundaries, rewardedProbe);
-            }
+            // 单独校验两个格式, 某个格式缺少 Base 时仍允许另一个格式及其他平台继续启动.
+            Rewarded = BuildUnits(AdFormat.REWARDED, rewardedIds, rewardedBoundaries, rewardedProbe);
+            Interstitial = BuildUnits(AdFormat.INTER, interstitialIds, interstitialBoundaries, interstitialProbe);
+        }
 
-            if (interstitialIds?.Length > 0)
+        /// <summary>区分主动停用、缺少 Base 和可由选档层处理的梯度配置.</summary>
+        /// <param name="format">待启用的广告格式.</param>
+        /// <param name="ids">Base 在首位的单元表.</param>
+        /// <param name="boundaries">同格式的梯度分界.</param>
+        /// <param name="probe">同格式上探选项.</param>
+        /// <returns>有效单元配置, 主动停用或缺少基准时为空.</returns>
+        private static AdUnitConfig BuildUnits(AdFormat format, string[] ids, double[] boundaries, AdProbeConfig probe)
+        {
+            if (ids == null || ids.Length == 0)
+                return null;
+            if (string.IsNullOrWhiteSpace(ids[0]))
             {
-                Interstitial = new AdUnitConfig(AdFormat.INTER, interstitialIds, interstitialBoundaries, interstitialProbe);
+                AdsLog.Warn($"广告基准单元为空, format={format}, 仅停用当前格式.");
+                return null;
             }
+            return new AdUnitConfig(format, ids, boundaries, probe);
         }
     }
 }

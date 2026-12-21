@@ -797,6 +797,58 @@ namespace LSFramework.Ads.Tests.AI.Test.Lifecycle
                 "释放运行时后的迟到回调仍更新状态或触发业务.");
         }
 
+        /// <summary>非法梯度只影响当前格式, 验证公开启动链路仍能完成并准备有效库存.</summary>
+        internal static void InvalidUnitsStayLocal()
+        {
+            foreach (var ids in new[] { new[] { "base", "tier", "tier" }, new[] { "base", "" }, new[] { "base", "base" } })
+            {
+                // 插屏含重复或空梯度, 激励单元完好. 首轮应保留两个 Base, 只使用有效的广告单元.
+                using var fixture = new InitializationFixture(config => config.InterstitialIds = ids);
+                fixture.Firebase.SetDependencyResult(FirebaseDependencyStatus.Available);
+                fixture.Start();
+                fixture.Frames.Advance(15);
+                var units = fixture.Config.BuildFlowConfig().Interstitial;
+                TestAssert.That(fixture.Runtime.State.FirebaseReady && fixture.Runtime.State.MaxReady &&
+                    fixture.Loader.Requests.Count == 2 && fixture.Loader.Requests[1].AdUnitId == "base" &&
+                    units.AdUnitIds.Count == 1 && units.PriceBoundaries == null && !units.CanProbe("US"),
+                    "无效插屏梯度阻塞了整套初始化或错误启用了梯度.");
+            }
+
+            // Base 本身缺失时不能把下一档当作 Base, 也不能影响另一格式的正常启动.
+            using var missing = new InitializationFixture(config => config.RewardedIds = [" ", "rv-high"]);
+            missing.Start();
+            missing.Frames.Advance(15);
+            TestAssert.That(missing.Runtime.State.MaxReady && missing.Loader.Requests.Count == 1 &&
+                missing.Loader.Requests[0].AdUnitId == "inter-base" && !missing.Runtime.ActiveFlow.TryPreloadRewarded(),
+                "缺少激励 Base 时未单独停用激励.");
+        }
+
+        /// <summary>已有 MAX 实例暂时返回失败配置或读取异常时, 只等待后续成功并沿用原实例.</summary>
+        internal static void RecoverInvalidExistingMax()
+        {
+            foreach (var throws in new[] { false, true })
+            {
+                // 平台已经初始化, 第一次取配置不成功. 不允许重复 InitializeSdk 或提前发单.
+                using var fixture = new InitializationFixture();
+                MaxSdk.InitializationSucceeded = false;
+                MaxSdk.ThrowOnGetConfiguration = throws;
+                fixture.Start();
+                fixture.Frames.Advance(15);
+                TestAssert.That(MaxSdk.InitializeCalls == 0 && !fixture.Runtime.State.MaxReady &&
+                    fixture.Runtime.State.MaxError != null && fixture.Loader.Requests.Count == 0,
+                    "无效的已初始化 MAX 配置导致重复启动或误加载.");
+
+                // 之后同一回调恢复成功. 保留五帧延迟且只能发一次首批请求.
+                MaxSdk.InitializationSucceeded = true;
+                MaxSdk.CompleteInitialization();
+                MaxSdk.CompleteInitialization();
+                fixture.Frames.Advance(5);
+                TestAssert.That(fixture.Runtime.State.MaxReady && fixture.Runtime.State.MaxError == null &&
+                    MaxSdkCallbacks.OnSdkInitializedEvent == null && MaxSdk.InitializeCalls == 0 &&
+                    fixture.Loader.Requests.Count == 2, "复用失败后丢失了有效回调或重复预加载.");
+            }
+        }
+
         /// <summary>验证公开入口初始化幂等、状态快照可读且首轮只读取一次既有 MAX 配置.</summary>
         internal static void PublicInitExposesStateAndIsIdempotent()
         {

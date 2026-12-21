@@ -24,24 +24,25 @@ namespace LSFramework.Ads.Decision.Configuration
             string[] adUnitIds, double[] priceBoundaries = null, AdProbeConfig probe = null)
         {
             this._probe = probe;
-            // 已启用的格式至少需要一个基准单元.
-            if (adUnitIds == null || adUnitIds.Length == 0)
-            {
+            // 构造已启用的单元表时必须具有可用 Base. 空格式和缺少基准的降级由 AdFlowConfig 处理.
+            if (adUnitIds == null || adUnitIds.Length == 0 || string.IsNullOrWhiteSpace(adUnitIds[0]))
                 throw new ArgumentException($"{format} 缺少基准单元.", nameof(adUnitIds));
-            }
 
-            var seen = new HashSet<string>(StringComparer.Ordinal);
-            for (var level = 0; level < adUnitIds.Length; level++)
+            // 无效梯度不能按下标修补, 否则分界会指向错误单元. 只保留有效 Base, 禁止上探与模型读取.
+            Format = format;
+            var seen = new HashSet<string>(StringComparer.Ordinal) { adUnitIds[0] };
+            for (var level = 1; level < adUnitIds.Length; level++)
             {
                 var id = adUnitIds[level];
                 if (string.IsNullOrWhiteSpace(id) || !seen.Add(id))
                 {
-                    throw new ArgumentException($"{format} 档位 {level} 的 ID 为空或重复.", nameof(adUnitIds));
+                    AdsLog.Warn($"梯度单元为空或重复, format={format}, level={level}, 仅使用基准.");
+                    AdUnitIds = Array.AsReadOnly(new[] { adUnitIds[0] });
+                    return;
                 }
             }
 
             // 复制数组以固定配置, 防止调用方改动在途请求的档位.
-            Format = format;
             AdUnitIds = Array.AsReadOnly((string[])adUnitIds.Clone());
 
             // 基准不参与价格分段. 只有一个梯度时无需提供分界.
