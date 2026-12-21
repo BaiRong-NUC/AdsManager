@@ -23,6 +23,7 @@ namespace LSFramework.Ads.Platform.Max
                 if (info != null)
                 {
                     result.Network = info.NetworkName;
+                    result.CreativeIdentifier = info.CreativeIdentifier;
                     result.Precision = info.RevenuePrecision;
                     if (info.Revenue >= 0 && info.Revenue <= double.MaxValue)
                         result.ValueUsd = info.Revenue;

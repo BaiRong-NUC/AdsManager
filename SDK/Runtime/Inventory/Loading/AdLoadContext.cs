@@ -1,5 +1,6 @@
 using System;
 using LSFramework.Ads.Decision.Data;
+using LSFramework.Ads.Platform.Contracts;
 using LSFramework.Ads.Tracking.Events;
 
 namespace LSFramework.Ads.Inventory.Loading
@@ -50,6 +51,8 @@ namespace LSFramework.Ads.Inventory.Loading
         internal TimeSpan StartedAt { get; } // 发单前的单调时钟读数.
         internal TimeSpan? LoadedAt { get; private set; } // 成功回调时刻, 未成功时为空.
         internal double? ValueUsd { get; private set; } // 加载成功时的平台单次美元估值, 仅用于比较可展示库存.
+        internal string CreativeIdentifier { get; private set; } // 加载成功时的素材标识, 仅用于展示回调归属.
+        internal string Network { get; private set; } // 加载成功时的广告渠道, 随真实库存保留到展示.
 
         /// <summary>取得加载资格后固定当时的决策与重试来源.</summary>
         /// <param name="format">请求格式.</param>
@@ -76,13 +79,15 @@ namespace LSFramework.Ads.Inventory.Loading
 
         /// <summary>生成已就绪库存的独立快照, 原请求及其关联标识保持不变.</summary>
         /// <param name="elapsed">实际收到成功回调的时刻.</param>
-        /// <param name="valueUsd">加载回调中经过校验的单次美元估值, 未知时为空.</param>
+        /// <param name="info">与本次加载绑定的估值及素材、渠道信息.</param>
         /// <returns>包含就绪时间的库存来源.</returns>
-        internal AdLoadContext WithLoadedAt(TimeSpan elapsed, double? valueUsd)
+        internal AdLoadContext WithLoadedAt(TimeSpan elapsed, AdPlatformInfo info)
         {
             var ready = (AdLoadContext)MemberwiseClone();
             ready.LoadedAt = elapsed;
-            ready.ValueUsd = valueUsd;
+            ready.ValueUsd = info.ValidValueUsd;
+            ready.CreativeIdentifier = info.CreativeIdentifier;
+            ready.Network = info.Network;
             return ready;
         }
     }

@@ -133,7 +133,7 @@ namespace LSFramework.Ads.Inventory.Loading
 
             // 就绪时间和请求耗时使用同一次时钟读数.
             var now = this._elapsed();
-            Complete(unit, new AdLoadResult(unit.LoadContext.WithLoadedAt(now, info.ValidValueUsd), now, info: info));
+            Complete(unit, new AdLoadResult(unit.LoadContext.WithLoadedAt(now, info), now, info: info));
         }
 
         /// <summary>平台明确报告加载失败时释放对应的在途请求. 业务等待超时仍需等待平台结果.</summary>

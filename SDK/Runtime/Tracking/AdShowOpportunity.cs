@@ -137,10 +137,11 @@ namespace LSFramework.Ads.Tracking
         /// <param name="usd">有效美元收益.</param>
         /// <param name="network">渠道.</param>
         /// <param name="precision">平台精度.</param>
-        internal void Pay(double usd, string network, string precision)
+        /// <param name="receivedUtcMs">平台暂存时的原始到账时间, 未暂存时读取当前采集时钟.</param>
+        internal void Pay(double usd, string network, string precision, long? receivedUtcMs = null)
         {
             // 收益可能先于确认回调. 在原机会中暂存, 避免未展示就失败的机会产生远程收入.
-            var revenue = (usd, network, precision, this._tracker.UtcNow);
+            var revenue = (usd, network, precision, receivedUtcMs ?? this._tracker.UtcNow);
             if (!this._displayed.HasValue)
             {
                 this._pendingRevenue = revenue;

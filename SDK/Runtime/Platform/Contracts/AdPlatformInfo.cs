@@ -3,6 +3,7 @@ namespace LSFramework.Ads.Platform.Contracts
     /// <summary>平台回调提供的广告信息, 用于库存估值比较、诊断和采集.</summary>
     public struct AdPlatformInfo
     {
+        internal string CreativeIdentifier { get; set; } // 加载后仅用于本地匹配, 不放入广告事件和存档.
         public string Network { get; set; } // 成功加载或展示失败时的实际渠道.
         public double? ValueUsd { get; set; } // 单次美元估值, 缺失时为空.
         internal double? ValidValueUsd => ValueUsd >= 0 && ValueUsd <= double.MaxValue ? ValueUsd : null; // 库存和点位共用有效估值口径.

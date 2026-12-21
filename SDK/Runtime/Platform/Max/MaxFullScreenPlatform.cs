@@ -24,23 +24,66 @@ namespace LSFramework.Ads.Platform.Max
         private readonly Dictionary<(AdFormat, string), int> _unmatched = new Dictionary<(AdFormat, string), int>(); // 超出保留上限后各单元仍待排空的收益事件数.
         public bool ReturnsLoadId => false; // MAX 加载回调只提供单元和平台信息, SDK 的请求键由库存持有.
 
+        /// <summary>只保存归属校验必需的标量. 提前回调不得持有 MAX 的原始响应对象.</summary>
         private sealed class ShowBinding
         {
-            internal AdShowSession Session; // 奖励和收益所对应的原展示会话.
-            internal string Creative; // MAX 在确认展示时提供的素材标识.
-            internal string Network; // 本次展示的广告网络名称.
+            internal AdShowSession Session; // 本次展示拥有的回调目标.
+            internal string Creative; // 加载成功时先固定, 展示确认时补齐.
+            internal string Network; // 与素材共同排除同版位旧广告.
+            internal List<EarlyCallback> Pending; // 仅在奖励或收益早于展示确认时分配.
 
-            /// <summary>排除同单元、同版位下素材或渠道明确不同的迟到回调.</summary>
-            /// <param name="info">MAX 对本次奖励或收益提供的广告信息.</param>
-            /// <returns>双方可用的素材和渠道均一致时为真, 缺少字段时沿用单元和版位匹配.</returns>
-            internal bool MatchesCreative(MaxSdkBase.AdInfo info)
+            /// <summary>校验 MAX 现有回调与本会话已知素材、渠道的一致性.</summary>
+            /// <param name="info">MAX 提供的回调字段.</param>
+            /// <returns>双方可用的标识均无冲突时为真.</returns>
+            internal bool MatchesCreative(MaxSdkBase.AdInfo info) => Matches(info?.CreativeIdentifier, info?.NetworkName);
+
+            /// <summary>逐项排除明确属于其他广告的事件. 缺失数据不覆盖已有标识.</summary>
+            /// <param name="creative">当前回调的素材标识.</param>
+            /// <param name="network">当前回调的广告网络.</param>
+            /// <returns>已知标识一致或一方缺失时为真.</returns>
+            internal bool Matches(string creative, string network)
             {
-                if (!string.IsNullOrEmpty(this.Creative) && !string.IsNullOrEmpty(info?.CreativeIdentifier) &&
-                    this.Creative != info.CreativeIdentifier)
-                    return false;
-
-                return string.IsNullOrEmpty(this.Network) || string.IsNullOrEmpty(info?.NetworkName) || this.Network == info.NetworkName;
+                return (string.IsNullOrEmpty(this.Creative) || string.IsNullOrEmpty(creative) || this.Creative == creative) &&
+                    (string.IsNullOrEmpty(this.Network) || string.IsNullOrEmpty(network) || this.Network == network);
             }
+
+            /// <summary>暂存展示前的奖励或收入, 相同标识的重复回调只保留首次.</summary>
+            /// <param name="info">本次回调信息, 奖励回调可能缺少字段.</param>
+            /// <param name="usd">有效收入金额, 空值代表奖励, 真实零元仍为收入.</param>
+            internal void Defer(MaxSdkBase.AdInfo info, double? usd)
+            {
+                this.Pending ??= new List<EarlyCallback>();
+                foreach (var item in this.Pending)
+                {
+                    if (item.Creative == info?.CreativeIdentifier && item.Network == info?.NetworkName &&
+                        item.Usd.HasValue == usd.HasValue)
+                        return;
+                }
+
+                // 使用与待结算会话相同的容量上限, 异常平台连续推送时避免无界增长.
+                if (this.Pending.Count >= MaxPendingPerUnit)
+                {
+                    AdsLog.Warn($"展示确认前的暂存回调过多, 忽略新增记录, id={this.Session.AdUnitId}.");
+                    return;
+                }
+                this.Pending.Add(new EarlyCallback
+                {
+                    Creative = info?.CreativeIdentifier,
+                    Network = info?.NetworkName,
+                    Precision = info?.RevenuePrecision,
+                    Usd = usd,
+                    ReceivedUtcMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+                });
+            }
+        }
+
+        private struct EarlyCallback
+        {
+            internal string Creative; // 此条回调携带的素材标识, 只在内存中核对.
+            internal string Network; // 原广告网络.
+            internal string Precision; // 收益精度.
+            internal double? Usd; // 提前到达的单次实收, 奖励回调为空.
+            internal long ReceivedUtcMs; // 收益真实到达时间, 不以展示确认时间代替.
         }
 
         /// <summary>使用宿主的帧调度处理 MAX 隐藏后才到达的激励奖励.</summary>
@@ -158,7 +201,13 @@ namespace LSFramework.Ads.Platform.Max
         public void Show(AdShowSession session)
         {
             // 先保存会话, 使同步到达的 MAX 事件也能找到本次业务请求.
-            this._current = new ShowBinding { Session = session };
+            // 仅使用实际占用库存的加载结果. 下一条广告回调到达前即可排除上一条已知素材.
+            this._current = new ShowBinding
+            {
+                Session = session,
+                Creative = session.LoadedCreative,
+                Network = session.LoadedNetwork
+            };
             var key = (session.Format, session.AdUnitId);
             if (this._unmatched.TryGetValue(key, out var outstanding))
             {
@@ -260,13 +309,43 @@ namespace LSFramework.Ads.Platform.Max
             {
                 return;
             }
-            // 先绑定原会话的素材和渠道, 防止展示事件接收器重入后把信息写到下一次展示.
-            var session = this._current.Session;
+            // 确认时只补充缺少的归属线索, 不用空值抹掉加载阶段已掌握的字段.
+            var binding = this._current;
+            var session = binding.Session;
             if (session.WasDisplayed)
                 return;
-            this._current.Creative = info?.CreativeIdentifier;
-            this._current.Network = info?.NetworkName;
+            if (!string.IsNullOrEmpty(info?.CreativeIdentifier))
+                binding.Creative = info.CreativeIdentifier;
+            if (!string.IsNullOrEmpty(info?.NetworkName))
+                binding.Network = info.NetworkName;
+
+            // 先锁定可归属的提前收入, 由会话在展示确认后写入原始到账时间. 错配收入仅留诊断记录.
+            var pending = binding.Pending;
+            binding.Pending = null;
+            var rewarded = false;
+            if (pending != null)
+            {
+                foreach (var callback in pending)
+                {
+                    if (!binding.Matches(callback.Creative, callback.Network))
+                    {
+                        if (callback.Usd.HasValue)
+                            this._flow?.OnUnmatchedRevenue(format, id, callback.Usd.Value, callback.Network, callback.Precision);
+                        continue;
+                    }
+                    if (!callback.Usd.HasValue)
+                        rewarded = true;
+                    else if (this._awaitingRevenue.Remove(binding))
+                        session.OnRevenuePaid(callback.Usd.Value, callback.Network, callback.Precision, callback.ReceivedUtcMs);
+                }
+            }
+
+            // 事件接收器可以同步触发退出或开始新会话, 剩余通知只交付给原来的展示.
+            if (this._current != binding)
+                return;
             session.OnDisplayed();
+            if (rewarded && this._current == binding)
+                session.OnRewardReceived();
         }
 
         /// <summary>在未结算展示中匹配收益, MAX 缺少展示流水号时只确认唯一归属.</summary>
@@ -313,6 +392,12 @@ namespace LSFramework.Ads.Platform.Max
             {
                 this._flow.OnUnmatchedRevenue(format, id, info.Revenue, info.NetworkName, info.RevenuePrecision);
                 AdsLog.Warn($"收益没有对应的待结算展示, format={format}, id={id}.");
+                return;
+            }
+            // 未确认展示时只暂存, 防止旧回调先消耗新会话唯一的结算资格.
+            if (!match.Session.WasDisplayed)
+            {
+                match.Defer(info, info.Revenue);
                 return;
             }
             this._awaitingRevenue.Remove(match);
@@ -373,10 +458,14 @@ namespace LSFramework.Ads.Platform.Max
         /// <param name="info">MAX 返回的广告信息.</param>
         private void OnReward(string id, MaxSdkBase.Reward reward, MaxSdkBase.AdInfo info)
         {
-            if (MatchesSession(AdFormat.REWARDED, id, info) && this._current.MatchesCreative(info))
-            {
+            if (!MatchesSession(AdFormat.REWARDED, id, info))
+                return;
+
+            // 同单元连续展示时, 旧奖励可能排在新展示确认之前. 确认后再匹配并交给本会话.
+            if (!this._current.Session.WasDisplayed)
+                this._current.Defer(info, null);
+            else
                 this._current.Session.OnRewardReceived();
-            }
         }
 
         /// <summary>激励隐藏时确认关闭, 仅在已展示但尚未收到奖励时多等一帧.</summary>
@@ -520,7 +609,7 @@ namespace LSFramework.Ads.Platform.Max
             this._flow?.OwnsUnit(format, id) == true &&
             (string.IsNullOrEmpty(info?.AdUnitIdentifier) || info.AdUnitIdentifier == id);
 
-        /// <summary>按格式、单元和平台提供的版位核对当前会话.</summary>
+        /// <summary>展示、点击、奖励、隐藏和失败均校验相同的格式、单元、版位、素材及渠道.</summary>
         /// <param name="format">回调所属格式.</param>
         /// <param name="id">回调所属单元 ID.</param>
         /// <param name="info">可能包含展示版位的广告信息.</param>
@@ -529,7 +618,8 @@ namespace LSFramework.Ads.Platform.Max
         {
             var session = this._current?.Session;
             return session != null && session.Format == format && session.AdUnitId == id && OwnsCallback(format, id, info) &&
-                (string.IsNullOrEmpty(info?.Placement) || session.Placement == info.Placement);
+                (string.IsNullOrEmpty(info?.Placement) || session.Placement == info.Placement) &&
+                this._current.MatchesCreative(info);
         }
 
         /// <summary>终态事件只取走对应的会话.</summary>

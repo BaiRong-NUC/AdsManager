@@ -32,6 +32,8 @@ namespace LSFramework.Ads.Flow.Show
         public AdFormat Format => this._unit.Format;
         public string AdUnitId => this._unit.AdUnitId;
         public string Placement { get; } // 本次请求的业务版位.
+        internal string LoadedCreative { get; } // 本次实际库存的素材标识, 展示权释放后保持不变.
+        internal string LoadedNetwork { get; } // 本次实际库存的网络, 缺失时等待展示确认补齐.
         internal bool IsFinished { get; private set; } // 是否已处理首次结束事件.
         internal bool IsWaitingForReward { get; private set; } // MAX 已报告关闭, 单帧内仅接收原会话的奖励和收益.
 
@@ -53,6 +55,8 @@ namespace LSFramework.Ads.Flow.Show
             this._opportunity = opportunity;
             this._actual = actual;
             Placement = placement;
+            LoadedCreative = unit.LoadContext?.CreativeIdentifier;
+            LoadedNetwork = unit.LoadContext?.Network;
             this._onResult = onResult;
         }
 
@@ -83,7 +87,15 @@ namespace LSFramework.Ads.Flow.Show
         /// <param name="usd">平台回报的单次美元收入.</param>
         /// <param name="network">胜出渠道.</param>
         /// <param name="precision">平台收入精度.</param>
-        public void OnRevenuePaid(double usd, string network, string precision)
+        public void OnRevenuePaid(double usd, string network, string precision) =>
+            OnRevenuePaid(usd, network, precision, null);
+
+        /// <summary>锁定通过素材核对的原始收入, 并保留提前到账时间.</summary>
+        /// <param name="usd">有效单次美元收入.</param>
+        /// <param name="network">本次回调的广告网络.</param>
+        /// <param name="precision">平台收入精度.</param>
+        /// <param name="receivedUtcMs">提前到账的原始时间, 为空时由采集时钟读取.</param>
+        internal void OnRevenuePaid(double usd, string network, string precision, long? receivedUtcMs)
         {
             // 未确认就结束的会话不会再获得展示确认. 非法金额不能消耗后续有效回调的机会.
             if (this._revenueReceived || (IsFinished && !WasDisplayed) || !(usd >= 0 && usd <= double.MaxValue))
@@ -93,7 +105,7 @@ namespace LSFramework.Ads.Flow.Show
 
             // 先去重再交给原机会, 由它保留回调时间并等待展示确认.
             this._revenueReceived = true;
-            this._opportunity?.Pay(usd, network, precision);
+            this._opportunity?.Pay(usd, network, precision, receivedUtcMs);
             AdsLog.Info($"收到收益回调, format={Format}, target={this._selected}, tier={this._actual}, id={AdUnitId}, placement={Placement}, USD={usd}, eCPM={usd * 1000}, network={network}, precision={precision}.");
         }
 
