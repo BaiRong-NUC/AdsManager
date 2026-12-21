@@ -4,6 +4,9 @@ using LSFramework.Ads.Decision.Configuration;
 using LSFramework.Ads.Decision.Data;
 using LSFramework.Ads.Decision.Model;
 using LSFramework.Ads.Flow;
+using LSFramework.Ads.Lifecycle;
+using LSFramework.Ads.Platform.Attribution;
+using LSFramework.Ads.Platform.Firebase;
 using LSFramework.Ads.Tracking;
 using LSFramework.Ads.Utils.Logging;
 
@@ -22,6 +25,10 @@ namespace LSFramework.Ads
         public AdProbeConfig RewardedProbe { get; } = new AdProbeConfig(); // 激励独立的上探开关和地区底价确认.
         public AdProbeConfig InterstitialProbe { get; } = new AdProbeConfig(); // 插屏独立的上探开关和地区底价确认.
         public AdTrackingOptions Tracking { get; } = new AdTrackingOptions(); // 初始化时绑定的采集选项.
+        public FirebaseConfig Firebase { get; set; } = new FirebaseConfig(); // SDK 托管的 Firebase App、Analytics、Remote Config 与 Crashlytics 配置.
+        public AttributionConfig Attribution { get; set; } = new AttributionConfig(); // SDK 托管的归因初始化、属性映射与业务回调.
+        public TimeSpan MaxInitializationTimeout { get; set; } = TimeSpan.FromSeconds(15); // 等待 MAX 初始化回调的最长时间, 小于等于零时关闭超时.
+        public Action<AdSdkState> OnStateChanged { get; set; } // 初始化与平台就绪状态变化时由 SDK 回调的可选宿主入口.
 
         /// <summary>分别配置激励和插屏, 省略单元或传入空数组时停用对应格式.</summary>
         /// <param name="rewardedIds">激励单元数组, 下标 0 为基准.</param>

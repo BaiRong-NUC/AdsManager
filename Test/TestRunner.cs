@@ -3,6 +3,7 @@ using LSFramework.Ads.Tests.AI.Test.Decision;
 using LSFramework.Ads.Tests.AI.Test.Flow;
 using LSFramework.Ads.Tests.AI.Test.Unity;
 using LSFramework.Ads.Tests.AI.Test.Inventory;
+using LSFramework.Ads.Tests.AI.Test.Lifecycle;
 using LSFramework.Ads.Tests.AI.Test.Preload;
 using LSFramework.Ads.Tests.AI.Test.Scheduling;
 using LSFramework.Ads.Tests.AI.Test.Tracking;
@@ -28,6 +29,26 @@ namespace LSFramework.Ads.Tests
             Run("模拟计时", SchedulerTest.AdvanceManualClock);
             Run("宿主调度", SchedulerTest.DispatchOnHost);
             Run("调度退出", SchedulerTest.StopPendingTasks);
+
+            // 先核对 SDK 统一初始化顺序和平台失败隔离, 后续业务用例复用同一生命周期.
+            Run("初始化帧序", InitializationTest.FixedFrameOrder);
+            Run("Firebase 失败隔离", InitializationTest.FirebaseFailureModesDoNotBlockSchedule);
+            Run("Firebase 超时与迟到成功", InitializationTest.FirebaseTimeoutAndLateSuccess);
+            Run("Remote Config 成功与冻结配置", InitializationTest.RemoteConfigAppliesFrozenConfiguration);
+            Run("Remote Config 失败回退", InitializationTest.RemoteConfigFetchFailureFallsBackOnce);
+            Run("Remote Config 超时回退", InitializationTest.RemoteConfigTimeoutFallsBackOnce);
+            Run("Remote Config 注册与读取失败隔离", InitializationTest.RemoteConfigFailureIsolation);
+            Run("Remote Config 分阶段超时", InitializationTest.RemoteConfigTimeoutAtEachStage);
+            Run("首次版本与用户属性", InitializationTest.FirstVersionPersistsAcrossRuns);
+            Run("Adjust 失败隔离", InitializationTest.AttributionFailureModesDoNotBlockMax);
+            Run("Adjust 属性映射与去重", InitializationTest.AttributionSyncsPropertiesAndDeduplicates);
+            Run("Adjust 未就绪事件门禁", InitializationTest.AttributionEventWaitsForFirebaseAndDoesNotReplay);
+            Run("MAX 复用配置", InitializationTest.MaxReuseUsesExistingConfiguration);
+            Run("MAX 初始化超时与迟到成功", InitializationTest.MaxInitializationTimeoutAndLateSuccess);
+            Run("MAX 失败回调与后续成功", InitializationTest.MaxFailedCallbackAllowsLaterSuccess);
+            Run("初始化状态回调异常", InitializationTest.StateCallbackFailureDoesNotBlock);
+            Run("初始化释放隔离", InitializationTest.DisposeStopsReentrantAndLateCallbacks);
+            Run("公开入口初始化与幂等", InitializationTest.PublicInitExposesStateAndIsIdempotent);
 
             // 先核对 SDK 内的真实模型资源, 再执行推理和广告流程测试.
             Run("内置模型身份与结构", EcpmModelReaderTest.Bundled);

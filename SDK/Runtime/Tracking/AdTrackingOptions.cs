@@ -129,17 +129,13 @@ namespace LSFramework.Ads.Tracking
                 }
             }
 
-#if UNITY_5_3_OR_NEWER
-            // 游戏主动埋点和默认广告出口共用一个实例, 每次发送重新检查授权.
-            FirebaseReporter.Shared = new UnityFirebaseReporter(() => CanSend?.Invoke() == true);
-#endif
             // 自定义出口替换自动广告上报, 不影响游戏主动调用公共入口.
             if (Sink != null)
                 sinks.Add(Sink);
 #if UNITY_5_3_OR_NEWER
             else
             {
-                // 初始化时一次性绑定所有广告点位, 首轮决策和后续回调共用授权入口.
+                // 初始化时一次性绑定所有广告点位, 发送时由 FirebaseReporter 动态读取 SDK 与 Firebase 就绪状态.
                 sinks.Add(new FirebaseEventSink(FirebaseReporter.LogEvent));
             }
 #endif
