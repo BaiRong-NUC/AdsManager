@@ -31,7 +31,12 @@ flowchart TD
     Runtime -.状态变化.-> State[AdSdkState]
     State -.OnStateChanged.-> Game[Ant 游戏配置与页面]
     Runtime -->|MAX 首次就绪后第 5 帧| Banner[BannerFlow · 创建隐藏视图]
-    Runtime -->|同一帧开放全屏流程| Full[AdFlow · 首轮预加载]
+    Runtime -->|同一帧开放全屏流程| Full[AdFlow · 首轮选档与预加载]
+    Full -->|各格式正式选档，经 AdTracker 分发| Sink[FirebaseEventSink · 默认出口]
+    Runtime -.首次 FirebaseReady 或退出.-> Sink
+    Sink -->|首轮已获授权且依赖待就绪| Pending[按格式暂存一组已编码的摘要和快照]
+    Pending -->|就绪时复查授权后尝试一次| Report[UnityFirebaseReporter]
+    Sink -->|已就绪时直接投递| Report
     Game -->|显隐意图| Banner
     Banner -.可见性与布局高度.-> Game
     Game -->|展示请求与对局快照| Full
@@ -160,7 +165,8 @@ sequenceDiagram
     participant D as Decision
     participant I as Inventory
     participant P as 广告平台
-    F->>D: 首轮选档
+    Note over F,D: 托管入口在 MAX 就绪后第 5 帧开始首次备货
+    F->>D: 首轮选档，按需读取国家和同格式历史
     D-->>F: 预测价与 P95，冻结后备 P85
     F->>I: 先保基准，再备目标
     I->>P: 加载 Base L1 和 P95 L2

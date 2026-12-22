@@ -1,6 +1,6 @@
 # Ant 接入新广告 SDK 第二阶段方案（13.9.9–13.9.13）
 
-**2026-12-21，13.9.9 已通过两端 Unity 导入和离线回归。** Ant 的 `feature/ant-ads-sdk-test` 只使用 AdsManager。`LoadingScene` 里的旧启动对象、旧全屏和 Banner 管理器、直连平台的服务、开发期切换开关已经删除。启动、展示、回调和收入均有一个实际入口。对局台账、逐页验收和线上对账的进度见[任务表](插屏主动上探V1任务表.md#139-ant-接入与首测准备)。
+**2026-12-22，13.9.9 已通过两端 Unity 导入、离线回归和 Android 隔离包首轮决策对账。** Ant 的 `feature/ant-ads-sdk-test` 只使用 AdsManager。`LoadingScene` 里的旧启动对象、旧全屏和 Banner 管理器、直连平台的服务、开发期切换开关已经删除。启动、展示、回调和收入均有一个实际入口。对局台账、逐页验收和线上对账的进度见[任务表](插屏主动上探V1任务表.md#139-ant-接入与首测准备)。
 
 [接入总图](#1-从游戏到平台) · [依赖核对](#2-依赖核对) · [模块职责](#3-模块职责) · [初始化时序](#4-1399-游戏初始化) · [页面清单](#8-13913-业务页面迁移) · [验收记录](#9-验收记录)
 
@@ -134,7 +134,10 @@ sequenceDiagram
         M-->>SDK: 国家码、地理区域、ATT 或错误
         SDK-->>Ant: OnStateChanged
         opt MAX 首次就绪后再等 5 帧
-            SDK->>A: 先创建隐藏 Banner，再启动全屏预加载
+            SDK->>A: 创建隐藏 Banner，开放全屏流程并首次选档
+            A->>Ant: 插屏推理前读取一次 ModelContext
+            Ant-->>A: 此时已发布的国家码与宿主输入
+            A-->>SDK: 正式选档的摘要和快照，随后按库存缺口备货
         end
     end
 ```
@@ -166,7 +169,7 @@ MAX Consent Flow 依据项目隐私配置处理 Google UMP 和 iOS ATT，结果�
 | --- | --- | --- |
 | 重复进入加载流程、同步完成或退出 | 重复 `Init` 复用运行时。退出时解除生命周期、平台事件、延迟任务及公共上报出口 | [初始化](../../Test/AI.Test/Lifecycle/InitializationTest.cs) |
 | 帧调度登记抛错 | 在主线程继续当前步骤一次，原任务迟到时按同一个执行标志拦截 | `FrameScheduleFailureDoesNotStall` |
-| Firebase 失败或超时 | 发布失败原因，继续 Adjust 和 MAX。迟到成功只开放此后的发送，已错过事件丢弃 | `FirebaseFailureModesDoNotBlockSchedule`、`FirebaseTimeoutAndLateSuccess` |
+| Firebase 失败或超时 | 发布失败原因，继续 Adjust、MAX 和备货。首次就绪时复查授权，尝试发送首轮已冻结的决策对 | `FirebaseFailureModesDoNotBlockSchedule`、`FirebaseTimeoutAndLateSuccess`、[首轮决策回归](../../Test/AI.Test/Tracking/StartupDecisionTest.cs) |
 | Remote Config 默认值注册、拉取、激活失败或超时 | 采用冻结默认值并通知一次 `OnApplied`。字段缺失按配置回退，真实零值单独处理 | `RemoteConfigFailureIsolation`、`RemoteConfigTimeoutAtEachStage` |
 | Adjust 配置缺失或调用抛错 | 记录 `AttributionError`，继续在累计第 10 帧启动 MAX | `AttributionFailureModesDoNotBlockMax` |
 | MAX 已启动、复用失败或初始化超时 | 先订阅再复用，已有实例避免第二次初始化。保留迟到成功入口，首次有效结果只安排一次预加载 | `RecoverInvalidExistingMax`、`MaxInitializationTimeoutAndLateSuccess` |
@@ -189,7 +192,7 @@ MAX 的原生通知没有 SDK 的展示流水号。如果两次展示的可见�
 | 游戏埋点 | `MsgLogger.LogEvent`、`SetUserProperty` | 共用 `FirebaseReporter`。业务设置、语言、头像、道具、关卡和奖励由游戏负责 |
 | 点击与关闭 | `Tracking.OnShowEvent` 提供 `ShowClicked`、`ShowClosed` | 游戏记录 `ls_ad_click` 和 `ls_ad_hidden`，沿用 `ad_unique_id=LoadId`、`ad_display_time`，点击额外记录 `index` |
 
-`FirebaseReady` 和 `AttributionReady` 分别决定各平台能否发送。默认广告出口和游戏主动调用按各自的就绪条件及 `Tracking.CanSend` 处理。尚未就绪的事件直接丢弃，SDK 本地历史与业务结束回调继续工作。`Tracking.LocalStatistics` 默认开启，`LocalFiles` 在编辑器和开发包默认开启。广告流程使用 `AdsLog` 记录可定位的错误和回退结果。
+`FirebaseReady` 和 `AttributionReady` 分别决定各平台能否发送。默认广告出口在 Firebase 迟到时为每种格式暂存已获授权的首轮 `ls_ad_decision` 和 `ls_ad_snapshot`，首次就绪时按原始决策标识复查 `Tracking.CanSend` 并投递。其他事件按发生时的条件处理。`Tracking.LocalStatistics` 默认开启，`LocalFiles` 在编辑器和开发包默认开启。广告流程使用 `AdsLog` 记录可定位的错误和回退结果。
 
 ### 5.2 收入从哪里来
 
@@ -357,7 +360,7 @@ flowchart TD
 ### 7.2 Banner 显隐
 
 - `InGameHud.ShouldShowBanner` 综合 `AbTestConfig.BannerEnabled`、`RemoveAD`、钱包 `NoAds`、主线最低关卡与每日挑战模式。AB 或国家改变、钱包变化、进入或离开页面时重新计算。购买去广告后由 `IAPService` 立即撤销显示意图。
-- `AntAdsService.SetBannerVisible` 转给 `AdsManager.ShowBanner()` 或 `HideBanner()`。游戏读 `BannerHeight` 预留 HUD 空间，读 `IsBannerShowing` 确定实际状态。
+- `AntAdsService.SetBannerVisible` 转给 `AdsManager.ShowBanner()` 或 `HideBanner()`。`BannerHeight` 表示配置的尺寸。Ant 道具栏的静态位置和进退场动画使用 `InGameHud` 预制体的底部锚点偏移，有 Banner 时为 -140，无 Banner 时为 -285。实际显隐读取 `IsBannerShowing`。
 - 默认底部居中、透明背景、宽 330、HUD 预留高 100、`MY_PLACEMENT`，显示时自动刷新。创建时由平台首载，处于隐藏状态时只保留加载结果。重复调用显隐不反复创建，隐藏时停止刷新，展示过的素材允许迟到一笔收入。[Banner 时序](../Layers/Flow.md#banner-的独立流程)
 
 ## 8. 13.9.13 业务页面迁移
@@ -409,14 +412,24 @@ flowchart TD
 
 | 检查 | 结果 | 证据入口 |
 | --- | --- | --- |
-| SDK 编译与模拟平台 | Release 零错误、零警告。165 项通过，SDK 与本次 Ant 改动行 ReSharper 无警告 | [测试入口](../../Test/TestRunner.cs) · [生命周期](../../Test/AI.Test/Lifecycle/InitializationTest.cs) |
+| SDK 编译与模拟平台 | Release 零错误、零警告。169 项通过，覆盖首次备货、延迟就绪、授权变更、退出和回调重入 | [测试入口](../../Test/TestRunner.cs) · [启动决策](../../Test/AI.Test/Tracking/StartupDecisionTest.cs) |
 | Python 与训练数据 | 6 + 15 + 9 = 30 项通过。compileall、Pyright 标准模式与 Ruff 通过 | [训练检查](../../Training/README.md) · [交付样本](../../Test/AI.Test/Training/test_evaluate.py) |
 | SDK 的 Unity 分支 | 使用实际插件按 Android、iOS、Android Editor 条件编译通过 | [真实插件编译脚本](../../Tool/AI.Scripts/Test-AdsUnity.ps1) |
 | 切换后的 Ant | `feature/ant-ads-sdk-test`，单入口迁移 `fe3f5570`。原 20 份退役脚本的 GUID 无场景或预制体引用。游戏程序集引用 `AdsManager`，厂商调用归 SDK | [编辑器验收](../../Test/AI.Test/Unity/AntAdsImportCheck.cs) |
 | Android 与 iOS 独立导入 | Unity 6000.3.30f1，两个目标各从空 Library 解析。7 个插件版本相符，5 份 Google 归档摘要一致，114 份 SDK 源文件和对应元数据齐备。模型 34,376 字节 | [隔离导入脚本](../../Tool/AI.Scripts/Test-AntAds.ps1) |
 | 聚合与 UMP | MAX 识别 18 组聚合网络，XML 含双端声明。Android EDM4U `ResolveSync` 成功，18 项 Maven 适配器、附加仓库及 UMP 4.0.0 均在模板中 | [平台边界](../Layers/Platform.md) |
-| 业务行为 | 模拟激励三态与重复通知、回调重入、每日空上下文、提示期间购买去广告、协程释放、无库存、119/120 秒边界和 Banner。Ant 独立脚本通过 17 项事件、26 项计时检查 | [游戏服务回放](../../Test/AI.Test/Unity/AntHostCheck.cs) |
+| 业务行为 | 模拟激励三态与重复通知、回调重入、每日空上下文、提示期间购买去广告、协程释放、无库存、119/120 秒边界和 Banner。Ant 独立脚本通过 18 项事件、26 项计时检查 | [游戏服务回放](../../Test/AI.Test/Unity/AntHostCheck.cs) |
 | 安装与导出 | 空白 Unity 项目从本机 Git 源码提交 `67774bb` 安装成功，锁文件与预期提交一致。ZIP 解压结构核对到 8 个包，包含 7 个依赖和 AdsManager | [Git 安装验收](../../Tool/AI.Scripts/Test-AdsGitRelease.ps1) · [离线导出](../../Tool/AI.Scripts/Export-AdsSdk.ps1) |
+
+**2026-12-22 Android 首轮对账**使用 Unity 6000.3.30f1、三星 SM-S9010 和独立包名 `com.pixel.ants.colony.sdkqa`。隔离副本移除联网权限，在平台接口处提供本地加载、展示、收入和依赖检查回调。游戏通过原有 `AdsManager.Init` 入口启动，模型、库存、JSONL 和七点位编码使用实际 SDK。下表中的接收数来自本地接收器。
+
+| 依赖就绪时机 | JSONL 正式决策 | `ls_ad_decision` / `ls_ad_snapshot` | 本地请求 / 接收的 `ls_ad_request` |
+| --- | ---: | ---: | ---: |
+| 修复前，首次回放 | 5 | 3 / 3 | 7 / 7 |
+| 修复后，立即成功 | 5 | 5 / 5 | 7 / 7 |
+| 修复后，延迟 3.5 秒 | 5 | 5 / 5 | 7 / 4 |
+
+两次修复后回放都按完整 `decision_id` 核对摘要、快照和原 `decision_time_ms`。插屏首轮读取模拟 MAX 发布的 `US`。激励只配 Base，跳过推理，地区为 `UNKNOWN`。迟到场景有 3 次发单发生在 Firebase 就绪前，依照即时投递规则只写入本地记录。两轮各通过 14 项检查，覆盖双格式首载、Banner、插屏冷却、激励互斥、重复奖励、提前关闭、展示失败及后续补货。
 
 ### 9.3 复查方法与实际限制
 
@@ -427,7 +440,7 @@ flowchart TD
 ./Tools/Validate-LevelPlayTimer.ps1
 ```
 
-- 自动测试使用编辑器批处理、模拟平台和本地接收器。上述结果只覆盖代码、依赖和离线回放。原生 Android 包、Xcode 构建、真机广告、远程数据及发布仍需对应阶段验收。
+- 本次 Android 隔离包验证游戏入口、SDK 组件与本地事件映射。真实 MAX 填充、Firebase 与 BigQuery 远程对账、Xcode 原生构建及发布仍待对应阶段验收。
 - iOS Bundle ID 仍使用 Unity 模板值，工程缺少 `GoogleService-Info.plist`，MAX 的 iOS AdMob App ID 为空。验收只输出这三项的存在状态。
 - 原工程的 `FeedbackView.cs.meta` 与 `HomeLevelNode.cs.meta` 分别与 Unity 包资源存在 GUID 冲突，Unity 在验证副本内自动重分配。原工程的 UI 资源由原维护流程处理。游戏程序集条件编译两端各有 27 条既有警告，广告改动行未命中。
 - 本地测试时使用当前源码根包。`v1.0.0` 是早期包快照。测试分支切换与远端发布分开记录。[变更记录](../../SDK/CHANGELOG.md)

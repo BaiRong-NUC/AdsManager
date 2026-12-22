@@ -4,7 +4,7 @@ Unity 广告管理器。游戏提供单元、策略和对局信息，SDK 负责 
 
 [上报点位与本地数据](Docs/Analyzes/广告埋点对接.md) · [文档导航与代码分层](Docs/Analyzes/广告SDK代码分层.md) · [Unity 接入](SDK/README.md#初始化与展示) · [训练与推理特征](Docs/Analyzes/PixelAntsColony-数据维度对齐.md) · [上探任务表](Docs/Analyzes/插屏主动上探V1任务表.md)
 
-**Ant 联调从[接入总图与验收表](Docs/Analyzes/Ant接入新广告SDK第二阶段方案.md)开始。** `feature/ant-ads-sdk-test` 使用本地根包，启动、4 处插屏、9 处激励和 Banner 均由 AdsManager 接管。13.9.9 的验证范围是 Unity 导入、初始化和离线回放。
+**Ant 联调从[接入总图与验收表](Docs/Analyzes/Ant接入新广告SDK第二阶段方案.md)开始。** `feature/ant-ads-sdk-test` 使用本地根包，启动、4 处插屏、9 处激励和 Banner 均由 AdsManager 接管。13.9.9 已验证 Unity 导入、初始化、离线回放和 Android 隔离包的首轮决策配对。
 
 ## 现在能做什么
 

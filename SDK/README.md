@@ -157,14 +157,14 @@ AdsManager.TryShowInterstitial("GameWin");
 
 ### SDK 托管初始化
 
-初始化由 `AdSdkRuntime` 按帧推进。Firebase 依赖检查失败或超时、Adjust 失败、MAX 失败或超时都不阻塞已排定的后续步骤；迟到成功只更新状态并允许之后的事件，不补发此前事件，也不重复初始化其他平台。
+初始化由 `AdSdkRuntime` 按帧推进。Firebase 依赖检查和 Adjust 启动结果独立于 MAX 备货。Firebase 迟到成功时，默认广告出口尝试交付本次运行中已授权的[首轮决策与快照](#数据出口)。其他平台沿用原来的初始化进度。
 
 | 时机 | SDK 执行内容 | 状态与失败处理 |
 | --- | --- | --- |
 | 第 0 帧 | 调用一次 `FirebaseApp.CheckAndFixDependenciesAsync()`，不等待结果 | 返回 `Available` 后依次配置 Crashlytics 致命异常开关、首次版本只写一次并写入用户属性，然后设置 Remote Config 默认值、拉取、激活、映射字段属性并调用一次 `OnApplied` |
 | 第 +5 帧 | 调用一次 `Adjust.InitSdk` 并注册归因回调 | 初始化调用成功即 `AttributionReady=true`；`AppToken` 缺失或调用抛错时记录 `AttributionError`，MAX 仍按 +10 帧启动 |
 | 第 +10 帧 | 先订阅 `OnSdkInitializedEvent`；MAX 已初始化则读取 `GetSdkConfiguration()` 复用，否则登记超时并调用一次 `InitializeSdk()` | 成功后保存 `CountryCode`、`ConsentFlowGeography` 和 iOS `AppTrackingStatus`；失败或超时记录 `MaxError`，迟到成功仍会更新状态 |
-| MAX 就绪后 +5 帧 | 按配置创建隐藏的 Banner，开放活动流程并为已启用的全屏格式预加载 | 展示预览与请求从此可用；初始化期间的全屏请求安全结束 |
+| MAX 就绪后 +5 帧 | 按配置创建隐藏的 Banner，开放活动流程并按格式首次选档和预加载 | 需要推理时读取一次宿主，此时可读取 MAX 发布的国家码。异步预测期间 Base 可以先加载 |
 
 超时和次数均由配置驱动。`FirebaseConfig.DependencyTimeout` 默认 15 秒，`RemoteConfigConfig.FetchTimeout` 默认 10 秒，`AdsConfig.MaxInitializationTimeout` 默认 15 秒，小于等于零关闭对应超时。
 
@@ -270,7 +270,7 @@ AdsManager.Init(config);
 | 最新展示待结算、资源损坏或推理失败 | 使用本轮冻结的最近一笔同格式已结算价格 | 省略，参考价见 `ls_ad_decision.reference_ecpm` |
 | 内置模型首次启动无价格、统计关闭或没有有效分界 | 仅 Base | 省略 |
 
-重启恢复历史后可以直接预测。初始化、正常关闭和上探结束后的常规恢复分别开启新一轮。每轮最多预测一次，预测价 P 查出的常规档 N 在本轮固定，重试和退档沿用同一个决策。迟到收益只供后续读取。[上探规则](../Docs/Analyzes/AppLovin-MAX-广告变现策略总结.md#美国插屏主动上探)
+重启时先恢复历史，MAX 就绪后的首次备货、正常关闭和上探结束后的常规恢复分别开启新一轮。每轮最多预测一次，预测价 P 查出的常规档 N 在本轮固定，重试和退档沿用同一个决策。迟到收益只供后续读取。[上探规则](../Docs/Analyzes/AppLovin-MAX-广告变现策略总结.md#美国插屏主动上探)
 
 ### 更新内置模型
 
@@ -364,7 +364,9 @@ if (AdsManager.TryShowInterstitial(placement))
 
 `TryShowInterstitial` 和 `TryShowRewarded` 返回 `false` 的原因包括无库存、全屏忙、格式停用、启动中或平台调用抛错。分析无库存时取 `ls_ad_opportunity` 的 `rejected` 且 `reject_reason=NoInventory`，确认展示时取 `displayed`。
 
-公共入口由 `AdsManager` 绑定到 `UnityFirebaseReporter`，每次发送前检查 `FirebaseReady` 与 `Tracking.CanSend`。未就绪或退出后丢弃，后续不补发。`Tracking.Sink` 替换七点位及补充收入的默认广告出口，游戏主动调用 `FirebaseReporter.LogEvent` 和 `SetUserProperty` 仍使用公共入口。
+公共入口由 `AdsManager` 绑定到 `UnityFirebaseReporter`，每次发送前检查 `FirebaseReady` 与 `Tracking.CanSend`。自定义 `Tracking.Sink` 接管七点位及补充收入，游戏主动调用 `FirebaseReporter.LogEvent` 和 `SetUserProperty` 仍使用公共入口。
+
+**首轮决策与快照**由默认广告出口按格式处理。Firebase 已就绪时即时投递。若首次正式选档时依赖检查仍未成功且 `Tracking.CanSend` 允许，SDK 在内存中暂存该格式的一组 `ls_ad_decision` 与 `ls_ad_snapshot`，插屏和激励合计最多两组。首次就绪时逐条复查授权，沿用原 `decision_id`、`decision_time_ms` 和快照参数尝试一次。授权被拒或进程退出时丢弃对应记录。其他轮次、请求、加载、展示、收益和游戏事件按发生时的条件即时处理。[启动回归](../Test/AI.Test/Tracking/StartupDecisionTest.cs)
 
 `ModelContext.Country` 可传二字码、三字码、英文名或简体中文名。模型与 `decision_country` 共用规范化地区代码，例如 `United States`、`USA` 和 `美国` 都转为 `US`。跳过推理或未知时填 `UNKNOWN`。策略与配置版本可通过 `Tracking.PolicyVersion`、`Tracking.ConfigVersion` 传入。
 

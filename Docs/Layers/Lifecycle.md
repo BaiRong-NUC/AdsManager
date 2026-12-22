@@ -29,22 +29,28 @@ sequenceDiagram
     participant M as MaxSdkLifecycle
     participant B as BannerFlow
     participant P as AdFlow
+    participant T as FirebaseEventSink
     A->>E: Gate 开放，提交 AdsConfig
     E->>R: 注入适配器、调度器与接收器
     R->>F: 第 0 帧发起依赖检查
     E-->>A: Init 是否受理
     par Firebase 独立返回
         F-->>R: FirebaseReady、RemoteConfigApplied 或错误
+        opt 首次 FirebaseReady
+            R-->>T: 发布状态后通知默认出口检查待发决策
+        end
     and 按帧推进
         R->>J: 第 5 帧启动 Adjust
         J-->>R: 启动结果
         R->>M: 第 10 帧初始化或复用 MAX
         M-->>R: 有效配置或失败原因
-    end
-    R-->>A: 状态变化时通知 OnStateChanged
-    opt MAX 首次就绪后再等 5 帧
-        R->>B: 有效 Banner 配置时创建隐藏视图
-        R->>P: 开放 ActiveFlow 并触发首轮预加载
+        R-->>A: 发布 MAX 状态和国家码
+        opt MAX 首次就绪后再等 5 帧
+            R->>B: 有效 Banner 配置时创建隐藏视图
+            R->>P: 开放 ActiveFlow，按格式启动首轮选档和预加载
+            P-->>T: 正式选档后交付摘要和快照
+            Note over P,T: Firebase 尚未就绪时，已授权的首轮参数留在内存，备货继续
+        end
     end
 ```
 
@@ -52,7 +58,7 @@ sequenceDiagram
 2. **+0 帧 Firebase**：先登记依赖检查超时（默认 15 秒，可由 `FirebaseConfig.DependencyTimeout` 关闭），再调用一次 `CheckAndFixDependenciesAsync()`。依赖可用的同一调用栈内完成 Crashlytics 开关、首次版本只写一次和初始用户属性，然后异步设置 Remote Config 默认值、拉取并激活。`FirebaseReady` 只表示 Firebase App 可用，`RemoteConfigApplied` 独立发布；Remote Config 有独立超时（默认 10 秒）。
 3. **+5 帧 Adjust**：`AttributionBootstrap` 调用一次 `IAttributionPlatform.Initialize` 并注册归因回调。`AppToken` 为空或调用抛错时记录 `AttributionError` 且 `AttributionReady=false`；初始化调用成功即 `AttributionReady=true`。归因回调只处理本进程第一次非空结果，同步用户属性、发送一次 `ls_adjust_callback` 并通知 `OnAttribution`。
 4. **累计 +10 帧 MAX**：`MaxSdkLifecycle` 先订阅 `OnSdkInitializedEvent`。若 `MaxSdk.IsInitialized()` 为真，则读取 `GetSdkConfiguration()` 并复用配置，不重复初始化；否则登记初始化超时（默认 15 秒）并调用一次 `InitializeSdk()`。成功后保存规范化国家码、Consent Flow 地理区域和 iOS ATT 状态。
-5. **MAX 就绪后第 5 帧**，`AdSdkRuntime` 先让有效的 `BannerFlow` 创建隐藏视图并自动首载，再开放 `ActiveFlow`，对已启用的格式调用 `AdFlow.PreloadOnSdkReady()`。Banner 配置或创建失败只影响该视图。
+5. **MAX 就绪后第 5 帧**，`AdSdkRuntime` 先让有效的 `BannerFlow` 创建隐藏视图并自动首载，再开放 `ActiveFlow`。`AdFlow.PreloadOnSdkReady()` 触发各启用格式首次选档和备货。Ant 的插屏预测在此时从 `AdsManager.State.CountryCode` 取值。仅配 Base 的激励跳过模型，决策地区沿用 `UNKNOWN`。
 
 帧推进由 [IFrameScheduler](Utils.md#帧调度) 负责。Unity 使用 `UnityFrameScheduler`，离线入口使用 `ImmediateFrameScheduler`。上图表示正常异步时序。复用已有状态或模拟平台同步完成时，状态通知可以早于 `Init` 返回。
 
@@ -75,7 +81,7 @@ sequenceDiagram
 
 | 场景 | 行为 |
 | --- | --- |
-| Firebase 依赖失败、发起抛错或超时 | 写入 `FirebaseError` 并发布状态；Adjust 仍按 +5 帧、MAX 仍按 +10 帧启动；默认远程事件丢弃且不补发 |
+| Firebase 依赖失败、发起抛错或超时 | 写入 `FirebaseError` 并发布状态。Adjust、MAX 和预加载继续按帧启动。默认出口保留各格式已授权的首轮决策对，超时后迟到成功时尝试发送，退出时释放 |
 | Firebase 超时后迟到成功 | 更新 `FirebaseReady=true`、清空错误并继续 Crashlytics、首次版本、用户属性和 Remote Config；不重放此前事件 |
 | Remote Config 默认值、拉取或激活失败，或等待超时 | 使用冻结的默认值构造 `RemoteConfigSnapshot` 并调用一次 `OnApplied`；记录 `RemoteConfigError`；不阻塞广告与 Firebase 事件 |
 | Adjust 配置缺失或初始化抛错 | 写入 `AttributionError`，MAX 仍按累计第 10 帧启动 |
@@ -88,6 +94,6 @@ sequenceDiagram
 
 ## 采集与依赖边界
 
-- 游戏业务事件和默认广告出口共用 `UnityFirebaseReporter`，发送前读取 `FirebaseReady` 和 `Tracking.CanSend`。Adjust 收入按 `AttributionReady` 及宿主条件判断。各端独立就绪，未就绪时的事件直接丢弃。
+- 游戏业务事件和默认广告出口共用 `UnityFirebaseReporter`，每次发送前复查 `FirebaseReady` 和 `Tracking.CanSend`。首次就绪时由 `AdSdkRuntime` 通知默认出口取出暂存的[首轮决策](Tracking.md)。其他事件沿用即时投递规则。Adjust 收入按 `AttributionReady` 及宿主条件判断。[启动回归](../../Test/AI.Test/Tracking/StartupDecisionTest.cs)
 - `AdTrackingFactory` 在一次启动内选择唯一广告出口。自定义 `Tracking.Sink` 替换七点位和补充收入，游戏调用 `FirebaseReporter` 的业务事件继续经过公共出口。
 - 首次版本、通关归因去重键和收入余额共用 [Storage/KeyValue](Storage.md)。订阅清理、帧任务取消、旧回调隔离由运行时统一收尾。[初始化回归](../../Test/AI.Test/Lifecycle/InitializationTest.cs)

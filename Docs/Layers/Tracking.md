@@ -39,8 +39,12 @@ flowchart TD
     Contracts --> Select{配置 Tracking.Sink？}
     Select -->|是| Custom[自定义接收器]
     Select -->|否| Firebase["FirebaseEventSink<br/>统一映射七个广告点位"]
-    Firebase --> Choice["ls_ad_decision"]
-    Firebase -->|FirebaseSnapshotEncoder| Snapshot["ls_ad_snapshot"]
+    Firebase -->|决策摘要和紧凑快照| Ready{Firebase 已就绪？}
+    Ready -->|是| Pair[复查每条事件的授权]
+    Ready -->|否，首轮已授权| Pending[每格式暂存一组参数]
+    Pending -->|本次运行首次就绪| Pair
+    Pair -->|同一 decision_id| Choice["ls_ad_decision"]
+    Pair -->|同一 decision_id| Snapshot["ls_ad_snapshot"]
     Firebase --> Opportunity["ls_ad_opportunity"]
     Firebase --> Request["ls_ad_request"]
     Firebase --> Load["ls_ad_load"]
@@ -75,7 +79,9 @@ flowchart TD
 
 `new FirebaseEventSink(log)` 将七个点位交给同一个发送方法。主文件处理[请求、加载、失败和收益](../../SDK/Runtime/Tracking/Firebase/FirebaseEventSink.cs)，同一类的[策略文件](../../SDK/Runtime/Tracking/Firebase/FirebaseEventSink.Strategy.cs)处理决策、快照和展示机会。快照与渠道响应分别由[快照编码器](../../SDK/Runtime/Tracking/Firebase/FirebaseSnapshotEncoder.cs)和[响应编码器](../../SDK/Runtime/Tracking/Firebase/NetworkResponseEncoder.cs)生成。每条事件独立处理发送异常。
 
-[UnityFirebaseReporter](../../SDK/Runtime/Tracking/Firebase/UnityFirebaseReporter.cs) 在每次发送前检查 `FirebaseReady` 与 `Tracking.CanSend`。未就绪、条件拒绝或退出后丢弃当次事件。公共入口 `FirebaseReporter` 和默认广告出口使用同一个接收器。原生调用只经 [IFirebaseAnalytics](../../SDK/Runtime/Platform/Contracts/IFirebaseAnalytics.cs) 进入 [FirebasePlatform](../../SDK/Runtime/Platform/Firebase/FirebasePlatform.cs)。`null` 参数值省略，布尔值转 1/0，整数转 `long`，浮点转 `double`。公共入口遇到参数超过 25 个、名称超长、字符串超过 100 字符、类型不支持或数值非有限时跳过整条事件并告警。
+**首轮暂存**只由托管运行时对默认 `FirebaseEventSink` 启用。Firebase 依赖检查尚未成功时，各格式首次正式选档先检查 `Tracking.CanSend`。允许时保存已经编码的摘要和快照，拒绝时该格式的首轮位置也随之关闭。每次运行最多保存插屏、激励各一组标量参数。首次就绪后先取出并清空待发集合，再通过公共发送入口逐条尝试。退出时释放待发数据。后续决策及其他事件沿用即时发送规则。[启动回归](../../Test/AI.Test/Tracking/StartupDecisionTest.cs)
+
+[UnityFirebaseReporter](../../SDK/Runtime/Tracking/Firebase/UnityFirebaseReporter.cs) 在每次发送前检查 `FirebaseReady` 与 `Tracking.CanSend`。公共入口 `FirebaseReporter` 和默认广告出口使用同一个接收器。原生调用只经 [IFirebaseAnalytics](../../SDK/Runtime/Platform/Contracts/IFirebaseAnalytics.cs) 进入 [FirebasePlatform](../../SDK/Runtime/Platform/Firebase/FirebasePlatform.cs)。`null` 参数值省略，布尔值转 1/0，整数转 `long`，浮点转 `double`。公共入口遇到参数超过 25 个、名称超长、字符串超过 100 字符、类型不支持或数值非有限时跳过整条事件并告警。
 
 ## 全屏与 Banner 收入
 
