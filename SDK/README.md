@@ -391,6 +391,6 @@ if (AdsManager.TryShowInterstitial(placement))
 
 `Tracking.LocalFiles` 在编辑器和开发包默认开启，正式包默认关闭。开启后，`Application.persistentDataPath/AdsTracking/` 每次启动首次写入新建 JSONL v1 分卷。`DecisionSelected` 的 `PredictionInput` 和 `Adopted` 分别供核对预测前与采用时状态。完整候选中的 `FloorUsd` 由游戏按需提供。调试文件留在设备，关闭后快照仍自动上报。
 
-本地明细开启时，默认出口在 Firebase 广告事件调用成功返回后，另以 `Firebase event=...` 记录事件名、可用格式和匿名关联键，供 [AdsMonitor](../Tool/AdsMonitor/README.md) 逐笔核对。自定义 `Tracking.Sink` 由接收方提供自己的调用日志。普通游戏事件、业务参数、请求响应和预测输入均排除在此日志之外。
+本地明细开启时，默认出口在 Firebase 广告事件调用成功返回后，另以 `Firebase event=...` 记录事件名、可用格式和匿名关联键，供 [AdsMonitor](../Docs/Tools/AdsMonitor.md) 逐笔核对。自定义 `Tracking.Sink` 由接收方提供自己的调用日志。普通游戏事件、业务参数、请求响应和预测输入均排除在此日志之外。
 
 [构建脚本](../Tool/AdsMonitor/build-release.ps1) 的 `-LocalFiles` 为本次 Player 编译传入 `ADS_MANAGER_LOCAL_FILES`，让独立的 `_Monitor_` 观测包默认开启明细。宿主显式设置 `Tracking.LocalFiles` 时以宿主为准。测试流量标记继续根据 `Tracking.IsTest`、编辑器与开发包状态判断。

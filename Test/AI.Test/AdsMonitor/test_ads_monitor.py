@@ -13,10 +13,11 @@ from tempfile import TemporaryDirectory
 from typing import Any
 from unittest.mock import Mock, patch
 
-# 模拟从工具目录直接运行 monitor.py 的导入顺序, 测试结束后其他模块沿用原搜索路径.
+# 按 start.ps1 执行 Scripts/monitor.py 时的路径导入, 测试结束后其他模块沿用原搜索路径.
 ROOT = Path(__file__).resolve().parents[3]
 TOOL = ROOT / "Tool" / "AdsMonitor"
-sys.path.insert(0, str(TOOL))
+SCRIPTS = TOOL / "Scripts"
+sys.path.insert(0, str(SCRIPTS))
 try:
     monitor = import_module("monitor")
     sessions = import_module("sessions")
@@ -538,9 +539,21 @@ class LocalServiceTests(unittest.TestCase):
     """用真实回环地址覆盖导入、导出和本机请求边界, 不接触外部服务."""
 
     def test_project_entry_and_archive_paths(self) -> None:
-        """常用工具由 Tool 直接启动, 历史仍位于项目独立的 Log 目录."""
+        """从工具根目录运行 PowerShell 入口, 模块、静态资源及默认归档分别按各自目录定位."""
+        # 入口从 Scripts 导入所有同级模块, 不依赖调用者当前的工作目录.
+        for module in (monitor, sessions, device, events, analysis):
+            module_file = module.__file__
+            if module_file is None:
+                self.fail(f"{module.__name__} 缺少实际脚本路径.")
+            self.assertEqual(SCRIPTS, Path(module_file).resolve().parent)
+        self.assertIn("Scripts/monitor.py", (TOOL / "start.ps1").read_text(encoding="utf-8-sig"))
+        self.assertFalse([item.name for item in TOOL.iterdir() if item.is_file() and item.suffix != ".ps1"])
+
+        # Web 仍从工具根目录查找, 归档写回项目的 Log/AdsMonitor.
         self.assertEqual(TOOL, sessions.DIRECTORY)
         self.assertEqual(ROOT / "Log" / "AdsMonitor", sessions.ARCHIVE)
+        for filename, _ in monitor.STATIC.values():
+            self.assertTrue((sessions.DIRECTORY / "Web" / filename).is_file(), filename)
         # 三个常用入口由 Windows PowerShell 5.1 直接读取, UTF-8 BOM 保证中文路径与消息正确.
         for name in ("start.ps1", "build-release.ps1", "install-aab.ps1", "Android/Common.ps1"):
             self.assertTrue((TOOL / name).read_bytes().startswith(b"\xef\xbb\xbf"), name)

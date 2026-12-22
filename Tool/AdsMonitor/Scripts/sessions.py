@@ -26,7 +26,8 @@ from events import (
     text,
 )
 
-DIRECTORY = Path(__file__).resolve().parent
+# Python 模块集中在 Scripts, Web 和 PowerShell 入口仍以 AdsMonitor 目录为基准.
+DIRECTORY = Path(__file__).resolve().parents[1]
 PROJECT = DIRECTORY.parent.parent if DIRECTORY.parent.name == "Tool" else DIRECTORY
 ARCHIVE = PROJECT / "Log" / "AdsMonitor"
 POLL_SECONDS = 2

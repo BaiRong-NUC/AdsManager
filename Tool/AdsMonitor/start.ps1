@@ -9,7 +9,7 @@
 .PARAMETER Archive
 可选归档目录. 相对路径按脚本目录解析, 兼容原入口的 --archive.
 .PARAMETER Options
-原入口的双连字符参数, 直接交给 monitor.py 解析.
+原入口的双连字符参数, 直接交给 Scripts/monitor.py 解析.
 .OUTPUTS
 观测台地址、归档位置以及服务退出状态.
 .EXAMPLE
@@ -49,7 +49,7 @@ foreach ($candidate in $candidates) {
 if (!$interpreter) { throw '请安装 Python 3.10 或更高版本, 或配置仓库 TMP/EcpmEnv 虚拟环境.' }
 
 # 以绝对路径调用, 可从资源管理器或任意工作目录启动. 参数只影响本次进程.
-$arguments = $prefix + @('-X', 'utf8', '-B', (Join-Path $PSScriptRoot 'monitor.py'), '--port', [string]$Port)
+$arguments = $prefix + @('-X', 'utf8', '-B', (Join-Path $PSScriptRoot 'Scripts/monitor.py'), '--port', [string]$Port)
 if ($NoBrowser) { $arguments += '--no-browser' }
 if ($Archive) {
     if (![IO.Path]::IsPathRooted($Archive)) { $Archive = Join-Path $PSScriptRoot $Archive }

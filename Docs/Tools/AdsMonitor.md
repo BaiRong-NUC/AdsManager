@@ -1,13 +1,13 @@
 # AdsManager SDK 观测台
 
-在 `Tool/AdsMonitor/` 打开 PowerShell，按需运行下面的命令。Windows PowerShell 5.1 和 PowerShell 7 均可使用。也可以右键选择「使用 PowerShell 运行」执行默认操作。
+在 [Tool/AdsMonitor](../../Tool/AdsMonitor/) 打开 PowerShell，按需运行下面的命令。Windows PowerShell 5.1 和 PowerShell 7 均可使用。也可以右键选择「使用 PowerShell 运行」执行默认操作。根目录只放 PowerShell 入口，Python 服务位于 [Scripts](../../Tool/AdsMonitor/Scripts/)，网页资源位于 [Web](../../Tool/AdsMonitor/Web/)，Android 构建辅助代码位于 [Android](../../Tool/AdsMonitor/Android/)。
 
 | 操作 | 当前目录中的命令 |
 | --- | --- |
-| 启动 [SDK 观测台](start.ps1) | `.\start.ps1` |
-| [构建正式签名的 Android AAB](build-release.ps1) | `.\build-release.ps1` |
+| 启动 [SDK 观测台](../../Tool/AdsMonitor/start.ps1) | `.\start.ps1` |
+| [构建正式签名的 Android AAB](../../Tool/AdsMonitor/build-release.ps1) | `.\build-release.ps1` |
 | 构建记录本地明细的 Android 观测包 | `.\build-release.ps1 -LocalFiles` |
-| [安装本工程最新的正式 AAB](install-aab.ps1) | `.\install-aab.ps1` |
+| [安装本工程最新的正式 AAB](../../Tool/AdsMonitor/install-aab.ps1) | `.\install-aab.ps1` |
 | 一次完成构建、校验和安装 | `.\build-release.ps1 -Install` |
 
 启动观测台会打开 [本机页面](http://127.0.0.1:18766/)。启动脚本优先使用项目里的 `TMP/EcpmEnv`，其次查找系统 Python 3.10 及以上版本。`-NoBrowser` 可只启动服务，`-Archive` 可指定其他归档目录。
@@ -64,7 +64,7 @@
 - 「运行概览」对照各格式的发单、成功、展示和结算数量。加载成功率只使用有明确结果的请求。全屏实收只累计有对应确认展示且收益 ID 唯一的有效 `RevenuePaid`。eCPM 使用已结算展示作分母，包含真实零价。待结算、缺少原展示、重复以及未归属收益单独提示。
 - 「选档决策」的详情显示当时的预测输入和候选库存。只有实际采集到的字段才有值。档位 1 显示为 Base，其他档位沿用接入游戏的编号。当前选择看 `DecisionId`，实际库存来源看 `LoadDecisionId`。
 - 「加载记录」按完整 `LoadId` 关联结果和渠道响应。「展示与收益」按 `ShowId` 查看拦截、展示、奖励和迟到收益。点击记录可查看错误码、原始事件与关联 ID。
-- 「埋点核对」上表按[全屏广告的七个点位](../../Docs/Analyzes/广告埋点对接.md)列出关联证据。点击点位可以回看时间、来源和关联键。「已配对」表示 ID 和次数都匹配，「次数一致」表示只有计数证据，「仅见回调」表示目前只有平台或 SDK 反馈。横杠表示该列缺少证据或不适用。
+- 「埋点核对」上表按[全屏广告的七个点位](../Analyzes/广告埋点对接.md)列出关联证据。点击点位可以回看时间、来源和关联键。「已配对」表示 ID 和次数都匹配，「次数一致」表示只有计数证据，「仅见回调」表示目前只有平台或 SDK 反馈。横杠表示该列缺少证据或不适用。
 - 「相关回调」优先使用同一格式、同一阶段的 MAX Unity 回调，缺失时使用 AdsManager 反馈。例如激励已展示有一条显示回调，该次机会还可能有请求、提交和关闭等多条 `ls_ad_opportunity` 调用。两列次数分别展示。
 - 「本地可触发」根据 AdsTracking 分卷中的事件计算。「客户端调用」读取 `[AdsManager]` 的明确 `event=...` 记录或设备已有的 `FA / Logging event (FE)`。相同调用同时出现在两端时优先使用 SDK 记录，缺少关联键时只核对次数。授权、初始化、日志轮转与自定义 `Tracking.Sink` 会影响可见范围。远程入库需在分析平台核实。
 
