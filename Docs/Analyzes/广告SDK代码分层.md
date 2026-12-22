@@ -166,6 +166,8 @@ flowchart TD
 
 游戏的单元、梯度、AB、购买和奖励策略见 [Ant 方案](Ant接入新广告SDK第二阶段方案.md)。公开 API 和调用方命名空间见 [SDK 接入](../../SDK/README.md#公开类型迁移)。
 
+Ant 的 `AntAdsService` 负责插屏间隔和页面回调，`IAPService` 同步旧标记与钱包去广告权益，页面在收到激励结果后复核发奖资格。验收脚本在独立 Unity 工程中保留 `AdsManagerBackend`、Flow、库存和事件映射，用本地平台注入加载、展示、收益和商店交付。[版位回放](Ant接入新广告SDK第二阶段方案.md#94-版位回放与-android-候选包)
+
 ## 常规轮的兜底展示
 
 `AdsConfig` 和 `AdFlowConfig` 默认开启 `LowerOnLoadFailure`。常规首档明确失败后只退相邻一档，P5 失败直接用 Base。关闭时最多同档重试一次。每轮梯度请求总数最多两笔，Base 独立退避。
