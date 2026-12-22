@@ -135,7 +135,7 @@ namespace LSFramework.Ads.Flow
         /// <param name="context">本次请求时的对局快照.</param>
         internal void RejectDuringStartup(AdFormat format, string placement, AdShowContext? context)
         {
-            // 已停用的格式沿用原有拒绝分类. 已完成首轮选档的格式保留当时的决策来源.
+            // 启动期间按当时的状态记录拒绝. 尚未选档时保留空来源, 不借用后续的决策标识.
             var preload = PreloadFor(format);
             var reason = preload == null ? AdRejectReason.FormatDisabled : AdRejectReason.SdkNotReady;
             this._preloader.Events?.Request(format, placement, preload?.Origin, preload?.OriginalTarget, context)

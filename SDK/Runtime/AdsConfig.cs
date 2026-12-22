@@ -56,6 +56,8 @@ namespace LSFramework.Ads
             return new AdFlowConfig(RewardedIds, InterstitialIds, RewardedBoundaries, InterstitialBoundaries,
                 RewardedProbe, InterstitialProbe)
             {
+                // AdsManager 先组装运行时, 到 MAX 就绪后的首载帧才允许读取国家并正式选档.
+                WaitForFirstPreload = true,
                 LowerOnLoadFailure = LowerOnLoadFailure,
                 ModelContext = ReadContext,
                 Diagnostics = Tracking

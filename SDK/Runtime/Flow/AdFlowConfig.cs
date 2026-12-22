@@ -17,6 +17,7 @@ namespace LSFramework.Ads.Flow
         internal AdUnitConfig Rewarded { get; } // 激励的单元与分界配置.
         internal AdUnitConfig Interstitial { get; } // 插屏的单元与分界配置.
         internal string LocalModelVersion { get; set; } // 初始化时从内置模型读取的版本, 宿主自定义模型留空.
+        internal bool WaitForFirstPreload { get; set; } // 托管入口等待 MAX, 直接构造流程的宿主仍可提前预测.
 
         /// <summary>至少启用一种格式时才需要启动广告 SDK.</summary>
         public bool HasEnabledFormats => Rewarded != null || Interstitial != null;

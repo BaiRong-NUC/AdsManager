@@ -27,6 +27,14 @@ namespace LSFramework.Ads.Flow.Preload
     /// <summary>协调单格式的选档时机、备货顺序和展示兜底.</summary>
     public sealed class AdPreloadFlow
     {
+        /// <summary>首轮选档由构造或首次备货触发, 同步回调重入时只允许外层继续发单.</summary>
+        private enum InitialSelection
+        {
+            Pending,
+            Selecting,
+            Started
+        }
+
         private readonly AdInventory _inventory; // 各格式共享的单元库存.
         private readonly AdDecision _decision; // 当前格式的价格预测和单元选择.
         private readonly AdInventoryMaintenance _maintenance; // 当前格式独立的维护任务.
@@ -35,6 +43,7 @@ namespace LSFramework.Ads.Flow.Preload
         private readonly IScheduler _scheduler; // 供未消费的上探轮次安排到期任务.
         private readonly AdLifecycleEvents _events; // 复用发单时钟和决策键.
         private AdProbeRound _probe; // 已选中的上探, 结束后恢复常规需求.
+        private InitialSelection _initialSelection; // 首轮预测的启动状态, 与后续轮次临时暂停发单分开.
         private bool _ready; // 宿主已允许发单.
         private bool _stopped; // 退出后停止备货.
         private string _lastOpportunityDecisionId; // 最近进入选库存阶段的决策, 同轮退档或回调重入时只标记一次.
@@ -46,7 +55,7 @@ namespace LSFramework.Ads.Flow.Preload
         internal AdDecisionOrigin Origin => this._decision.Origin; // 请求时可见的地区、版本和决策标识.
         internal bool ProbeBusy => Origin?.IsProbe == true && this._probe?.CanBind != true; // 阻止首发登记或会话结束时重入同一上探.
 
-        /// <summary>建立单格式流程, 首轮预测可以早于平台就绪.</summary>
+        /// <summary>建立单格式流程. 托管入口在首次备货时选档, 直接构造的独立流程沿用提前预测.</summary>
         /// <param name="loader">共享加载入口.</param>
         /// <param name="units">本格式单元与价格分界.</param>
         /// <param name="isReady">平台实时库存查询.</param>
@@ -70,7 +79,17 @@ namespace LSFramework.Ads.Flow.Preload
             this._maintenance = new AdInventoryMaintenance(loader, isReady, scheduler, Lower, config?.LowerOnLoadFailure ?? true);
             Func<AdDecisionSummary, string> checkStock = this._ledger == null ? null : (Func<AdDecisionSummary, string>)CheckProbeStock;
             this._decision = new AdDecision(units, model, config?.Statistics, config?.ModelContext, loader.Events, ApplyTarget, checkStock);
+            // 独立 AdFlow 的调用方可以在预加载之前读取预测. 托管入口的国家码此时尚不可用.
+            if (config?.WaitForFirstPreload != true)
+                StartInitialSelection();
+        }
+
+        /// <summary>只启动首轮预测. 同步结果仅登记需求, 异步结果返回前允许 Base 先备货.</summary>
+        private void StartInitialSelection()
+        {
+            this._initialSelection = InitialSelection.Selecting;
             this._decision.Advance();
+            this._initialSelection = InitialSelection.Started;
         }
 
         /// <summary>仅首次就绪时自动备货.</summary>
@@ -94,8 +113,17 @@ namespace LSFramework.Ads.Flow.Preload
         /// <returns>任一库存发单时为真.</returns>
         private bool Prepare(AdLoadReason reason)
         {
-            if (this._stopped)
+            // 读取宿主和投递决策均可同步重入. 首轮需求登记完成前, 嵌套请求不能抢先发单.
+            if (this._stopped || this._initialSelection == InitialSelection.Selecting)
                 return false;
+            if (this._initialSelection == InitialSelection.Pending)
+            {
+                StartInitialSelection();
+                if (this._stopped)
+                    return false;
+            }
+
+            // 同步选档通过 ApplyTarget 写入需求后, 由本次入口统一发单并返回实际发单结果.
             this._ready = true;
             this._reason = reason;
             // 异步预测尚未正式采用时, 先发出的基准也应保留本轮已读取的地区与版本.
