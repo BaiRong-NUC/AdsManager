@@ -35,6 +35,11 @@ namespace LSFramework.Ads.Tests
             Run("初始化调度异常与迟到任务", InitializationTest.FrameScheduleFailureDoesNotStall);
             Run("Firebase 失败隔离", InitializationTest.FirebaseFailureModesDoNotBlockSchedule);
             Run("Firebase 超时与迟到成功", InitializationTest.FirebaseTimeoutAndLateSuccess);
+            // 真实托管入口先等 MAX, 再验证 Firebase 早到、迟到和授权变化时的首轮决策归属.
+            Run("首轮选档等待 MAX 与国家码", StartupDecisionTest.ReadyBeforeLoad);
+            Run("Firebase 迟到与首轮快照冻结", StartupDecisionTest.LateFirebase);
+            Run("首轮决策授权与退出隔离", StartupDecisionTest.ConsentAndShutdown);
+            Run("自定义出口与异步首轮预测", StartupDecisionTest.AsyncAndCustomSink);
             Run("Remote Config 成功与冻结配置", InitializationTest.RemoteConfigAppliesFrozenConfiguration);
             Run("Remote Config 失败回退", InitializationTest.RemoteConfigFetchFailureFallsBackOnce);
             Run("Remote Config 超时回退", InitializationTest.RemoteConfigTimeoutFallsBackOnce);
