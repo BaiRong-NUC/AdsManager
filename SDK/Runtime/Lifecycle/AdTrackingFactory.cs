@@ -43,7 +43,11 @@ namespace LSFramework.Ads.Lifecycle
         {
             // 自定义接收器替换包括补充收入在内的完整广告出口, 游戏的主动事件仍可独立投递.
             var options = config.Tracking;
-            reporter = new UnityFirebaseReporter(() => state().FirebaseReady && options.CanSend?.Invoke() == true, firebase);
+            reporter = new UnityFirebaseReporter(() => state().FirebaseReady && options.CanSend?.Invoke() == true, firebase)
+            {
+                // 本地调试只记录 SDK 默认出口的成功调用, 自定义接收器自行决定如何提供证据.
+                LogAdReceipts = options.Sink == null && options.LocalFiles
+            };
             if (options.Sink != null)
                 return options.Sink;
 #if !UNITY_5_3_OR_NEWER

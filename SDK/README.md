@@ -380,7 +380,7 @@ if (AdsManager.TryShowInterstitial(placement))
 
 - 默认出口仅对可归属的实收发送 `ad_impression`，真实零值有效。全屏通过 `LoadId` 关联原库存，提前收入按原回调毫秒入账，迟到或重复回调须通过单元、版位、素材和渠道核对。存在多个可能会话时只留未归属诊断。
 - Banner 按本次已展示素材的首次有效收入发送 `ad_format=BANNER`，只含平台、单元、渠道、版位、金额和币种。自定义 `Tracking.Sink` 需要同时实现 `LSFramework.Ads.Tracking.IBannerRevenueSink` 才能接收 Banner 收益。
-- Ant 设置 `AdsConfig.Revenue = new AdRevenueConfig()`，同一笔收入可派生 `Ad_Impression_Revenue` 及 Adjust 正收入。Firebase 受理后的全屏与 Banner 收益共用 `tmp_value` 余额，达到 0.01 USD 后交付本轮全额并同时清零内存和存档。配置留空只使用标准出口。
+- Ant 设置 `AdsConfig.Revenue = new AdRevenueConfig()`，同一笔收入可派生逐笔的 `Ad_Impression_Revenue` 及 Adjust 正收入。前一补充点位调用获受理后，全屏与 Banner 正收入共用 `tmp_value` 余额，达到 0.01 USD 时用 `Total_Ads_Revenue_001` 交付本轮全额并清零内存和存档。配置留空只使用标准出口。
 - 通关通过 `FirebaseReporter.TrackAttributionEvent(name, level)` 调用，游戏在 `AttributionConfig.ResolveEventToken` 中映射事件。SDK 沿用 `adjust_event_sent_` 存档前缀，成功投递后去重，失败可以重试。
 
 ## 决策快照与本地调试
@@ -390,3 +390,5 @@ if (AdsManager.TryShowInterstitial(placement))
 在 Firebase 项目中启用 Analytics 到 BigQuery 的导出。[训练端](../Training/README.md) 通过相同 `decision_id` 关联决策和快照，恢复当时的 19 项模型输入、同格式近期展示和两段库存。[七个点位的逐项参数](../Docs/Analyzes/广告埋点对接.md)
 
 `Tracking.LocalFiles` 在编辑器和开发包默认开启，正式包默认关闭。开启后，`Application.persistentDataPath/AdsTracking/` 每次启动首次写入新建 JSONL v1 分卷。`DecisionSelected` 的 `PredictionInput` 和 `Adopted` 分别供核对预测前与采用时状态。完整候选中的 `FloorUsd` 由游戏按需提供。调试文件留在设备，关闭后快照仍自动上报。
+
+本地明细开启时，默认出口在 Firebase 广告事件调用成功返回后，另以 `Firebase event=...` 记录事件名、可用格式和匿名关联键，供 [AdsMonitor](../Tool/AdsMonitor/README.md) 逐笔核对。自定义 `Tracking.Sink` 由接收方提供自己的调用日志。普通游戏事件、业务参数、请求响应和预测输入均排除在此日志之外。

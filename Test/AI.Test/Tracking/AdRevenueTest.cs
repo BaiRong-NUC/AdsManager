@@ -1,4 +1,6 @@
+using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using LSFramework.Ads.Contracts;
 using LSFramework.Ads.Lifecycle;
@@ -82,6 +84,83 @@ namespace LSFramework.Ads.Tests.AI.Test.Tracking
             config.Tracking.Sink = new RecordingAdEventSink();
             var custom = AdTrackingFactory.CreateOutput(config, firebase, attribution, store, states.Peek, out _);
             TestAssert.That(ReferenceEquals(config.Tracking.Sink, custom), "自定义出口未替换默认收入映射.");
+        }
+
+        /// <summary>从默认出口逐笔回放七点位和两种补充收入, 客户端日志只记录实际返回的调用及安全关联键.</summary>
+        internal static void LocalAdReceipts()
+        {
+            // 使用本地平台和内存余额, 仅组装出口. 先在明细关闭时调用, 避免正式包额外打印调试记录.
+            var config = new AdsConfig { Revenue = new AdRevenueConfig() };
+            var firebase = new SimulatedFirebasePlatform();
+            var attribution = new SimulatedAttributionPlatform();
+            var store = new MemoryKeyValueStore();
+            var original = Console.Out;
+            using var capture = new StringWriter();
+            try
+            {
+                Console.SetOut(capture);
+                AdTrackingFactory.CreateOutput(config, firebase, attribution, store, () => State(true, true), out var normal);
+                normal.LogEvent("ls_ad_request");
+                TestAssert.That(firebase.Events.Count == 1 && capture.ToString().Length == 0,
+                    "关闭本地明细后仍打印调用日志或漏发事件.");
+                firebase.Events.Clear();
+
+                // 开启明细后模拟未就绪、拒绝及与广告无关的事件. 三种情况均不能产生广告调用证据.
+                config.Tracking.LocalFiles = true;
+                var states = new Queue<AdSdkState>();
+                states.Enqueue(State(false, true));
+                states.Enqueue(State(true, true));
+                var sink = AdTrackingFactory.CreateOutput(config, firebase, attribution, store, states.Peek, out var reporter);
+                reporter.LogEvent("ls_ad_load");
+                states.Dequeue();
+                config.Tracking.CanSend = () => false;
+                reporter.LogEvent("ls_ad_opportunity");
+                config.Tracking.CanSend = () => true;
+                reporter.LogEvent("game_event");
+                TestAssert.That(firebase.Events.Count == 1 && capture.ToString().Length == 0,
+                    "未受理的调用或游戏业务事件进入了广告核对日志.");
+                firebase.Events.Clear();
+
+                // 同一轮决策派生摘要和快照, 库存真实发单并加载. 展示失败额外触发失败点位.
+                var tracker = new AdTracker(sink);
+                var data = new AdEventData
+                {
+                    DecisionId = tracker.NewDecisionId(),
+                    LoadId = tracker.NewLoadId(),
+                    ShowId = tracker.NewShowId(),
+                    AdUnitId = "private-ad-unit",
+                    Placement = "private-placement"
+                };
+                tracker.Track(AdEventType.DecisionSelected, AdFormat.INTER, data);
+                tracker.Track(AdEventType.LoadRequested, AdFormat.INTER, data);
+                tracker.Track(AdEventType.LoadSucceeded, AdFormat.INTER, data);
+                tracker.Track(AdEventType.ShowFailed, AdFormat.INTER, data);
+
+                // 另一笔激励与 Banner 的实收分别不足一美分, 合计越过阈值后只打印一次累计事件.
+                var paid = Income(0.006);
+                paid.LoadId = tracker.NewLoadId();
+                paid.ShowId = tracker.NewShowId();
+                paid.RevenueId = tracker.NewRevenueId();
+                tracker.Track(AdEventType.RevenuePaid, AdFormat.REWARDED, paid);
+                ((IBannerRevenueSink)sink).TrackBannerRevenue("bn", "private-banner", "test", 0.005);
+
+                // 从真实 AdsLog 格式检查触发次数和关联键. 记录日志本身不得增加平台调用或暴露业务字段.
+                var lines = capture.ToString().Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+                TestAssert.That(firebase.Events.Count == 11 && lines.Length == firebase.Events.Count &&
+                    firebase.Events.Select((item, index) => lines[index].Contains("event=" + item.Name + ",")).All(found => found),
+                    "客户端调用与广告接收记录没有逐条对应.");
+                TestAssert.That(lines[0].Contains("decision_id=" + data.DecisionId) &&
+                    lines[1].Contains("decision_id=" + data.DecisionId) && lines[2].Contains("ad_unique_id=" + data.LoadId) &&
+                    lines[5].Contains("event_id=" + tracker.SessionId + "-E4") && lines[6].Contains("revenue_id=" + paid.RevenueId) &&
+                    lines[8].Contains("ad_format=BANNER") && lines[10].Contains("event=Total_Ads_Revenue_001,") &&
+                    lines.All(line => !line.Contains("private-") && !line.Contains("value=")),
+                    "日志缺少关联键、混淆收入事件或记录了原始业务参数.");
+            }
+            finally
+            {
+                // 测试入口串行执行, 任何断言失败也要恢复后续用例的正常日志出口.
+                Console.SetOut(original);
+            }
         }
 
         /// <summary>构造仅与本测试相关的就绪状态.</summary>

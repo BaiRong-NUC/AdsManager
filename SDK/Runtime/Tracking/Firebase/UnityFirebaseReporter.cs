@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Text;
+using System.Text.RegularExpressions;
 using LSFramework.Ads.Platform.Contracts;
 using LSFramework.Ads.Utils.Logging;
 
@@ -11,7 +13,18 @@ namespace LSFramework.Ads.Tracking.Firebase
         private readonly Func<bool> _canSend; // 每次投递前重新读取平台状态和宿主过滤器.
         private readonly IFirebaseAnalytics _platform; // 仅持有发送契约, 无法启动第三方 SDK.
 
+        private static readonly HashSet<string> ReceiptEvents = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "ls_ad_decision", "ls_ad_snapshot", "ls_ad_request", "ls_ad_load", "ls_ad_opportunity",
+            "ls_fail_display", "ad_impression", "Ad_Impression_Revenue", "Total_Ads_Revenue_001"
+        }; // 共享入口还有其他游戏业务事件, 仅为广告点位生成核对记录.
+        private static readonly string[] ReceiptKeys =
+        {
+            "decision_id", "ad_unique_id", "show_id", "event_id", "revenue_id"
+        }; // 只允许本次运行生成的关联键, 不输出业务参数、广告响应或快照载荷.
+
         internal Func<string, int, bool> AttributionEvent { get; set; } // 本次归因运行时的独立就绪与去重入口.
+        internal bool LogAdReceipts { private get; set; } // 默认广告出口开启本地明细时记录已返回的客户端调用.
 
         /// <summary>绑定本次运行的共享发送条件和平台出口.</summary>
         /// <param name="canSend">平台可用且当前允许投递时返回 true.</param>
@@ -47,12 +60,49 @@ namespace LSFramework.Ads.Tracking.Firebase
 
                 // 类型映射留在平台实现中, 离线测试可注入内存接收器.
                 this._platform.LogEvent(name, parameters);
-                return true;
             }
             catch (Exception exception)
             {
                 AdsLog.Warn($"Firebase 投递失败, name={name}, 跳过本次事件. {exception}");
                 return false;
+            }
+
+            // 平台调用正常返回后才记录. 本地日志异常不能改变本次投递结果或使 Taichi 累计漏记.
+            if (this.LogAdReceipts)
+                LogReceipt(name, parameters);
+            return true;
+        }
+
+        /// <summary>为观测台记录七个标准点位及两种补充收入的本地调用, 不产生新的分析事件.</summary>
+        /// <param name="name">已通过平台调用的事件名.</param>
+        /// <param name="parameters">原始参数表, 仅提取已识别的格式和匿名关联键.</param>
+        private static void LogReceipt(string name, IReadOnlyDictionary<string, object> parameters)
+        {
+            // 游戏的其他业务事件也会经过共享入口, 只对广告点位生成核对记录.
+            if (!ReceiptEvents.Contains(name))
+                return;
+
+            try
+            {
+                // 快照仅有决策键, Banner 仅有格式, 累计达标事件没有单次归属. 缺失字段保持空缺.
+                var message = new StringBuilder("Firebase event=").Append(name);
+                if (parameters != null)
+                {
+                    if (parameters.TryGetValue("ad_format", out var format) &&
+                        (format is "INTER" || format is "REWARDED" || format is "APPOPEN" || format is "BANNER"))
+                        message.Append(", ad_format=").Append(format);
+                    foreach (var key in ReceiptKeys)
+                    {
+                        if (parameters.TryGetValue(key, out var value) && value is string id &&
+                            Regex.IsMatch(id, @"\A[0-9a-fA-F]{32}-[DLERS][0-9]{1,19}\z"))
+                            message.Append(", ").Append(key).Append('=').Append(id);
+                    }
+                }
+                AdsLog.Info(message.Append(", 客户端调用完成.").ToString());
+            }
+            catch (Exception exception)
+            {
+                AdsLog.Warn($"记录 Firebase 客户端调用失败, name={name}, 保留平台受理结果. {exception}");
             }
         }
 

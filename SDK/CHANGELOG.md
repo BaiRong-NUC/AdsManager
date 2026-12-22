@@ -2,6 +2,7 @@
 
 ## 未发布
 
+- 开启本地明细时，默认广告出口在 Firebase API 正常返回后记录点位、格式和 SDK 关联键，支持区分每笔 `ad_impression` 和累计达标事件。[本地调试](README.md#决策快照与本地调试)
 - 修复 Banner 网络失败后在当前页面一直等不到广告的问题。仍需展示时最多重试三次，隐藏、加载成功或退出时取消。加载日志增加耗时和 DNS 失败标记。[Banner](README.md#banner)
 - Ant 接入改由启动器统一调用一次 `AdsManager.Init(config)`。单元、分界、实验映射和业务版位归游戏。原 `UseUsInterstitialExperiment()` 由游戏组装配置替代。[配置迁移](README.md#美国插屏实验)
 - `AdShowContext`、`AdLoadReason` 迁到 `Contracts`，事件订阅接口迁到 `Tracking.Events`，历史存储接口迁到 `Decision.Features`。MAX 只通过平台契约交付回调，订阅与历史数据继续沿用原 GUID 和 v1 结构。[公开类型迁移](README.md#公开类型迁移)

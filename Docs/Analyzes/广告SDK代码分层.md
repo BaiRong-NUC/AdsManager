@@ -115,6 +115,10 @@ flowchart TD
     Public -->|转交当前接收器| Reporter
     Reporter -->|就绪且允许时提交| Native[Platform/Firebase · FirebasePlatform]
     Native -->|校验后的标量字段| Firebase[Firebase Analytics]
+    Native -.调用正常返回.-> Reporter
+    Reporter -->|默认广告出口且开启 LocalFiles 时记录点位名及关联键| Receipt[AdsLog · 客户端调用记录]
+    Receipt -->|客户端日志| Monitor[AdsMonitor · 埋点核对]
+    Local -->|本地事件| Monitor
     Firebase -->|配置导出后| BQ[BigQuery]
     BQ -->|按运行返回七个点位| Join[Training · 按决策 ID 关联]
     Join -->|每个正式决策一行| Dataset[decisions.parquet]

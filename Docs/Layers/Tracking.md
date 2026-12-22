@@ -83,6 +83,8 @@ flowchart TD
 
 [UnityFirebaseReporter](../../SDK/Runtime/Tracking/Firebase/UnityFirebaseReporter.cs) 在每次发送前检查 `FirebaseReady` 与 `Tracking.CanSend`。公共入口 `FirebaseReporter` 和默认广告出口使用同一个接收器。原生调用只经 [IFirebaseAnalytics](../../SDK/Runtime/Platform/Contracts/IFirebaseAnalytics.cs) 进入 [FirebasePlatform](../../SDK/Runtime/Platform/Firebase/FirebasePlatform.cs)。`null` 参数值省略，布尔值转 1/0，整数转 `long`，浮点转 `double`。公共入口遇到参数超过 25 个、名称超长、字符串超过 100 字符、类型不支持或数值非有限时跳过整条事件并告警。
 
+开启 `Tracking.LocalFiles` 后，`UnityFirebaseReporter` 在默认出口的 `IFirebaseAnalytics.LogEvent` 正常返回时通过 `AdsLog.Info` 打印本地调用记录。仅保留对应点位名、已知的 `ad_format` 和可用的 SDK 匿名关联键。过滤、调用失败和自定义广告出口由各自实际处理结果决定。观测台据此与本地事件核对，Firebase 入库情况由分析平台确认。[点位与回调核对](../../Tool/AdsMonitor/README.md#怎么判断-sdk-是否正常)
+
 ## 全屏与 Banner 收入
 
 ```mermaid
