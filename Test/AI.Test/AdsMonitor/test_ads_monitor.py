@@ -1,0 +1,397 @@
+"""用两个虚拟游戏、内存 ADB 响应和本机服务回归 AdsManager 观测台. 测试完全离线."""
+
+from __future__ import annotations
+
+import json
+import sys
+import threading
+import unittest
+from http.client import HTTPConnection
+from importlib import import_module
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from typing import Any
+from unittest.mock import Mock, patch
+
+# 模拟从工具目录直接运行 monitor.py 的导入顺序, 测试结束后其他模块沿用原搜索路径.
+ROOT = Path(__file__).resolve().parents[3]
+TOOL = ROOT / "Tool" / "AdsMonitor"
+sys.path.insert(0, str(TOOL))
+try:
+    monitor = import_module("monitor")
+    sessions = import_module("sessions")
+    device = import_module("device")
+    events = import_module("events")
+    analysis = import_module("analysis")
+finally:
+    sys.path.pop(0)
+
+Row = dict[str, Any]
+FIRST = "a" * 32
+SECOND = "b" * 32
+PACKAGE = "studio.example.racing"
+SERIAL = "emulator-9876"
+
+
+def event(index: int, kind: str, session: str = FIRST, fmt: str = "REWARDED", **data: Any) -> Row:
+    """按序号 index、事件 kind、会话 session、格式 fmt 和可选字段 data 生成 SDK v1 记录."""
+    return {"SchemaVersion": 1, "SessionId": session, "EventId": f"{session}-E{index}", "Sequence": index,
+            "TimestampUtc": 1797010101000 + index, "Format": fmt, "EventType": kind, "Data": data}
+
+
+def volume(*rows: Row, name: str = "race.jsonl") -> Row:
+    """把事件 rows 编成名为 name 的分卷, 采用与浏览器导入相同的文本结构."""
+    return {"name": name, "content": "".join(json.dumps(row) + "\n" for row in rows)}
+
+
+class LocalArchiveTests(unittest.TestCase):
+    """验证离线导入时的会话隔离、文件还原、统计和诊断."""
+
+    def setUp(self) -> None:
+        """为每个场景分配独立的临时归档, 避免写入用户自己的历史."""
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.observer = sessions.Monitor(self.root)
+
+    def test_split_merge_and_follow_original_ids(self) -> None:
+        """两个游戏同批导入, 一轮有重复行、损坏尾行和跨轮复用库存, 只合并同一运行."""
+        # 模拟日志先于 JSONL 选择, 第一轮两个分卷逆序, 第二轮广告格式和目标档都不同.
+        first = event(1, "DecisionSelected", DecisionId=FIRST + "-D1", TargetTier=7)
+        request = event(2, "LoadRequested", LoadId=FIRST + "-L2", LoadDecisionId=FIRST + "-D1")
+        current = event(3, "DecisionSelected", DecisionId=FIRST + "-D3", TargetTier=3)
+        show = event(4, "ShowRequested", DecisionId=FIRST + "-D3", LoadDecisionId=FIRST + "-D1",
+                     ShowId=FIRST + "-S4", LoadId=FIRST + "-L2", Placement="RetryLap")
+        other = event(1, "DecisionSelected", SECOND, "APPOPEN", DecisionId=SECOND + "-D1")
+        bad = volume(first, request)
+        bad["content"] += '{"Data":'
+        log = {"name": "mixed.log", "content": f"[AdsManager] event=ls_ad_decision decision={FIRST}-D1\n"
+               f"[AdsManager] event=ls_ad_snapshot decision={FIRST}-D1\n"
+               f"[AdsManager] event=ls_ad_decision decision={SECOND}-D1"}
+        files = [log, volume(request, current, show), bad, volume(other, name="words.jsonl")]
+        result = sessions.import_records(self.root, files, {})
+
+        # 重开归档后依据 SDK Sequence 恢复顺序, 旧库存只增加首次决策的发单数.
+        self.assertEqual(2, len(result))
+        views = {row["session"]: self.observer.snapshot(row["id"]) for row in result}
+        view = views[FIRST]
+        self.assertEqual([1, 2, 3, 4], [row["Sequence"] for row in view["events"]])
+        self.assertEqual((1, 1), (view["duplicates"], view["invalid"]))
+        self.assertEqual([1, 0], [row["loads"] for row in view["decisions"]])
+        self.assertEqual([0, 1], [row["shows"] for row in view["decisions"]])
+        self.assertEqual(["paired", "missing"], [row["pairing"] for row in view["decisions"]])
+        self.assertEqual("missing", views[SECOND]["decisions"][0]["pairing"])
+        self.assertEqual(["APPOPEN"], list(views[SECOND]["formats"]))
+        self.assertEqual(2, len(self.observer.history()))
+
+    def test_foreign_run_cannot_fill_a_missing_receipt(self) -> None:
+        """即使同名日志含其他游戏的调用, 完整 ID 也优先于文件名."""
+        files = [volume(event(1, "DecisionSelected", DecisionId=FIRST + "-D1")),
+                 {"name": "race.log", "content": f"[AdsManager] event=ls_ad_snapshot decision={SECOND}-D1"}]
+        first, other = sessions.import_records(self.root, files, {})
+        # 同一批里的陌生调用可独立检查, 不把它补成第一轮的成功或失败证据.
+        self.assertEqual((FIRST, 0), (first["session"], first["logs"]))
+        self.assertEqual((SECOND, 1), (other["session"], other["logs"]))
+        self.assertEqual("unknown", self.observer.snapshot(first["id"])["decisions"][0]["pairing"])
+
+    def test_log_only_windows_encoding_and_privacy(self) -> None:
+        """无手机且只有 PowerShell 文本时, 保留可见回调和故障, 收入及缺少的点位仍未知."""
+        # 将 Unity 普通日志、模拟回调和错误混合, 另一个文件来自不同游戏.
+        raw = ("I Unity : scene loaded\n[AdsManager] 展示反馈, format=INTER, id=unit, placement=Exit.\n"
+               "[AdsManager] 收到收益回调, format=INTER, USD=0.30, api_key=privatevalue\n"
+               "[AdsManager] [WARN] event=ls_ad_request 投递失败.\n")
+        files = [{"name": "race.txt", "content": raw.encode("utf-16")},
+                 {"name": "words.log", "content": "[AdsManager] 发起 MAX SDK 初始化."}]
+        records = sessions.import_records(self.root, files, {})
+        self.assertEqual(2, len(records))
+        view = self.observer.snapshot(next(r["id"] for r in records if r["label"] == "race.txt"))
+        self.assertEqual(3, len(view["logs"]))
+        self.assertEqual({"shown": 1, "revenue": 1}, view["callbacks"])
+        self.assertNotIn("privatevalue", json.dumps(view))
+        self.assertIsNone(view["metrics"]["revenue"])
+        self.assertTrue(all(p["seen"] is None and p["expected"] is None for p in view["points"]))
+
+    def test_json_export_round_trip_without_device(self) -> None:
+        """导出后导入同一份完整报告, 只信任原始证据并重新计算统计."""
+        row = event(1, "LoadRequested", LoadId=FIRST + "-L1")
+        entry = {"name": "race.log", "content": f"[AdsManager] event=ls_ad_request load={FIRST}-L1"}
+        result = sessions.import_records(self.root, [volume(row), entry], {"package": PACKAGE})[0]
+        view = self.observer.snapshot(result["id"])
+        # 模拟报告里的旧聚合值不再适用, 重新导入必须基于原始记录计算.
+        view["metrics"]["requests"] = 999
+        payload, _, name = monitor.export_file(view, "json")
+        with patch.object(device, "_command", side_effect=AssertionError("离线导入不应访问设备.")):
+            copy = sessions.import_records(self.root, [{"name": name, "content": payload}], {})[0]
+        self.assertNotEqual(result["id"], copy["id"])
+        self.assertEqual(PACKAGE, copy["package"])
+        reloaded = self.observer.snapshot(copy["id"])
+        self.assertEqual(1, reloaded["metrics"]["requests"])
+        self.assertEqual(view["logs"], reloaded["logs"])
+        for kind in ("events", "logs", "markdown"):
+            self.assertTrue(monitor.export_file(reloaded, kind)[0])
+
+    def test_rejects_invalid_files_and_isolates_damaged_history(self) -> None:
+        """空文件、无效版本或受损索引不能损坏其他会话."""
+        wrong = {**event(1, "LoadFailed"), "SchemaVersion": 2}
+        for sample in (volume(wrong), {"name": "game.log", "content": "I Unity: hello"},
+                       {"name": "game.json", "content": "{}"}):
+            with self.assertRaises(ValueError):
+                sessions.import_records(self.root, [sample], {})
+        self.assertEqual([], self.observer.history())
+        # 一个正常会话和一个损坏会话并存, 历史页仍能打开正常会话.
+        sessions.import_records(self.root, [volume(event(1, "ShowClicked"))], {})
+        broken = self.root / FIRST
+        broken.mkdir()
+        (broken / "meta.json").write_text("{}", encoding="utf-8")
+        self.assertEqual(1, len(self.observer.history()))
+        with self.assertRaises(ValueError):
+            self.observer.snapshot("../example")
+
+    def test_malformed_line_does_not_consume_good_neighbors(self) -> None:
+        """跳过坏行、非有限数值和非法 Unicode, 未知的新事件仍可查看."""
+        valid = volume(event(1, "NewFutureEvent"))["content"].encode()
+        tail = volume(event(3, "LoadSucceeded"))["content"].encode()
+        data = valid + b'{"broken":\n' + valid.replace(b'{}', b'{"ValueUsd":NaN}')
+        data += valid.replace(b'{}', b'{"Name":"\\ud800"}') + tail
+        rows, invalid = events.decode_events(data)
+        self.assertEqual((2, 3), (len(rows), invalid))
+        self.assertEqual("warn", analysis.analyze(rows, [], invalid)["checks"][0]["tone"])
+
+
+class AnalysisTests(unittest.TestCase):
+    """验证 SDK 七点位和展示收益的本地统计约定."""
+
+    def test_late_zero_pending_duplicate_and_unmatched(self) -> None:
+        """先正常关闭, 再收到首笔零价和重复收益, 另两次分别实收和待结算."""
+        rows = [event(1, "ShowSucceeded", ShowId="one"), event(2, "ShowClosed", ShowId="one"),
+                event(3, "RevenuePaid", ShowId="one", RevenueId="r1", RevenueUsd=0),
+                event(4, "RevenuePaid", ShowId="one", RevenueId="r2", RevenueUsd=1),
+                event(5, "ShowSucceeded", ShowId="two", IsFallback=True),
+                event(6, "RevenuePaid", ShowId="two", RevenueId="r3", RevenueUsd=0.01),
+                event(7, "ShowSucceeded", ShowId="three"), event(8, "RewardReceived", ShowId="three"),
+                event(9, "RewardReceived", ShowId="three"), event(10, "RevenueUnmatched", RevenueUsd=7),
+                event(11, "RevenuePaid", ShowId="old", RevenueId="r4", RevenueUsd=10)]
+        view = analysis.analyze(rows, [])
+        metrics = view["metrics"]
+        # 真实零价进入分母, 迟到且缺原展示及未归属不进入本轮实收. 重复奖励只计一次.
+        self.assertEqual((2, 1, 1, 1), (metrics["settled"], metrics["zeros"], metrics["pending"], metrics["late"]))
+        self.assertEqual((0.01, 5, 1, 1), (metrics["revenue"], metrics["ecpm"], metrics["rewards"], metrics["fallbacks"]))
+        self.assertTrue(any(c["tone"] == "bad" and c["tab"] == "shows" for c in view["checks"]))
+
+    def test_equal_counts_with_different_load_ids(self) -> None:
+        """连续两次请求只收到第一笔的两份调用记录, 总数相等仍应定位第二笔."""
+        rows = [event(i, "LoadRequested", LoadId=f"{FIRST}-L{i}") for i in (1, 2)]
+        line = f"[AdsManager] event=ls_ad_request load={FIRST}-L1"
+        view = analysis.analyze(rows, [line, line])
+        point = next(item for item in view["points"] if item["name"] == "ls_ad_request")
+        self.assertEqual((2, 2, [1], "different"), (point["expected"], point["seen"], point["missing"], point["status"]))
+
+    def test_firebase_native_and_receiver_have_independent_evidence(self) -> None:
+        """同一笔事件在 FA 和游戏接收器均打印时只计一次, 纯平台消息可独立使用."""
+        request = event(1, "LoadRequested", LoadId=FIRST + "-L1")
+        native = f"V FA : Logging event (FE): ls_ad_request, Bundle[{{ad_unique_id={FIRST}-L1, ad_format=INTER}}]"
+        receiver = f"[AdsManager] event=ls_ad_request load={FIRST}-L1"
+        for lines in ([native], [native, receiver]):
+            view = analysis.analyze([request], lines)
+            self.assertEqual(1, view["receipts"]["ls_ad_request"])
+        self.assertFalse(events.log_record("V FA : Logging event (FE): ad_impression, Bundle[{}]")["name"])
+
+    def test_show_failure_and_banner_boundary(self) -> None:
+        """无库存和平台失败映射失败详情, 全屏忙只记机会, Banner 与补充收益独立."""
+        rows = [event(1, "ShowRejected", ShowId="busy", RejectReason=1),
+                event(2, "ShowRejected", ShowId="missing", RejectReason=0),
+                event(3, "ShowFailed", ShowId="platform"), event(4, "ShowClicked", ShowId="click")]
+        logs = ["[AdsManager] event=ad_impression format=BANNER", "[AdsManager] event=Ad_Impression_Revenue"]
+        view = analysis.analyze(rows, logs)
+        expected = {item["name"]: item["expected"] for item in view["points"]}
+        self.assertEqual((3, 2, 0), (expected["ls_ad_opportunity"], expected["ls_fail_display"], expected["ad_impression"]))
+        self.assertEqual(1, view["banner"])
+        self.assertIsNone(view["metrics"]["revenue"])
+
+
+class DeviceTests(unittest.TestCase):
+    """用固定命令响应覆盖目标选择、游标、断开重试和进程切换."""
+
+    def setUp(self) -> None:
+        """模拟两款游戏和一个被授权的设备, 阻止真实 ADB 访问."""
+        fake = patch.object(device, "_command")
+        self.command = fake.start()
+        self.addCleanup(fake.stop)
+        self.command.side_effect = [f"{SERIAL} device model:Test_Device\n".encode(), b"versionCode=7 versionName=1.2"]
+        self.app = device.AndroidApp(SERIAL, PACKAGE)
+        self.command.reset_mock(side_effect=True)
+
+    def test_only_selected_package_and_launcher(self) -> None:
+        """已记录的游戏优先, 仅允许重启本包的启动入口."""
+        self.command.side_effect = [f"package:abc.def\npackage:{PACKAGE}\n".encode(),
+                                    f"/sdcard/Android/data/{PACKAGE}/files/AdsTracking".encode()]
+        self.assertEqual({"package": PACKAGE, "has_data": True}, device.packages(SERIAL)[0])
+        with self.assertRaises(ValueError):
+            device.validate_target(SERIAL, "com.demo game")
+        # 系统返回其他包时应拒绝重启. 返回正确入口后再核实没有清理应用数据的命令.
+        self.command.side_effect = [b"other.game/.Main", f"{PACKAGE}/.Main".encode(), b"Starting"]
+        with self.assertRaises(device.DeviceError):
+            self.app.restart()
+        self.app.restart()
+        self.assertEqual(("-s", SERIAL, "shell", "am", "start", "-S", "-n", PACKAGE + "/.Main"), self.command.call_args.args)
+        self.assertEqual(93784, device.elapsed_seconds("1-02:03:04"))
+
+    def test_logcat_overlap_pid_and_repeated_lines(self) -> None:
+        """同毫秒的重复调用按次数保留, 忽略轮询重叠和其他进程."""
+        self.app.pid = "70"
+        raw = b"1797010101.001 70 700 I Unity : [AdsManager] event=ls_ad_load\n"
+        other = raw.replace(b" 70 ", b" 80 ")
+        self.command.side_effect = [raw + other, raw * 2, raw * 2]
+        self.assertEqual(1, len(self.app.logs()))
+        self.assertEqual(1, len(self.app.logs()))
+        self.assertEqual([], self.app.logs())
+        self.assertIn("--pid=70", self.command.call_args.args)
+
+    def test_byte_cursor_handles_disconnect_and_partial_utf8(self) -> None:
+        """第二卷传输中断后重读首卷, 多字节字符拆分时只交付完整行."""
+        first = (json.dumps(event(1, "ShowRequested", Placement="结算"), ensure_ascii=False) + "\n").encode()
+        second = volume(event(2, "ShowClosed"))["content"].encode()
+        cut = first.index("结".encode()) + 1
+        sizes = [("first", cut, 1), ("second", len(second), 1)]
+        with patch.object(self.app, "volumes", return_value=sizes):
+            self.command.side_effect = [first[:cut], device.DeviceError("USB 断开."), first[:cut], second, first[cut:]]
+            with self.assertRaises(device.DeviceError):
+                self.app.changes()
+            self.assertEqual({}, self.app.offsets)
+            # 恢复时仅第二卷已有整行, 第一卷到第三轮末尾才补齐.
+            self.assertEqual([2], [item["Sequence"] for item in self.app.changes()[0]])
+            sizes[0] = ("first", len(first), 1)
+            rows, invalid = self.app.changes()
+            self.assertEqual((1, 0, "结算"), (len(rows), invalid, rows[0]["Data"]["Placement"]))
+            self.assertEqual(([], 0), self.app.changes())
+
+    def test_pid_rotation_captures_tail_and_never_launches_game(self) -> None:
+        """等待游戏启动, 退出前补入末行, 新 PID 独立归档. 监控本身不会主动启动应用."""
+        with TemporaryDirectory() as directory:
+            observer = sessions.Monitor(Path(directory))
+            self.app.process = Mock(side_effect=["", "90", "91", ""])
+            self.app.changes = Mock(side_effect=[([event(1, "LoadRequested", LoadId="l")], 0),
+                                                 ([event(2, "LoadSucceeded", LoadId="l")], 0),
+                                                 ([event(1, "ShowRequested", SECOND, ShowId="s")], 0), ([], 0)])
+            self.app.logs = Mock(return_value=[])
+            self.command.side_effect = [b"1797010101", b"90 00:01", b"1797010102", b"91 00:01"]
+            observer._poll(self.app)
+            self.assertEqual("waiting", observer.status()["state"])
+            observer._poll(self.app)
+            observer._poll(self.app)
+            observer._poll(self.app)
+            entries = observer.history()
+            self.assertEqual({FIRST: 2, SECOND: 1}, {row["session"]: row["events"] for row in entries})
+            self.assertTrue(all(row["closed"] for row in entries))
+            self.assertTrue(all("am" not in call.args for call in self.command.call_args_list))
+            self.assertTrue(observer.status()["saved"])
+
+    def test_device_history_reuses_only_identical_snapshots(self) -> None:
+        """重复读取同一游戏的相同分卷时复用归档, 新事件出现后保留两份可比较的记录."""
+        with TemporaryDirectory() as directory, patch.object(sessions, "AndroidApp", return_value=self.app):
+            observer = sessions.Monitor(Path(directory))
+            request = event(1, "LoadRequested", LoadId="a")
+            success = event(2, "LoadSucceeded", LoadId="a")
+            # 先读取两次同一个文件, 再追加一条结果. 第二次不能创建多余的历史记录.
+            self.app.changes = Mock(side_effect=[([request], 0), ([request], 0), ([request, success], 0)])
+            old = observer.load_device(SERIAL, PACKAGE)[0]
+            self.assertEqual(old, observer.load_device(SERIAL, PACKAGE)[0])
+            latest = observer.load_device(SERIAL, PACKAGE)[0]
+            self.assertNotEqual(old["id"], latest["id"])
+            self.assertEqual(2, len(observer.history()))
+            self.assertEqual(1, observer.snapshot(latest["id"])["metrics"]["loaded"])
+
+    def test_wait_for_sdk_buffer_before_archiving(self) -> None:
+        """模拟刚收到展示反馈就点击停止, 等待 SDK 在剩余时间内写入完整记录."""
+        with TemporaryDirectory() as directory, patch.object(sessions.time, "sleep") as pause:
+            observer = sessions.Monitor(Path(directory))
+            self.app.pid = "90"
+            self.app.process = Mock(return_value="90")
+            self.app.changes = Mock(return_value=([event(1, "ShowSucceeded", ShowId="s")], 0))
+            self.app.logs = Mock(return_value=[])
+            # 模拟当前设备时间比回调晚两秒, 只等 SDK 十秒写入窗口的剩余八秒.
+            self.app.clock_offset = 1797010000.0
+            observer._receive(self.app, [], ["1797010101.000 90 90 I Unity : [AdsManager] 展示反馈, format=INTER"], 0)
+            with patch.object(device.time, "monotonic", return_value=103.0):
+                observer._flush_tail(self.app)
+                observer._flush_tail(self.app)
+            pause.assert_called_once_with(8.0)
+            self.assertEqual(1, observer.snapshot(observer.status()["id"])["metrics"]["shown"])
+
+    def test_control_loop_reconnect_and_final_save(self) -> None:
+        """一次掉线后恢复同一目标, 正在监控时禁止切换或重启其他包, 停止时读取最后增量."""
+        with TemporaryDirectory() as directory, patch.object(sessions, "AndroidApp", return_value=self.app), \
+                patch.object(sessions, "POLL_SECONDS", 0.01):
+            observer = sessions.Monitor(Path(directory))
+            self.app.pid = "75"
+            connected = threading.Event()
+            self.app.process = Mock(side_effect=[device.DeviceError("断开"), "75"])
+            self.app.changes = Mock(return_value=([event(1, "LoadRequested", LoadId="l")], 0))
+            def receive() -> list[str]:
+                """首次恢复时通知测试线程, 将后续查询切回正常响应并返回初始化证据."""
+                self.app.process = Mock(return_value="75")
+                self.app.changes = Mock(return_value=([], 0))
+                self.app.logs = Mock(return_value=[])
+                connected.set()
+                return ["[AdsManager] 发起 MAX SDK 初始化."]
+
+            self.app.logs = receive
+            observer.start(SERIAL, PACKAGE)
+            try:
+                self.assertTrue(connected.wait(3))
+                with self.assertRaises(ValueError):
+                    observer.start(SERIAL, "another.puzzle")
+                with self.assertRaises(ValueError):
+                    observer.restart(SERIAL, "another.puzzle")
+                self.app.changes = Mock(return_value=([event(2, "LoadSucceeded", LoadId="l")], 0))
+            finally:
+                observer.stop()
+            self.assertFalse(observer.status()["active"])
+            archived = observer.snapshot(observer.status()["saved"])
+            self.assertEqual(1, archived["metrics"]["loaded"])
+            self.assertTrue(archived["meta"]["closed"])
+
+
+class LocalServiceTests(unittest.TestCase):
+    """用真实回环地址覆盖导入、导出和本机请求边界, 不接触外部服务."""
+
+    def test_project_entry_and_archive_paths(self) -> None:
+        """常用工具由 Tool 直接启动, 历史仍位于项目独立的 Log 目录."""
+        self.assertEqual(TOOL, sessions.DIRECTORY)
+        self.assertEqual(ROOT / "Log" / "AdsMonitor", sessions.ARCHIVE)
+        self.assertTrue((TOOL / "start.bat").is_file())
+
+    def test_import_without_adb_and_reject_cross_origin(self) -> None:
+        """在无 ADB 的环境走浏览器正常导入接口, 仅允许本机页面操作."""
+        with TemporaryDirectory() as directory, patch.object(device, "_command", side_effect=AssertionError("访问设备.")):
+            observer = sessions.Monitor(Path(directory))
+            server = monitor.LocalServer(0, observer)
+            worker = threading.Thread(target=server.serve_forever, args=(0.02,))
+            worker.start()
+            connection = HTTPConnection("127.0.0.1", server.server_port, timeout=4)
+            try:
+                # 服务只绑定回环地址. 外站即使提交有效数据也不能创建记录.
+                self.assertEqual("127.0.0.1", server.server_address[0])
+                body = json.dumps({"files": [volume(event(1, "DecisionSelected", DecisionId="d"))], "package": PACKAGE})
+                headers = {"X-AdsMonitor": "1", "Content-Type": "application/json"}
+                connection.request("POST", "/api/import", body, {**headers, "Origin": "https://example.invalid"})
+                denied = connection.getresponse()
+                denied.read()
+                self.assertEqual(403, denied.status)
+                self.assertEqual([], observer.history())
+
+                # 无设备也能新建并下载同一运行, 重复打开工具时能识别既有服务.
+                self.assertTrue(monitor.running(server.server_port))
+                connection.request("POST", "/api/import", body, headers)
+                reply = connection.getresponse()
+                self.assertEqual(200, reply.status)
+                record = json.loads(reply.read())[0]
+                connection.request("GET", f"/api/export?id={record['id']}&kind=json")
+                download = connection.getresponse()
+                self.assertEqual(PACKAGE, json.loads(download.read())["meta"]["package"])
+                self.assertTrue(download.getheader("Content-Disposition"))
+            finally:
+                connection.close()
+                server.shutdown()
+                worker.join(timeout=3)
+                server.server_close()
