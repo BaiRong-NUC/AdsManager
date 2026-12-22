@@ -1,6 +1,33 @@
 # AdsManager SDK 观测台
 
-在 AdsManager 项目的 `Tool/` 目录双击 [启动广告观测台.bat](../启动广告观测台.bat)，浏览器会打开 [本机观测台](http://127.0.0.1:18766/)。也可以直接运行工具目录里的 [start.bat](start.bat)。工具只依赖 Python 3.10 或更高版本的标准库。启动脚本优先使用项目里的 `TMP/EcpmEnv`，其次查找系统 Python。
+在 `Tool/AdsMonitor/` 打开 PowerShell，按需运行下面的命令。Windows PowerShell 5.1 和 PowerShell 7 均可使用。也可以右键选择「使用 PowerShell 运行」执行默认操作。
+
+| 操作 | 当前目录中的命令 |
+| --- | --- |
+| 启动 [SDK 观测台](start.ps1) | `.\start.ps1` |
+| [构建正式签名的 Android AAB](build-release.ps1) | `.\build-release.ps1` |
+| [安装本工程最新的正式 AAB](install-aab.ps1) | `.\install-aab.ps1` |
+| 一次完成构建、校验和安装 | `.\build-release.ps1 -Install` |
+
+启动观测台会打开 [本机页面](http://127.0.0.1:18766/)。启动脚本优先使用项目里的 `TMP/EcpmEnv`，其次查找系统 Python 3.10 及以上版本。`-NoBrowser` 可只启动服务，`-Archive` 可指定其他归档目录。
+
+## 构建与安装 Android Release
+
+默认游戏工程为 `D:\Unity\UnityCode\Ant\Ant`。可使用 `-ProjectPath` 指定其他 Unity 游戏，或在当前 PowerShell 设置 `$env:ADS_MONITOR_PROJECT` 供两个脚本共用。编辑器版本取自 `ProjectSettings/ProjectVersion.txt`。请安装对应版本的 Android Build Support、SDK、NDK 和 OpenJDK。脚本支持通过 `-UnityEditor` 或 `UNITY_EDITOR_PATH` 指定 `Unity.exe`。
+
+构建会把游戏资产、启用场景、项目设置及本地 UPM 依赖同步至游戏工程中的 `Build/AdsMonitorRelease/`，使用独立的 Unity 缓存和 `Build/AdsMonitorGradle/`。这两个目录由脚本管理。可用 `-GradleHome` 指定已有 Gradle 用户目录。首轮导入用时较长，进度见 `Builds/Logs/AdsMonitor-Release-*.log`。
+
+签名来自游戏的 `BuildConfig/AndroidSigning.json`，也可以通过 `-SigningConfig` 指定本机配置。字段为 `keystorePath`、`keystorePassword`、`keyAlias`、`keyAliasPassword`。密钥库相对路径以游戏根目录为准。Ant 模板中以“你的”开头的别名使用同一密钥库在 PlayerSettings 里的别名，模板中的独立密钥口令沿用库口令。若两者不同，请提供完整的本地签名配置。
+
+产物通过 bundletool、JDK 签名和清单校验后写入 `Builds/Android/`。`-OutputDir` 可更改输出目录。安装时可用 `-Aab` 直接指定文件，或在构建时加 `-Install` 安装当前产物。脚本自动选择唯一在线设备，多台设备时可输入编号或指定 `-Device`。Android 按覆盖安装规则检查签名和版本，安装后脚本核对设备包名与版本号。要在手机上开始测试，请手动打开游戏。
+
+```powershell
+# 指定另一个项目, 构建完成后安装到选中的设备.
+.\build-release.ps1 -ProjectPath 'D:\Unity\OtherGame' -Install -Device 'emulator-5554'
+
+# 为已连接手机生成拆分 APK 集合, 保留在游戏的 Build/AdsMonitorApks 下供检查.
+.\install-aab.ps1 -Aab 'D:\Builds\game-release.aab' -NoInstall
+```
 
 ## 在手机上测试任意接入 AdsManager 的游戏
 
@@ -10,7 +37,7 @@
 4. 在手机上触发要检查的广告流程。需要从冷启动观察时，点击「重启应用」会关闭并重新打开所选包。SDK 按批次落盘，首条入队后最多等待 10 秒。点击「停止并保存」会再读取一次增量，近期回调尚未落盘时会等待剩余写入时间。切换设备或游戏前先停止当前监控。
 5. 要直接读取手机上的旧分卷，选择设备和游戏后点击「重启应用」右侧的归档图标。相同内容重复读取会复用已有归档。该操作只读文件，无需启动游戏。
 
-工具从 ADB 读取目标包的本地记录。界面只监听 `127.0.0.1`，所有页面资源随工具一起提供。整个过程无需游戏工程、流量抓包、代理或证书。
+观测台从 ADB 读取目标包的本地记录。界面只监听 `127.0.0.1`，所有页面资源随工具一起提供。监控已安装的游戏只需设备与包名。
 
 ## 没接手机时复盘日志
 
@@ -44,7 +71,7 @@ SDK 编辑器和 Unity Development Build 默认开启本地分卷。其他测试
 找不到设备时可将 `ADB_PATH` 设为 `adb.exe` 的完整路径，或配置 `ANDROID_SDK_ROOT`、`ANDROID_HOME`、`PATH`。默认端口被其他进程占用时，在仓库根目录的 PowerShell 执行以下命令。
 
 ```powershell
-.\Tool\AdsMonitor\start.bat --port 18767
+.\Tool\AdsMonitor\start.ps1 -Port 18767
 ```
 
 运行观测台的离线回归可在仓库根目录执行以下命令。
