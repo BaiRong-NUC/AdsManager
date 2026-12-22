@@ -6,12 +6,17 @@
 | --- | --- |
 | 启动 [SDK 观测台](start.ps1) | `.\start.ps1` |
 | [构建正式签名的 Android AAB](build-release.ps1) | `.\build-release.ps1` |
+| 构建记录本地明细的 Android 观测包 | `.\build-release.ps1 -LocalFiles` |
 | [安装本工程最新的正式 AAB](install-aab.ps1) | `.\install-aab.ps1` |
 | 一次完成构建、校验和安装 | `.\build-release.ps1 -Install` |
 
 启动观测台会打开 [本机页面](http://127.0.0.1:18766/)。启动脚本优先使用项目里的 `TMP/EcpmEnv`，其次查找系统 Python 3.10 及以上版本。`-NoBrowser` 可只启动服务，`-Archive` 可指定其他归档目录。
 
 ## 构建与安装 Android Release
+
+要核对决策、实际加载和 Firebase 客户端调用，可执行 `.\build-release.ps1 -LocalFiles -Install`。Android 观测包沿用游戏的正式签名和平台环境，文件名带 `_Monitor_`。这次 Player 编译通过 `ADS_MANAGER_LOCAL_FILES` 默认开启 SDK 的本地记录，游戏显式设置 `Tracking.LocalFiles` 时优先使用游戏配置。该开关仅作用于本次编译。
+
+普通 `.\build-release.ps1` 生成 `_Release_` 文件。直接执行 `.\install-aab.ps1` 只自动查找 `_Release_` 文件。已生成的观测包使用 `.\install-aab.ps1 -Aab '完整的观测包路径'` 安装。
 
 默认游戏工程为 `D:\Unity\UnityCode\Ant\Ant`。可使用 `-ProjectPath` 指定其他 Unity 游戏，或在当前 PowerShell 设置 `$env:ADS_MONITOR_PROJECT` 供两个脚本共用。编辑器版本取自 `ProjectSettings/ProjectVersion.txt`。请安装对应版本的 Android Build Support、SDK、NDK 和 OpenJDK。脚本支持通过 `-UnityEditor` 或 `UNITY_EDITOR_PATH` 指定 `Unity.exe`。
 

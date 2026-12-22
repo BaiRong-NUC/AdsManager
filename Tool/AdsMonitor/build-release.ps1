@@ -12,6 +12,8 @@ Unity 游戏工程根目录. 未指定时使用 ADS_MONITOR_PROJECT 或本机 An
 AAB 输出目录, 默认使用游戏的 Builds/Android.
 .PARAMETER GradleHome
 本次 Unity 使用的 Gradle 用户目录, 默认使用游戏 Build/AdsMonitorGradle 下的独立缓存.
+.PARAMETER LocalFiles
+为本次观测包默认开启 AdsTracking 分卷与广告点位调用日志, 使用独立文件名前缀.
 .PARAMETER Install
 构建完成并校验通过后, 直接安装本轮生成的 AAB.
 .PARAMETER Device
@@ -29,7 +31,8 @@ param(
     [string]$OutputDir,
     [string]$GradleHome,
     [switch]$Install,
-    [string]$Device
+    [string]$Device,
+    [switch]$LocalFiles
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/Android/Common.ps1"
@@ -124,7 +127,9 @@ $logDirectory = Join-Path $source 'Builds/Logs'
 $stamp = Get-Date -Format 'yyyyMMdd_HHmmss_fff'
 $log = Join-Path $logDirectory "AdsMonitor-Release-$stamp.log"
 $versionPart = $context.Version -replace '[^a-zA-Z0-9._-]', '_'
-$name = "$($context.Package)_Release_${versionPart}_$($context.Code)_$stamp.aab"
+# 观测包单独命名, 日常 install-aab.ps1 自动选择正式包时不会误选带本地日志的构建.
+$variant = if ($LocalFiles) { 'Monitor' } else { 'Release' }
+$name = "$($context.Package)_${variant}_${versionPart}_$($context.Code)_$stamp.aab"
 $pending = Join-Path $workspace "Builds/$name"
 $outputFile = Join-Path $OutputDir $name
 $marker = Join-Path $workspace '.adsmonitor-project'
@@ -187,6 +192,9 @@ try {
         '-adsKeyAlias', ('"' + $context.KeyAlias + '"'),
         '-adsUseStorePassword', $context.UseStorePassword.ToString(),
         '-adsBundleOutput', ('"' + $pending + '"'), '-logFile', ('"' + $log + '"'))
+    if ($LocalFiles) {
+        $unityArgs += '-adsLocalFiles'
+    }
     # 只修改 Unity 子进程环境. 部分 Windows 短路径会导致 JDK 本地域套接字连接失败,
     # 独立 Gradle 用户目录也可避免全局镜像脚本移除游戏声明的广告平台仓库.
     $launch = [Diagnostics.ProcessStartInfo]::new()

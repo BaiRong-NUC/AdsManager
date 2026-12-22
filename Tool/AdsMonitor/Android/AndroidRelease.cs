@@ -56,18 +56,21 @@ namespace AdsMonitor.Editor
                 PlayerSettings.Android.keyaliasPass = bool.Parse(Argument("-adsUseStorePassword"))
                     ? signing.keystorePassword
                     : signing.keyAliasPassword;
+                // 局部编译符号只作用于本次 Player 构建. 普通 Release 和宿主工程的宏定义互相独立.
+                bool localFiles = Environment.GetCommandLineArgs().Contains("-adsLocalFiles");
                 BuildReport report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
                 {
                     scenes = scenes,
                     locationPathName = output,
                     target = BuildTarget.Android,
                     targetGroup = BuildTargetGroup.Android,
+                    extraScriptingDefines = localFiles ? new[] { "ADS_MANAGER_LOCAL_FILES" } : Array.Empty<string>(),
                     options = BuildOptions.None
                 });
                 if (report.summary.result != BuildResult.Succeeded || !File.Exists(output))
                     throw new InvalidOperationException($"AAB 构建失败, 结果 {report.summary.result}, 错误数 {report.summary.totalErrors}.");
 
-                Debug.Log($"[AdsMonitor] AAB OK, scenes={scenes.Length}, time={report.summary.totalTime}.");
+                Debug.Log($"[AdsMonitor] AAB OK, scenes={scenes.Length}, localFiles={localFiles}, time={report.summary.totalTime}.");
             }
             finally
             {

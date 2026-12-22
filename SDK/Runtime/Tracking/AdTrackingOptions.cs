@@ -11,10 +11,15 @@ namespace LSFramework.Ads.Tracking
         private bool? _localFiles; // 宿主显式设置的本地明细开关, 空值沿用运行环境默认值.
         private static bool DevelopmentBuild => UnityEngine.Application.isEditor || UnityEngine.Debug.isDebugBuild;
 
-        // Unity 运行时判断开发包. 延迟到读取配置时再访问引擎, 允许游戏在配置构造后显式关闭明细.
+        // 观测包通过本次构建的独立编译符号默认开启本地记录. 正式投放判断仍使用实际构建类型.
+        // 游戏显式设置始终优先, 包括在诊断构建中主动关闭本地记录.
         public bool LocalFiles
         {
+#if ADS_MANAGER_LOCAL_FILES
+            get => this._localFiles ?? true;
+#else
             get => this._localFiles ?? DevelopmentBuild;
+#endif
             set => this._localFiles = value;
         }
 #else
