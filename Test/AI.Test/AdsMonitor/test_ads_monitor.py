@@ -156,6 +156,57 @@ class LocalArchiveTests(unittest.TestCase):
         self.assertEqual({"banner_failed": 1, "banner_retry": 1, "banner_loaded": 1}, recovered["callbacks"])
         self.assertEqual(0, recovered["banner"])
 
+    def test_banner_visibility_follows_the_view_not_late_revenue(self) -> None:
+        """按真机顺序重放先首载、后显示、停止刷新、隐藏和迟到回调, 状态指向最近显隐指令."""
+        # 视图创建后 MAX 先暂停刷新. 隐藏期间也能返回加载与收益, 不能推断此时已显示或已投递收入.
+        manager = "D AppLovinSdk: [MaxUnityAdManager] "
+        callback = "I Unity : Debug [AppLovin MAX] Invoking event: OnBannerAd"
+        logs = [manager + 'Creating BANNER with ad unit id "bn"',
+                manager + 'Stopping BANNER auto refresh for ad unit identifier "bn"',
+                manager + 'Hiding BANNER with ad unit id "bn"',
+                callback + "LoadedEvent. Params: bn, revenue: 0.1, latency: 42",
+                callback + "RevenuePaidEvent. Params: bn, revenue: 0.1, latency: 42"]
+        hidden = analysis.analyze([], logs)
+        self.assertEqual(("已隐藏", 2), (hidden["platforms"][-1]["status"], hidden["platforms"][-1]["index"]))
+        self.assertEqual([4], hidden["revenuePoints"][0]["feedback"])
+        self.assertEqual(0, hidden["banner"])
+
+        # 用截图中实际打印的两组操作. 刷新通知应保留原显隐行号, 便于从状态条直接定位.
+        logs.extend([manager + 'Showing BANNER with ad unit id "bn"',
+                     manager + 'Starting BANNER auto refresh for ad unit identifier "bn"'])
+        shown = analysis.analyze([], logs)["platforms"][-1]
+        self.assertEqual(("已显示", 5), (shown["status"], shown["index"]))
+        logs.extend([logs[1], logs[2], logs[3], logs[4]])
+        view = analysis.analyze([], logs)
+        self.assertEqual(("已隐藏", 8), (view["platforms"][-1]["status"], view["platforms"][-1]["index"]))
+        self.assertEqual([4, 10], view["feedback"]["banner_revenue"])
+        self.assertFalse(view["receipts"])
+
+    def test_unity_callback_allowlist_and_log_round_trip(self) -> None:
+        """筛选 Unity MAX 明确回调, 敏感字段和加载估值不落盘, 完整报告重开仍保留回调时序."""
+        prefix = "1797924139.539 32324 32719 I Unity : Debug [AppLovin MAX] Invoking event: "
+        # 仅允许收益回调的金额, 含科学计数法. 失败保留代码和 DNS 分类, 丢弃原始响应、地址及自定义参数.
+        payload = ". Params: 0123456789abcdef, [AdInfo adUnitIdentifier: bn, creativeIdentifier: private-secret, "
+        raw = [prefix + "OnInterstitialLoadedEvent" + payload + "revenue: 12.34, latency: 165]",
+               prefix + "OnBannerAdRevenuePaidEvent" + payload + "revenue: 5.4E-05, latency: 40]",
+               prefix + 'OnBannerAdLoadFailedEvent. Params: bn, [ErrorInfo code: NetworkError, '
+                        'message: Unable to resolve host "private-secret", latency: 40031]',
+               prefix + "OnBannerAdReviewCreativeIdGeneratedEvent" + payload,
+               "I Unity : private-secret"]
+        record = sessions.import_records(self.root, [{"name": "app.log", "content": "\n".join(raw)}], {})[0]
+        view = self.observer.snapshot(record["id"])
+        saved = (self.root / record["id"] / "sdk.log").read_text(encoding="utf-8")
+        self.assertNotIn("private-secret", saved)
+        self.assertNotIn("12.34", saved)
+        self.assertIn("5.4E-05", saved)
+        self.assertEqual(["loaded", "revenue", "load_failed"], [entry["maxEvent"] for entry in view["logs"]])
+        self.assertEqual("DNS 解析失败", view["platforms"][-1]["status"])
+
+        # 从完整报告导入时再次执行白名单裁剪, 不重复附加字段也不能丢失原始金额.
+        body, _, name = monitor.export_file(view, "json")
+        copied = sessions.import_records(self.root, [{"name": name, "content": body}], {})[0]
+        self.assertEqual(view["logs"], self.observer.snapshot(copied["id"])["logs"])
+
     def test_max_init_key_hidden_for_new_and_existing_logs(self) -> None:
         """模拟新版采集与旧版日志重开, 覆盖 MAX 初始化参数的特殊密钥写法."""
         # 先通过正式导入路径验证落盘前已遮盖密钥.
@@ -219,6 +270,78 @@ class LocalArchiveTests(unittest.TestCase):
 
 class AnalysisTests(unittest.TestCase):
     """验证 SDK 七点位和展示收益的本地统计约定."""
+
+    def test_log_feedback_is_not_a_client_receipt(self) -> None:
+        """全屏平台回调和主线程反馈错时到达, 同格式同阶段只统计一次, 未见投递记录时调用数保持未知."""
+        # MAX 先发出展示和收益, Unity 主线程后续原样转发. 另一个格式只有 AdsManager 回调.
+        prefix = "I Unity : Debug [AppLovin MAX] Invoking event: OnRewardedAd"
+        logs = [prefix + stage + "Event." for stage in ("Loaded", "Displayed", "RevenuePaid", "Clicked", "ReceivedReward", "Hidden")]
+        logs.extend(["[AdsManager] 收到收益回调, format=REWARDED, USD=0.0069.",
+                     "[AdsManager] 展示反馈, format=REWARDED, id=rv.", "[AdsManager] 展示反馈, format=INTER, id=in."])
+        view = analysis.analyze([], logs)
+        points = {item["name"]: item for item in view["points"]}
+        self.assertEqual([0], points["ls_ad_load"]["feedback"])
+        self.assertEqual([1, 8], points["ls_ad_opportunity"]["feedback"])
+        self.assertEqual([2], points["ad_impression"]["feedback"])
+        self.assertEqual([4], view["feedback"]["reward"])
+        self.assertTrue(all(p["seen"] is None and p["expected"] is None for p in view["points"]))
+        self.assertIsNone(view["metrics"]["revenue"])
+        self.assertFalse(view["receipts"])
+
+    def test_banner_and_threshold_receipts_are_separate(self) -> None:
+        """同名实收按格式归类, 补充收入逐笔记录, 达标事件只承认明确的客户端日志."""
+        # 全屏单笔和 Banner 单笔都不足一美分. SDK 的补充点位与 FA 记录是两处观察, 不能重复计数.
+        logs = [f"[AdsManager] event=ad_impression ad_format=REWARDED ad_unique_id={FIRST}-L1",
+                "[AdsManager] event=ad_impression ad_format=BANNER",
+                "[AdsManager] event=Ad_Impression_Revenue ad_format=REWARDED",
+                "V FA : Logging event (FE): Ad_Impression_Revenue, Bundle[{ad_format=REWARDED}]",
+                "V FA : Logging event (FE): Ad_Impression_Revenue, Bundle[{ad_format=BANNER}]",
+                "V FA : Logging event (FE): Total_Ads_Revenue_001, Bundle[{currency=USD,value=0.011}]"]
+        view = analysis.analyze([], logs)
+        self.assertEqual([0], view["points"][-1]["logs"])
+        self.assertEqual([[1], [2, 4], [5]], [item["logs"] for item in view["revenuePoints"]])
+        self.assertEqual(1, view["banner"])
+        self.assertEqual(2, view["receipts"]["ad_impression"])
+        self.assertIsNone(view["metrics"]["revenue"])
+
+        # 仅有实收或补充点位时, 既不猜历史余额也不推定阈值事件已发送.
+        self.assertIsNone(analysis.analyze([], logs[:-1])["revenuePoints"][-1]["seen"])
+
+    def test_partial_firebase_overlap_keeps_other_loads(self) -> None:
+        """同名点位一笔被两端同时记录, 另一笔只有 FA, 仍按两条独立加载核对."""
+        requests = [event(i, "LoadRequested", LoadId=f"{FIRST}-L{i}") for i in (1, 2)]
+        logs = [f"V FA : Logging event (FE): ls_ad_request, Bundle[{{ad_unique_id={FIRST}-L{i}}}]" for i in (1, 2)]
+        logs.append(f"[AdsManager] event=ls_ad_request load={FIRST}-L1")
+        point = next(row for row in analysis.analyze(requests, logs)["points"] if row["name"] == "ls_ad_request")
+        self.assertEqual((2, "paired", [1, 2]), (point["seen"], point["status"], point["logs"]))
+
+    def test_default_reporter_receipts_use_the_real_event_keys(self) -> None:
+        """用 UnityFirebaseReporter 的实际日志布局核对七点位, 验证同名 Banner 调用独立于全屏的配对."""
+        # 先缺货被拒, 再用已加载的库存展示并获得收益. 机会用逐条 EventId, 失败和收入取不同的主键.
+        decision = FIRST + "-D1"
+        load = FIRST + "-L2"
+        rejected = FIRST + "-S3"
+        show = FIRST + "-S4"
+        rows = [event(1, "DecisionSelected", DecisionId=decision), event(2, "LoadRequested", LoadId=load),
+                event(3, "ShowRejected", ShowId=rejected, RejectReason="NoInventory"),
+                event(4, "LoadSucceeded", LoadId=load), event(5, "ShowSucceeded", ShowId=show, LoadId=load),
+                event(6, "RevenuePaid", ShowId=show, LoadId=load, RevenueId=FIRST + "-R5", RevenueUsd=0.006)]
+        entries = [f"ls_ad_decision, ad_format=REWARDED, decision_id={decision}",
+                   f"ls_ad_snapshot, decision_id={decision}", f"ls_ad_request, ad_unique_id={load}",
+                   f"ls_fail_display, show_id={rejected}", f"ls_ad_opportunity, show_id={rejected}, event_id={FIRST}-E3",
+                   f"ls_ad_load, ad_unique_id={load}", f"ls_ad_opportunity, show_id={show}, event_id={FIRST}-E5",
+                   f"ad_impression, ad_format=REWARDED, ad_unique_id={load}, show_id={show}, revenue_id={FIRST}-R5",
+                   "ad_impression, ad_format=BANNER"]
+        source = "I Unity : [AdsManager] [2026-12-22 15:27:56] [UnityFirebaseReporter.cs:98] Firebase event="
+        logs = events.sdk_lines("\n".join(source + entry + ", 客户端调用完成." for entry in entries).encode())
+        view = analysis.analyze(rows, logs)
+
+        # 完整标识在中文尾注之前结束, 逐条消费机会和收入, 额外的 Banner 不能把全屏判成重复.
+        self.assertEqual(7, len(view["points"]))
+        self.assertTrue(all(item["status"] == "paired" for item in view["points"]))
+        self.assertEqual("paired", view["decisions"][0]["pairing"])
+        self.assertEqual([7], view["points"][-1]["logs"])
+        self.assertEqual([8], view["revenuePoints"][0]["logs"])
 
     def test_late_zero_pending_duplicate_and_unmatched(self) -> None:
         """先正常关闭, 再收到首笔零价和重复收益, 另两次分别实收和待结算."""

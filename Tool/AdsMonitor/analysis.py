@@ -12,6 +12,7 @@ from events import (
     POINTS,
     REJECT,
     SHOW_SOURCES,
+    SUPPLEMENTAL_REVENUE,
     Row,
     enum_name,
     expected_points,
@@ -196,8 +197,32 @@ def _metrics(loads: list[Row], shows: list[Row], decisions: list[Row]) -> Row:
     }
 
 
-def _point_summary(rows: list[Row], logs: list[Row]) -> list[Row]:
-    """从 rows 和 logs 生成点位对照表, 有完整标识时逐笔核对, 缺少标识时只比较次数."""
+def _feedback(logs: list[Row]) -> dict[str, list[int]]:
+    """从 logs 按广告格式和阶段选取平台或 SDK 的反馈行号, 单独保留原始来源和点位投递证据."""
+    # MAX 的原生回调可早于 Unity 主线程数十秒. 不靠时间差猜配, 同格式同阶段优先用 MAX 完整回调源.
+    native = {(line["format"], line["maxEvent"]) for line in logs if line["maxEvent"]}
+    groups: dict[str, list[int]] = defaultdict(list)
+    sdk_banner = {"banner_loaded": "loaded", "banner_failed": "load_failed", "banner_retry": "retry"}
+    for index, line in enumerate(logs):
+        fmt = line["format"]
+        stage = line["maxEvent"]
+        if not stage and line["callback"]:
+            stage = sdk_banner.get(line["callback"], line["callback"])
+            if (fmt, stage) in native:
+                continue
+        if not stage:
+            continue
+
+        # Banner 的原生显隐是视图操作. 它和刷新、加载、收益都独立于全屏展示次数.
+        if fmt == "BANNER":
+            stage = "banner_failed" if stage == "load_failed" else "banner_" + stage
+        line["feedback"] = stage
+        groups[stage].append(index)
+    return dict(groups)
+
+
+def _point_summary(rows: list[Row], logs: list[Row], feedback: dict[str, list[int]]) -> list[Row]:
+    """从 rows 和 logs 生成七点位核对表, feedback 仅作为关联阶段的独立证据, 不参与配对."""
     expected: dict[str, list[int]] = defaultdict(list)
     received: dict[str, list[int]] = defaultdict(list)
     for index, event in enumerate(rows):
@@ -212,6 +237,10 @@ def _point_summary(rows: list[Row], logs: list[Row]) -> list[Row]:
             "ls_ad_request": ("LoadId", "load"), "ls_ad_load": ("LoadId", "load"),
             "ls_ad_opportunity": ("EventId", "event"), "ls_fail_display": ("ShowId", "show"),
             "ad_impression": ("LoadId", "load")}
+    # 展示回调只说明已展示这一阶段. 一次机会还可以有请求、提交、关闭等多条实际 Firebase 事件.
+    related = {"ls_ad_load": sorted(feedback.get("loaded", []) + feedback.get("load_failed", [])),
+               "ls_ad_opportunity": feedback.get("shown", []), "ls_fail_display": feedback.get("failed", []),
+               "ad_impression": feedback.get("revenue", [])}
     points = []
     for key, title in POINTS.items():
         indexes = expected.get(key, [])
@@ -236,9 +265,23 @@ def _point_summary(rows: list[Row], logs: list[Row]) -> list[Row]:
             else:
                 status = "equal" if len(indexes) == len(traces) else "different"
         points.append({"name": key, "title": title, "expected": len(indexes) if rows else None,
-                       "seen": len(traces) if received else None, "status": status,
-                       "events": indexes, "logs": traces, "missing": missing})
+                       "seen": len(traces) if traces or (rows and received) else None, "status": status,
+                       "events": indexes, "logs": traces, "missing": missing, "feedback": related.get(key, [])})
     return points
+
+
+def _revenue_points(logs: list[Row], feedback: dict[str, list[int]]) -> list[Row]:
+    """按 logs 的明确调用记录列出 Banner 与补充收入, feedback 中的 Banner 收益只展示回调次数."""
+    # 仅全屏有 JSONL 关联键. 补充点位与标准实收同源, 不再相加, 也不从已见回调反推历史余额.
+    groups = {"banner": "Banner 单次广告实收", **SUPPLEMENTAL_REVENUE}
+    result = []
+    for key, title in groups.items():
+        banner = key == "banner"
+        name = "ad_impression" if banner else key
+        traces = [i for i, entry in enumerate(logs) if entry["name"] == name and (not banner or entry["format"] == "BANNER")]
+        result.append({"id": key, "name": name, "title": title, "seen": len(traces) if traces else None,
+                       "logs": traces, "feedback": feedback.get("banner_revenue", []) if banner else []})
+    return result
 
 
 def _diagnose(rows: list[Row], logs: list[Row], loads: list[Row], shows: list[Row], decisions: list[Row],
@@ -251,7 +294,7 @@ def _diagnose(rows: list[Row], logs: list[Row], loads: list[Row], shows: list[Ro
         checks.append({"title": title, "detail": detail, "tone": state, "tab": tab})
 
     if not rows:
-        add("本地明细", "完整决策和结算需要 AdsTracking 的 JSONL 分卷.", "quiet", "events")
+        add("本地明细", "当前只有日志, 完整决策需要 AdsTracking 分卷.", "quiet", "logs")
         callbacks = Counter(entry["callback"] for entry in logs)
         if callbacks["load_failed"] or callbacks["retry"]:
             add("加载反馈", f"{callbacks['load_failed']} 条失败 · {callbacks['retry']} 条重试安排", "warn", "logs")
@@ -330,13 +373,22 @@ def analyze(rows: list[Row], lines: list[str], invalid: int = 0, duplicates: int
     loads = _loads(ordered)
     shows, discarded = _shows(ordered)
     # 若接收器与 FA 同时记录同类点位, 优先按接收器核对. 两个观察位置不能相加.
-    traced = {(r["name"], r["format"] == "BANNER") for r in logs if r["name"] and r["tag"] == "AdsManager"}
+    # 按每笔实际 ID 去重. 只有部分调用同时出现在两端时, 其他仅由 FA 记录的调用依然可见.
+    def receipt_key(line: Row) -> tuple[str, bool, str]:
+        """返回日志 line 的点位、是否 Banner 及最具体的关联键, 缺键时只能按同类记录的次数匹配."""
+        identity = line["event"] or line["revenue"] or line["show"] or line["load"] or line["decision"]
+        return line["name"], line["format"] == "BANNER", identity
+
+    traced = Counter(receipt_key(r) for r in logs if r["name"] and r["tag"] == "AdsManager")
     for log in logs:
-        if log["tag"].upper() == "FA" and (log["name"], log["format"] == "BANNER") in traced:
+        if log["tag"].upper() == "FA" and log["name"] and traced[receipt_key(log)]:
+            traced[receipt_key(log)] -= 1
             log["name"] = ""
     decisions = _decisions(ordered, loads, shows, logs)
     metrics = _metrics(loads, shows, decisions)
-    points = _point_summary(ordered, logs)
+    feedback = _feedback(logs)
+    points = _point_summary(ordered, logs, feedback)
+    revenue_points = _revenue_points(logs, feedback)
     checks = _diagnose(ordered, logs, loads, shows, decisions, metrics, points, invalid, discarded, duplicates)
 
     # 动态构建实际出现过的格式, 单格式游戏无需提供其他格式的配置.
@@ -353,7 +405,8 @@ def analyze(rows: list[Row], lines: list[str], invalid: int = 0, duplicates: int
             receipts[entry["name"]] += 1
     return {"metrics": metrics, "formats": by_format, "decisions": decisions, "loads": loads,
             "callbacks": Counter(line["callback"] for line in logs if line["callback"]),
+            "feedback": feedback, "revenuePoints": revenue_points,
             "shows": shows, "points": points, "checks": checks, "platforms": platform_status(logs),
             "receipts": receipts, "events": ordered, "logs": logs, "invalid": invalid, "duplicates": duplicates,
             "test": any(fields(r["Data"].get("Adopted")).get("IsTest") is True for r in ordered),
-            "banner": sum(r["name"] == "ad_impression" and r["format"] == "BANNER" for r in logs)}
+            "banner": len(revenue_points[0]["logs"])}

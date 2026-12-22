@@ -150,6 +150,8 @@ button.metric:hover:not(:disabled) { color: var(--ink); background: white; borde
 .overview-grid { margin: 16px 0; display: grid; grid-template-columns: minmax(0, 1.16fr) minmax(390px, 1fr); gap: 16px; }
 .diagnostics, .graph { padding: 19px 21px 12px; min-height: 284px; }
 .graph { display: flex; flex-direction: column; }
+.graph .table-wrap { margin-top: 16px; }
+.graph .table-wrap :is(th, td) { padding-inline: 8px; }
 .legend, .legend-item { display: flex; align-items: center; gap: 16px; }
 .legend { flex-wrap: wrap; }
 button.legend-item { color: #566880; gap: 6px; border: none; font-weight: 400; font-size: 12px; padding: 0; height: 24px; }
@@ -389,7 +391,7 @@ button.trace-row.selected { background: var(--blue-bg); }
   nav button, .sidebar-footer button { flex: 1; min-width: 30px; }
   .sidebar-footer { width: 34px; }
   nav { width: 100%; }
-  .point-table :is(th, td):nth-child(2) { display: none; }
+  .point-table :is(th, td):nth-child(2) { white-space: normal; min-width: 100px; }
   .point-table :is(th, td) { font-size: 11px; padding-inline: 6px; }
   .point-table td code { font-size: 11px; }
 }

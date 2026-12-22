@@ -20,7 +20,11 @@ OPPORTUNITY = {"ShowRequested", "ShowRejected", "ShowSubmitted", "ShowSucceeded"
 POINTS = {
     "ls_ad_decision": "选档摘要", "ls_ad_snapshot": "决策快照", "ls_ad_request": "加载请求",
     "ls_ad_load": "加载结果", "ls_ad_opportunity": "展示机会状态", "ls_fail_display": "展示失败详情",
-    "ad_impression": "已归属全屏收益",
+    "ad_impression": "单次广告实收",
+}
+SUPPLEMENTAL_REVENUE = {
+    "Ad_Impression_Revenue": "全屏与 Banner 逐笔补充",
+    "Total_Ads_Revenue_001": "累计达标 · 默认 0.01 USD",
 }
 
 
@@ -98,6 +102,23 @@ MAX_INIT_KEY = re.compile(r"(\[AppLovinSdkInitializationConfiguration\] Initiali
 MAX_REWARDED_INTER = re.compile(r"\[AppLovinSdk\]\s+Unknown ad format:\s*REWARDED_INTER\s*$")
 MAX_RESUBSCRIBE = re.compile(r"\[AppLovinCommunicator\] Attempting to re-subscribe subscriber "
                              r"\(\d+\) to topic \(max_revenue_events\)\s*$")
+# MAX Unity 9.7.1 的插屏回调既有 OnInterstitialLoadedEvent, 也有 OnInterstitialAdRevenuePaidEvent.
+MAX_CALLBACK = re.compile(
+    r"\[AppLovin MAX\] Invoking event: On(Interstitial|Rewarded|AppOpen|Banner)(?:Ad)?"
+    r"(Loaded|LoadFailed|Displayed|FailedToDisplay|DisplayFailed|Hidden|Clicked|RevenuePaid|ReceivedReward)Event\b"
+)
+MAX_FORMAT = {"Interstitial": "INTER", "Rewarded": "REWARDED", "AppOpen": "APPOPEN", "Banner": "BANNER"}
+MAX_STAGE = {"Loaded": "loaded", "LoadFailed": "load_failed", "Displayed": "shown", "FailedToDisplay": "failed",
+             "DisplayFailed": "failed", "Hidden": "closed", "Clicked": "clicked", "RevenuePaid": "revenue",
+             "ReceivedReward": "reward"}
+MAX_BANNER_ACTION = re.compile(r"\[MaxUnityAdManager\] (Creating|Showing|Hiding|Destroying) BANNER with ad unit id\b")
+MAX_BANNER_REFRESH = re.compile(r"\[MaxUnityAdManager\] (Starting|Stopping) BANNER auto refresh\b")
+MAX_VIEW_STAGE = {"Creating": "created", "Showing": "shown", "Hiding": "hidden", "Destroying": "destroyed",
+                  "Starting": "refresh_start", "Stopping": "refresh_stop"}
+MAX_UNIT = re.compile(r"\. Params?: ([a-fA-F0-9]{16})(?:,|$)")
+MAX_LATENCY = re.compile(r"\blatency: (\d{1,12})(?=[,\]]|$)")
+MAX_REVENUE = re.compile(r"\brevenue: (\d{1,16}(?:\.\d{1,32})?(?:[eE][+-]?\d{1,3})?)(?=[,\]]|$)")
+MAX_CODE = re.compile(r"\bcode: ([a-zA-Z0-9_-]{1,48})(?=[,\]]|$)")
 RECEIPT = re.compile(r"(?:^|\s)event=([a-zA-Z_][\w.]{0,99})(?=\s|,|$)")
 FIREBASE_EVENT = re.compile(r"Logging event \(FE\):\s*(?:origin=[^,]+,\s*)?(?:name=)?([a-zA-Z_][\w]{0,39})(?=[\s,(]|$)")
 PARAMETER = re.compile(r"\b(decision(?:_id)?|load|ad_unique_id|ad_format|format|show_id|event_id|revenue_id)=([^\s,}]*)")
@@ -116,15 +137,44 @@ def redact_log(line: str) -> str:
     return MAX_INIT_KEY.sub(r"\1[已隐藏]", SECRET.sub(r"\1\2[已隐藏]", line))
 
 
+def _max_callback_line(line: str, match: re.Match[str]) -> str:
+    """从匹配 match 的 MAX 日志 line 仅保留事件和允许的标量, 重导入同一行仍能还原相同结果."""
+    # 原始 AdInfo、奖励内容或错误说明可能含有渠道参数和标识符. 单元只接受 MAX 的十六位 ID.
+    header = line[:match.end()]
+    unit = MAX_UNIT.match(line, match.end())
+    if unit:
+        header += ". Params: " + unit[1]
+
+    # 仅在收益回调中读取金额, 其他阶段的 revenue 可能只是估值. 故障仅保留错误码和固定分类.
+    if match[2] == "RevenuePaid":
+        paid = MAX_REVENUE.search(line, match.end())
+        if paid and number(float(paid[1])) is not None:
+            header += ", revenue: " + paid[1]
+    elif match[2] in {"LoadFailed", "DisplayFailed", "FailedToDisplay"}:
+        code = MAX_CODE.search(line, match.end())
+        if code:
+            header += ", code: " + code[1]
+        if "Unable to resolve host" in line or "reason=DNS" in line:
+            header += ", reason=DNS"
+    latency = MAX_LATENCY.search(line, match.end())
+    if latency:
+        header += ", latency: " + latency[1]
+    return header
+
+
 def sdk_lines(content: bytes) -> list[str]:
     """从日志字节 content 提取 SDK 与关联平台记录, 排除无关游戏输出并遮盖常见密钥."""
     selected = []
     for raw in content.decode("utf-8-sig", errors="replace").splitlines():
         line = raw.strip()
         header = LOG_HEADER.search(line)
-        # 单独收集目标进程的 SDK、归因和崩溃信息. 普通 Unity 调试输出不落盘.
-        if "[AdsManager]" not in line and not (header and header[2].lower() != "unity"):
-            continue
+        # Unity 的 MAX 回调与游戏调试信息共用标签. 采集时先裁剪, 即使参数里出现 SDK 前缀也不能落原文.
+        if not header or header[2].lower() == "unity":
+            callback = MAX_CALLBACK.search(line)
+            if callback:
+                line = _max_callback_line(line, callback)
+            elif "[AdsManager]" not in line:
+                continue
         selected.append(redact_log(line[:16384]))
     return selected
 
@@ -163,8 +213,11 @@ def log_record(line: str) -> Row:
     # 一个日志文件可能拼接多轮启动. 用 SDK 自带的完整关联键确定归属, 短标识只用于展示.
     sessions = {match[1] for value in args.values() if (match := SESSION_KEY.fullmatch(value))}
     name = receipt[1] if receipt else ""
-    if native and native[1] in POINTS and (len(sessions) == 1 or args.get("ad_format") == "BANNER"):
-        name = native[1]
+    if native:
+        # 补充收入没有全屏的关联键. 仅对明确的事件名和标量参数承认调用, 不用游戏普通日志补数.
+        identified = len(sessions) == 1 or (native[1] == "ad_impression" and args.get("ad_format") == "BANNER")
+        if (native[1] in POINTS and identified) or native[1] in SUPPLEMENTAL_REVENUE:
+            name = native[1]
     # 原生格式解析和收益主题订阅均是独立诊断. 只认 MAX 明确的原文, 不充当加载或收益回调.
     max_issue = ""
     if not sdk and tag == "AppLovinSdk" and level == "E":
@@ -173,11 +226,23 @@ def log_record(line: str) -> Row:
         elif MAX_RESUBSCRIBE.search(line):
             max_issue = "max_revenue_events"
 
-    # Banner 的适配器日志只含单元 ID, 通过专属回调识别格式, 方便详情页与全屏日志区分.
+    # 显隐指令、平台回调、AdsManager 业务反馈和 Firebase 调用分别保留. 单纯启动刷新不能确认为展示.
     ad_format = "BANNER" if callback.startswith("banner_") else args.get("ad_format", args.get("format", "")).upper()
+    max_event = ""
+    if not sdk and tag == "AppLovinSdk":
+        action = MAX_BANNER_ACTION.search(line) or MAX_BANNER_REFRESH.search(line)
+        if action:
+            ad_format = "BANNER"
+            max_event = MAX_VIEW_STAGE[action[1]]
+    elif not sdk and tag == "Unity":
+        invoked = MAX_CALLBACK.search(line)
+        if invoked:
+            tag = "MAX Unity"
+            ad_format = MAX_FORMAT[invoked[1]]
+            max_event = MAX_STAGE[invoked[2]]
     return {
         "line": line, "time": when, "level": level, "tag": "AdsManager" if sdk else tag,
-        "maxIssue": max_issue,
+        "maxIssue": max_issue, "maxEvent": max_event,
         "callback": callback, "session": next(iter(sessions)) if len(sessions) == 1 else "",
         "name": name, "format": ad_format,
         "decision": args.get("decision_id", args.get("decision", "")),
@@ -186,10 +251,49 @@ def log_record(line: str) -> Row:
     }
 
 
+def _banner_status(logs: list[Row]) -> Row:
+    """按 logs 顺序跟踪视图的显隐和最近加载结果, 返回可回查的状态及证据行号."""
+    state: Row = {"name": "Banner", "status": "未观测", "tone": "quiet", "index": None}
+    visibility: tuple[str, str, int] | None = None
+    for index, entry in enumerate(logs):
+        message = entry["line"]
+        stage = entry["maxEvent"] if entry["format"] == "BANNER" else ""
+
+        # MAX 的创建和销毁是新的可见性边界. 兼容游戏以 banner=shown/hidden 输出的旧日志.
+        if stage in ("created", "destroyed"):
+            visibility = None
+            state.update(status="已创建" if stage == "created" else "已销毁", tone="quiet", index=index)
+        elif stage in ("shown", "hidden", "closed") or "banner=shown" in message or "banner=hidden" in message:
+            shown = stage == "shown" or "banner=shown" in message
+            visibility = ("已显示", "ok", index) if shown else ("已隐藏", "quiet", index)
+            state.update(status=visibility[0], tone=visibility[1], index=index)
+        elif stage in ("refresh_start", "refresh_stop") and visibility is None and state["tone"] != "bad":
+            state.update(status="自动刷新中" if stage == "refresh_start" else "已停刷新", tone="quiet", index=index)
+
+        # 预加载和自动刷新都可能在隐藏后返回. 成功可解除网络故障, 不能替代最后一次显隐指令.
+        elif stage == "loaded" or entry["callback"] == "banner_loaded":
+            if visibility is None:
+                state.update(status="已加载", tone="ok", index=index)
+            else:
+                state.update(status=visibility[0], tone=visibility[1], index=visibility[2])
+        elif stage == "load_failed" or entry["callback"] == "banner_failed":
+            code = re.search(r"\bcode(?:=|: )(\w+)", message)
+            status = {"NetworkError": "网络错误", "NetworkTimeout": "请求超时", "NoNetwork": "设备离线",
+                      "NoFill": "无填充"}.get(code[1] if code else "", "加载失败")
+            if "reason=DNS" in message:
+                status = "DNS 解析失败"
+            state.update(status=status, tone="bad", index=index)
+        elif entry["tag"] == "AdsManager" and "Banner" in message and "失败" in message:
+            state.update(status="异常", tone="bad", index=index)
+    return state
+
+
 def platform_status(logs: list[Row]) -> list[Row]:
     """从 logs 读取明确的初始化反馈和异常, 保留证据索引, 没有可验证回调时返回未知."""
     states = {name: {"name": name, "status": "未观测", "tone": "quiet", "index": None}
-              for name in ("MAX", "Firebase", "Adjust", "Banner")}
+              for name in ("MAX", "Firebase", "Adjust")}
+    production = any(line["tag"] == "Adjust" and "PRODUCTION: Adjust is running in Production mode" in line["line"]
+                     for line in logs)
     for index, entry in enumerate(logs):
         message = entry["line"]
         status = "异常"
@@ -210,24 +314,9 @@ def platform_status(logs: list[Row]) -> list[Row]:
         elif entry["tag"].upper() == "FA" and entry["name"]:
             name, status, tone = "Firebase", "已见客户端事件", "ok"
         elif "归因平台初始化调用完成" in message:
-            name, status, tone = "Adjust", "已调用初始化", "ok"
-        elif "banner=shown" in message or "banner=hidden" in message:
-            name = "Banner"
-            status, tone = ("已显示", "ok") if "banner=shown" in message else ("已隐藏", "quiet")
+            name, status, tone = "Adjust", "已调用初始化" + (" · 生产模式" if production else ""), "ok"
         elif "Firebase 依赖检查" in message and ("失败" in message or "超时" in message):
             name = "Firebase"
-        elif entry["callback"] == "banner_loaded":
-            name, status, tone = "Banner", "已加载", "ok"
-        elif entry["callback"] == "banner_failed":
-            # 旧版只记录 MAX 错误码. 只有明确的 DNS 标记才能把网络问题定位为域名解析失败.
-            name = "Banner"
-            code = re.search(r"\bcode=(\w+)", message)
-            status = {"NetworkError": "网络错误", "NetworkTimeout": "请求超时", "NoNetwork": "设备离线",
-                      "NoFill": "无填充"}.get(code[1] if code else "", "加载失败")
-            if "reason=DNS" in message:
-                status = "DNS 解析失败"
-        elif "Banner" in message and "失败" in message:
-            name = "Banner"
         elif "归因平台初始化失败" in message or "Adjust 初始化步骤异常" in message:
             name = "Adjust"
         elif "MaxSdkLifecycle.cs" in message and entry["level"] in "WEF":
@@ -235,7 +324,7 @@ def platform_status(logs: list[Row]) -> list[Row]:
         else:
             continue
         states[name].update(status=status, tone=tone, index=index)
-    return list(states.values())
+    return [*states.values(), _banner_status(logs)]
 
 
 def expected_points(event: Row) -> tuple[str, ...]:

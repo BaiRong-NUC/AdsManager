@@ -1,4 +1,4 @@
-import { escapeHtml as esc, eventLabel, formatBadge, formats, icon, labels, num, reasons, shortId, tier, time, usd } from './icons.js';
+import { escapeHtml as esc, eventLabel, feedbackLabels, formatBadge, formats, icon, labels, num, reasons, shortId, tier, time, usd } from './icons.js';
 
 const drawer = document.querySelector('#drawer');
 const root = document.querySelector('#detail');
@@ -163,12 +163,14 @@ function renderEvent(index) {
 
 /** 对照 view 中点位 name 的本地来源和出口记录, 首先列出可定位到 ID 的缺口. */
 export function inspectPoint(view, name) {
-  const point = view.points.find(item => item.name === name);
+  // 同名的 ad_impression 有全屏和 Banner 两种来源, 通过表格行标识选择对应证据.
+  const extra = view.revenuePoints?.find(item => item.id === name);
+  const point = extra || view.points.find(item => item.name === name);
   if (!point) return;
   session = view;
-  document.querySelector('#detailTitle').textContent = name;
-  const missing = new Set(point.missing);
-  const references = [...point.missing, ...point.events.filter(id => !missing.has(id))];
+  document.querySelector('#detailTitle').textContent = point.name + ' · ' + point.title;
+  const missing = new Set(point.missing || []);
+  const references = [...missing, ...(point.events || []).filter(id => !missing.has(id))];
   const rows = references.map(id => {
     const item = view.events[id];
     const d = item.Data;
@@ -176,14 +178,21 @@ export function inspectPoint(view, name) {
     return `<button class="trace-row" data-event="${id}"><time>${time(item.TimestampUtc)}</time>${eventLabel(item.EventType)}
       <small>${esc(shortId(key || item.EventId))}</small>${missing.has(id) ? '<span class="pill warn">缺调用记录</span>' : ''}</button>`;
   });
+  // 相关平台反馈只用于回查哪个阶段已经发生, Firebase 的逐笔调用始终另列.
+  const callbacks = (point.feedback || []).map(id => {
+    const line = view.logs[id];
+    return `<button class="trace-row" data-log="${id}"><time>${time(line.time)}</time>${formatBadge(line.format)}
+      ${esc(feedbackLabels[line.feedback] || line.feedback)}<small>${esc(line.tag)}</small></button>`;
+  });
   const lines = point.logs.map(id => {
     const line = view.logs[id];
     return `<button class="trace-row" data-log="${id}"><time>${time(line.time)}</time><span>${esc(line.format || line.tag)}</span>
       <small>${esc(shortId(line.load || line.decision || line.show || line.event))}</small></button>`;
   });
-  root.innerHTML = values([['本地可触发', point.expected], ['客户端记录', point.seen]])
-    + `<details open><summary>本地事件 · ${rows.length}</summary>${rows.join('') || '缺少本地事件'}</details>
-      <details open><summary>客户端记录 · ${lines.length}</summary>${lines.join('') || '未观测到对应的客户端调用'}</details>`;
+  root.innerHTML = values([['相关回调', callbacks.length || null], ['客户端调用', point.seen]])
+    + (callbacks.length ? `<details open><summary>广告回调 · ${callbacks.length}</summary>${callbacks.join('')}</details>` : '')
+    + (extra ? '' : `<details open><summary>本地事件 · ${num(point.expected)}</summary>${rows.join('') || '缺少本地事件'}</details>`)
+    + `<details open><summary>客户端调用 · ${num(point.seen)}</summary>${lines.join('') || '未观测到对应的客户端调用'}</details>`;
   root.scrollTop = 0;
   if (!drawer.open) drawer.showModal();
 }

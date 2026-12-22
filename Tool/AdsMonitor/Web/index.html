@@ -84,12 +84,13 @@
       <p>手机开启 USB 调试并授权电脑后, 刷新设备. 搜索包名并选择游戏, 点击「开始监控」. 工具会等候游戏启动, 已运行的游戏会从当前进程开始时回读.</p>
       <p>重启应用会重新打开当前游戏. 切换游戏前, 先停止并保存当前会话.</p>
       <h3>查看完整记录</h3>
-      <p>开发包默认开启 JSONL. 其他构建如需决策、库存、发奖和收益明细, 在调用 <code>AdsManager.Init(config)</code> 前设置 <code>config.Tracking.LocalFiles = true;</code>.</p>
+      <p>开发包默认开启 JSONL. 安卓观测包可用 <code>build-release.ps1 -LocalFiles</code> 构建, 同时记录本地事件与广告点位调用. 游戏也可在 <code>AdsManager.Init(config)</code> 前设置 <code>config.Tracking.LocalFiles = true;</code>.</p>
       <p>选择包名右侧的归档按钮可读取设备保留的分卷. 也可以从 <code>Android/data/&lt;包名&gt;/files/AdsTracking/</code> 取出文件离线导入.</p>
       <h3>离线复盘</h3>
       <p>点击「导入日志」选择 SDK 分卷和同一次运行的 Logcat, 或观测台导出的完整 JSON. 纯文本可以单独导入. 通过「逐条复盘」播放、拖动进度或跳到下一处异常.</p>
       <h3>理解结果</h3>
-      <p>点位核对依赖可见的客户端接收记录. 缺少对应日志时显示未观测. 收益只累计已确认展示并带有唯一收益标识的全屏收入, Banner 单列.</p>
+      <p>仅日志模式可查看 MAX 加载、显隐、收益和奖励回调. 客户端调用需要 SDK 接收日志或 Firebase 前端事件记录. 远程入库需在分析平台核对.</p>
+      <p>全屏和 Banner 均按单次实收记录 ad_impression. 启用补充收入时, Ad_Impression_Revenue 逐笔记录, Total_Ads_Revenue_001 在累计达标时记录本轮全额, 默认门槛为 0.01 美元.</p>
       <p id="paths" class="mono"></p>
     </div>
   </dialog>

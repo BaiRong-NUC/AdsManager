@@ -1,4 +1,4 @@
-import { escapeHtml as esc, eventLabel, formatBadge, formats, icon, labels, num, pill, reasons, shortId, tier, time, usd } from './icons.js';
+import { escapeHtml as esc, eventLabel, feedbackLabels, formatBadge, formats, icon, labels, num, pill, reasons, shortId, tier, time, usd } from './icons.js';
 
 export const pages = {
   overview: ['运行概览', 'grid'], decisions: ['选档决策', 'layers'], loads: ['加载记录', 'cloud'],
@@ -10,11 +10,7 @@ const pairLabels = { paired: ['已配对', 'ok'], duplicate: ['重复', 'bad'], 
   equal: ['次数一致', 'blue'], unknown: ['未观测', 'quiet'], different: ['有差异', 'warn'], unused: ['未触发', 'quiet'] };
 const pageSize = 30;
 const titleCase = {live: '设备监控', import: '本地导入', device: '设备历史'};
-// 概览和客户端日志筛选共用相同回调名. Banner 只进入日志统计, 与全屏加载和收益分开显示.
-const callbackLabels = {
-  shown: '展示反馈', revenue: '收益回调', failed: '展示失败', load_failed: '加载失败', retry: '安排重试', expired: '库存失效',
-  banner_loaded: 'Banner 加载成功', banner_failed: 'Banner 加载失败', banner_retry: 'Banner 网络重试',
-};
+const loadFeedback = new Set(['loaded', 'load_failed', 'retry', 'expired', 'banner_loaded', 'banner_failed', 'banner_retry']);
 
 /** 为空的视图显示原因 message 和下一步 action. */
 export function empty(message, action = '') {
@@ -63,12 +59,12 @@ function metrics(view) {
   const m = view.metrics;
   // 只有日志时展示确实出现的原文次数. 不用没有展示键的回调推算实际收入.
   if (!view.events.length) {
-    const observed = view.callbacks;
+    const observed = view.feedback || {};
     const warnings = view.logs.filter(line => 'WEF'.includes(line.level)).length;
     return `<section class="metrics">
       ${metric('logs', 'terminal', '日志行数', num(view.logs.length), '目标 SDK 与关联平台', 'blue')}
-      ${metric('logs', 'display', '展示反馈', num(observed.shown), '可见的展示回调', 'teal')}
-      ${metric('logs', 'coin', '收益回调', num(observed.revenue), '可见的回调次数', 'violet')}
+      ${metric('shows', 'display', '全屏展示反馈', num(observed.shown?.length), 'Banner 显示 ' + num(observed.banner_shown?.length) + ' 次', 'teal')}
+      ${metric('shows', 'coin', '全屏收益回调', num(observed.revenue?.length), 'Banner 收益回调 ' + num(observed.banner_revenue?.length) + ' 次', 'violet')}
       ${metric('logs', 'warn', '警告与错误', num(warnings), '查看客户端日志', 'amber')}
     </section>`;
   }
@@ -87,11 +83,24 @@ function metrics(view) {
 function comparison(view) {
   const series = Object.entries(view.formats);
   if (!series.length) {
-    const observed = Object.entries(view.callbacks);
-    const rows = observed.map(([key, count]) => `<button class="check" data-callback="${esc(key)}">
-      ${icon('terminal', 15)}<b>${esc(callbackLabels[key])}</b><span class="check-detail">${num(count)} 条</span>${icon('right', 14)}</button>`);
-    return `<div class="block-head"><h2>SDK 日志反馈</h2>${pill('仅日志', 'quiet')}</div>
-      ${rows.length ? `<div class="checks">${rows.join('')}</div>` : empty('尚无加载或展示反馈', '可在事件与日志中查看平台初始化记录')}`;
+    // 纯日志时按格式列出各阶段可见次数, 保留点击筛选. 不从平台回调反推 SDK 事件或结算.
+    const counts = new Map();
+    for (const line of view.logs) {
+      if (!line.feedback) continue;
+      const group = line.format || '未知';
+      if (!counts.has(group)) counts.set(group, {});
+      const stages = counts.get(group);
+      const key = line.feedback.replace(/^banner_/, '');
+      stages[key] = (stages[key] || 0) + 1;
+    }
+    const rows = Array.from(counts, ([format, stages]) => {
+      const failed = format === 'BANNER' ? stages.failed : stages.load_failed;
+      return row(`data-go="logs" data-format="${esc(format)}"`, [formatBadge(format), num(stages.loaded),
+        num(failed), num(stages.shown), num(stages.revenue), num(stages.reward)]);
+    });
+    return `<div class="block-head"><h2>广告回调与显隐</h2>${pill('仅日志', 'quiet')}</div>
+      ${rows.length ? table(['格式', '加载成功', '加载失败', '显示', '收益回调', '发奖', ''], rows.join('')) :
+        empty('尚无加载或展示反馈', '可在事件与日志中查看平台初始化记录')}`;
   }
   const stages = [['decisions', '选档', 'decisions'], ['requests', '发单', 'loads'], ['loaded', '加载成功', 'loads'],
     ['opportunities', '展示机会', 'shows'], ['shown', '确认展示', 'shows'], ['settled', '收益结算', 'shows']];
@@ -200,14 +209,30 @@ export function overview(view) {
     ${platformStrip(view.platforms)}${latest}</section>`;
 }
 
-/** 为当前 view 构造七点位对照, 只展示客户端日志能够支持的证据. */
+/** 用点位 item 的实际证据区分平台反馈、已见调用和可逐笔核对的结果. */
+function pointRow(item) {
+  let result = pairLabels[item.status] || pairLabels.unknown;
+  if (!item.status || item.status === 'unknown') {
+    if (item.logs.length) result = ['已见调用', 'blue'];
+    else if (item.feedback?.length) result = ['仅见回调', 'quiet'];
+    else if (item.expected) result = ['仅本地事件', 'quiet'];
+  }
+  return row(`data-point="${esc(item.id || item.name)}"`, [`<code>${esc(item.name)}</code>`,
+    esc(item.title), num(item.feedback?.length || null), num(item.expected), num(item.seen), pill(...result)]);
+}
+
+/** 按照 view 的证据显示全屏七点位, Banner 和补充收益单列以免重复累计. */
 function pointsPanel(view) {
-  const items = view.points.map(item => row(`data-point="${item.name}"`, [`<code>${esc(item.name)}</code>`,
-    esc(item.title), num(item.expected), num(item.seen), pill(...pairLabels[item.status])])).join('');
-  return `<section class="panel evidence point-table"><div class="block-head"><h2>七个自动点位</h2>
-    <span class="muted">Banner 单列 ${view.banner ? num(view.banner) + ' 条' : '未观测'}</span></div>
-    ${table(['事件名', '口径', '本地可触发', '客户端记录', '核对', ''], items)}
-    <p class="footnote">点击点位查看本地事件与客户端记录. 已配对表示完整 ID 匹配, 次数一致表示缺少逐笔关联键. 远程入库需在分析平台核对.</p></section>`;
+  const headers = ['事件名', '口径', '相关回调', '本地可触发', '客户端调用', '核对', ''];
+  const hasCalls = view.points.some(item => item.logs.length) || view.revenuePoints?.some(item => item.logs.length);
+  const source = [view.events.length ? '已读取 SDK 明细' : '缺少 SDK 明细', hasCalls ? '已见调用记录' : '缺少调用日志'];
+  return `<section class="panel evidence point-table"><div class="block-head"><h2>全屏广告 · 七个自动点位</h2>
+    <span class="muted">${source.join(' · ')}</span></div>
+    ${table(headers, view.points.map(pointRow).join(''))}
+    <p class="footnote">相关回调来自 MAX 或 AdsManager. 客户端调用仅统计明确的接收记录. 点击行可核对来源、时间和关联 ID.</p></section>
+    <section class="panel evidence point-table"><div class="block-head"><h2>Banner 与补充收益</h2></div>
+    ${table(headers, (view.revenuePoints || []).map(pointRow).join(''))}
+    <p class="footnote">ad_impression 按单次实收记录. 全屏和 Banner 的补充收入共用累计余额, 达标时 Total_Ads_Revenue_001 记录本轮全额. 实收汇总只计算标准点位一次.</p></section>`;
 }
 
 /** 根据当前 tab 定义筛选项和列名, 所有格式来自本次运行. */
@@ -218,26 +243,36 @@ function filterOptions(tab, view) {
     shows: [['shown', '确认展示'], ['failed', '展示失败'], ['rejected', '被拦截'], ['reward', '收到奖励'], ['pending', '待结算']],
     points: [['paired', '已配对'], ['missing', '记录不全'], ['duplicate', '重复'], ['unknown', '未观测']],
     events: [...new Set((view?.events || []).map(item => item.EventType))].map(name => [name, labels[name] || name]),
-    logs: [['warn', '警告与错误'], ['error', '仅错误'], ['point', '接收记录'], ...Object.entries(callbackLabels)],
+    logs: [['warn', '警告与错误'], ['error', '仅错误'], ['point', '接收记录'], ...Object.entries(feedbackLabels)],
   };
   return options[tab] || [];
 }
 
+/** 根据 tab、view 的实际记录以及 state 的日志选择决定列表模式. */
+function listMode(tab, view, state) {
+  if (tab === 'events') return state.stream;
+  if ((tab === 'loads' || tab === 'shows') && !view.events.length) return tab === 'loads' ? 'loadLogs' : 'showLogs';
+  return tab;
+}
+
 /** 生成表头和工具栏, state 保存当前筛选条件, 内容更新时不重建用户正在输入的字段. */
 export function pageShell(tab, view, state) {
-  const mode = tab === 'events' ? state.stream : tab;
-  const titles = {decisions: '选档明细', loads: '加载明细', shows: '展示机会', points: '决策与快照配对', history: '本地归档'};
+  const mode = listMode(tab, view, state);
+  const titles = {decisions: '选档明细', loads: '加载明细', shows: '展示机会', points: '决策与快照配对', history: '本地归档',
+    loadLogs: '加载回调 · 仅日志', showLogs: '展示与收益回调 · 仅日志'};
   const heading = tab === 'events' ? `<div class="segments"><button data-stream="events" class="${mode === 'events' ? 'active' : ''}">SDK 事件</button>
-    <button data-stream="logs" class="${mode === 'logs' ? 'active' : ''}">客户端日志</button></div>` : `<h2>${titles[tab]}</h2>`;
+    <button data-stream="logs" class="${mode === 'logs' ? 'active' : ''}">客户端日志</button></div>` : `<h2>${titles[mode]}</h2>`;
   const choices = filterOptions(mode, view);
   const options = (id, caption, pairs, value) => `<select id="${id}" aria-label="${caption}"><option value="">${caption}</option>
     ${pairs.map(([key, title]) => `<option value="${esc(key)}" ${key === value ? 'selected' : ''}>${esc(title)}</option>`).join('')}</select>`;
-  const names = Object.keys(view?.formats || {}).map(name => [name, formats[name] || name]);
-  const hint = mode === 'history' ? '搜索包名、设备或版本' : mode === 'logs' ? '搜索日志或点位' : '搜索 ID、单元或版位';
+  const logMode = ['logs', 'loadLogs', 'showLogs'].includes(mode);
+  const groups = logMode ? new Set(view.logs.map(line => line.format).filter(Boolean)) : Object.keys(view?.formats || {});
+  const names = Array.from(groups, name => [name, formats[name] || name]);
+  const hint = mode === 'history' ? '搜索包名、设备或版本' : logMode ? '搜索日志或点位' : '搜索 ID、单元或版位';
   return `${tab === 'points' ? pointsPanel(view) : ''}<section class="panel listing">
     <div class="block-head toolbar">${heading}<div class="filters">
       <div class="with-icon"><span>${icon('search', 16)}</span><input id="search" placeholder="${hint}" aria-label="${hint}" value="${esc(state.query)}"></div>
-      ${mode !== 'logs' && tab !== 'history' && names.length ? options('filterFormat', '全部格式', names, state.format) : ''}
+      ${tab !== 'history' && names.length ? options('filterFormat', '全部格式', names, state.format) : ''}
       ${choices.length ? options('filterStatus', mode === 'events' ? '全部事件' : '全部状态', choices, state.status) : ''}
       ${tab === 'history' ? `<button class="square" data-action="history" aria-label="刷新历史">${icon('refresh')}</button>` : ''}
     </div></div><div id="listContent"></div></section>`;
@@ -246,7 +281,13 @@ export function pageShell(tab, view, state) {
 /** 根据 mode 从 view 或历史数据 history 取得列表, 附加原始数组索引以定位详情. */
 function itemsFor(mode, view, history) {
   if (mode === 'history') return history.slice();
-  if (mode === 'events' || mode === 'logs') return view[mode].map((raw, index) => ({raw, index, format: raw.Format})).reverse();
+  if (mode === 'events') return view.events.map((raw, index) => ({raw, index, format: raw.Format})).reverse();
+  if (['logs', 'loadLogs', 'showLogs'].includes(mode)) {
+    // 回调列表使用原始下标, 方便在日志原文、点位和回放间追溯. 不给缺少 JSONL 的回调分配展示 ID.
+    const entries = view.logs.map((raw, index) => ({raw, index, format: raw.format})).reverse();
+    if (mode === 'logs') return entries;
+    return entries.filter(({raw}) => raw.feedback && loadFeedback.has(raw.feedback) === (mode === 'loadLogs'));
+  }
   return view[mode === 'points' ? 'decisions' : mode].slice().reverse();
 }
 
@@ -255,7 +296,7 @@ function matches(mode, item, state) {
   if (state.format && item.format !== state.format) return false;
   if (state.query) {
     const search = state.query.trim().toLowerCase();
-    const words = item.raw?.EventType ? labels[item.raw.EventType] : reasons[item.reason || item.reject];
+    const words = feedbackLabels[item.raw?.feedback] || labels[item.raw?.EventType] || reasons[item.reason || item.reject];
     if (!(JSON.stringify(item) + (words || '')).toLowerCase().includes(search)) return false;
   }
   const filter = state.status;
@@ -272,18 +313,31 @@ function matches(mode, item, state) {
   if (mode === 'events') return item.raw.EventType === filter;
   if (mode === 'logs') {
     if (filter === 'point') return Boolean(item.raw.name);
-    if (!['warn', 'error'].includes(filter)) return item.raw.callback === filter;
+    if (!['warn', 'error'].includes(filter)) return (item.raw.feedback || item.raw.callback) === filter;
     return (filter === 'warn' ? 'WEF' : 'EF').includes(item.raw.level);
   }
   return true;
+}
+
+/** 将原生日志 raw 译成可定位的摘要, 保留原始级别, 点击可阅读原文. count 为概览折叠的连续次数. */
+function logSummary(raw, count) {
+  if (raw.maxIssue === 'REWARDED_INTER') {
+    return 'MAX 无法解析 REWARDED_INTER' + (count > 1 ? ` · 连续 ${num(count)} 条` : '');
+  }
+  if (raw.maxIssue === 'max_revenue_events') return 'MAX 收益主题 max_revenue_events 已有订阅, 收到重复订阅请求';
+  if (raw.tag === 'Adjust' && raw.line.includes('PRODUCTION: Adjust is running in Production mode')) {
+    return 'Adjust 正在生产模式运行 · 正式包环境提示';
+  }
+  return raw.line.replace(/^.*?\[AdsManager\]\s*(\[[^\]]+\]\s*){0,2}/, '')
+    .replace(/^.*?\[AppLovin MAX\] Invoking event: /, '')
+    .replace(/^.*?\[MaxUnityAdManager\] /, '');
 }
 
 /** 根据 entries 的原始日志内容和级别生成表格. */
 function logTable(entries) {
   const body = entries.map(({raw, index, count}) => {
     const level = ['E', 'F'].includes(raw.level) ? 'bad' : raw.level === 'W' ? 'warn' : 'quiet';
-    const line = count > 1 ? `MAX 无法解析 REWARDED_INTER · 连续 ${num(count)} 条` :
-      raw.line.replace(/^.*?\[AdsManager\]\s*(\[[^\]]+\]\s*){0,2}/, '');
+    const line = logSummary(raw, count);
     return row(`data-log="${index}"`, [clock(raw.time), pill(raw.level, level), esc(raw.tag),
       `<span class="log-line">${esc(line)}</span>`]);
   }).join('');
@@ -294,6 +348,11 @@ function logTable(entries) {
 function renderTable(mode, items) {
   if (mode === 'events') return table(eventHeaders, items.map(eventRow).join(''));
   if (mode === 'logs') return logTable(items);
+  if (mode === 'loadLogs' || mode === 'showLogs') {
+    const rows = items.map(({raw, index}) => row(`data-log="${index}"`, [clock(raw.time), formatBadge(raw.format),
+      esc(feedbackLabels[raw.feedback] || raw.feedback), esc(raw.tag), `<span class="log-line">${esc(logSummary(raw))}</span>`]));
+    return table(['时间', '格式', '阶段', '来源', '记录', ''], rows.join(''));
+  }
   if (mode === 'history') return table(['记录时间', '应用 / 文件', '设备', '版本', '来源', '事件', '日志', ''],
     items.map(item => row(`data-history="${esc(item.id)}"`, [esc(time(item.first ?? item.created, true)),
       clip(item.package || item.label), esc(item.model || '—'), esc(item.version || '—'),
@@ -325,7 +384,7 @@ function renderTable(mode, items) {
 
 /** 按 tab 和筛选状态 state 对 view 进行分页, history 独立于当前观测会话. */
 export function listContent(tab, view, history, state) {
-  const mode = tab === 'events' ? state.stream : tab;
+  const mode = listMode(tab, view, state);
   const all = itemsFor(mode, view, history);
   const filtered = all.filter(item => matches(mode, item, state));
   const last = Math.max(1, Math.ceil(filtered.length / pageSize));
@@ -333,6 +392,9 @@ export function listContent(tab, view, history, state) {
   const start = (state.page - 1) * pageSize;
   const visible = filtered.slice(start, start + pageSize);
   if (!visible.length) {
+    if (!view?.events.length && ['points', 'decisions', 'events'].includes(mode)) {
+      return empty('缺少 SDK 本地明细', '当前会话仅有日志. 开启 Tracking.LocalFiles 后可核对决策、库存和展示 ID.');
+    }
     return all.length ? empty('没有符合筛选条件的记录', '尝试其他关键词或清除筛选条件') :
       empty(mode === 'history' ? '还没有历史会话' : '本次运行暂无此类记录');
   }

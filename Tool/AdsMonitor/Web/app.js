@@ -498,7 +498,6 @@ document.addEventListener('click', async event => {
     else if (data.log != null) inspect(view, Number(data.log), true);
     else if (data.history) await loadSession(data.history, data.history === status.id && status.active);
     else if (data.point) inspectPoint(view, data.point);
-    else if (data.callback) await navigate('logs', {status: data.callback});
     else if (data.page) {
       filter.page += Number(data.page);
       renderList();

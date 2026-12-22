@@ -50,6 +50,15 @@ export function pill(label, tone = 'quiet') {
 }
 
 export const formats = { INTER: '插屏', REWARDED: '激励', APPOPEN: '开屏', BANNER: '横幅' };
+// 仅表示日志中实际出现的反馈. MAX 的 RevenuePaid 在取到收入出口证据之前只作为平台回调展示.
+export const feedbackLabels = {
+  loaded: '加载成功', load_failed: '加载失败', retry: '安排重试', expired: '库存失效',
+  shown: '确认展示', failed: '展示失败', clicked: '点击', reward: '发奖回调', closed: '关闭', revenue: '收益回调',
+  banner_created: 'Banner 创建', banner_loaded: 'Banner 加载成功', banner_failed: 'Banner 加载失败',
+  banner_retry: 'Banner 网络重试', banner_shown: 'Banner 显示', banner_hidden: 'Banner 隐藏',
+  banner_refresh_start: 'Banner 启动刷新', banner_refresh_stop: 'Banner 停止刷新', banner_destroyed: 'Banner 销毁',
+  banner_clicked: 'Banner 点击', banner_revenue: 'Banner 收益回调',
+};
 export const labels = {
   DecisionSelected: '正式选档', DecisionResolved: '库存复核', LoadRequested: '请求加载',
   LoadSucceeded: '加载成功', LoadFailed: '加载失败', LoadRetryScheduled: '安排重试',

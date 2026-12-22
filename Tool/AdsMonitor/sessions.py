@@ -68,13 +68,16 @@ def report(view: Row) -> str:
             revenue = "—" if values["revenue"] is None else f"{values['revenue']:.8f}"
             lines.append(f"| {_markdown(FORMATS.get(fmt, fmt))} | {values['requests']} | {values['loaded']} | "
                          f"{values['opportunities']} | {values['shown']} | {values['rewards']} | {values['pending']} | {revenue} |")
-    lines.extend(["", "## 客户端点位", "", "| 名称 | 本地可触发 | 观测到的调用记录 |",
-                  "| --- | ---: | ---: |"])
-    for item in view["points"]:
-        left = item["expected"] if item["expected"] is not None else "—"
+    # 只列明确可观察的反馈, 全屏点位与 Banner 同名时通过口径列区分. 客户端投递单独核对.
+    lines.extend(["", "## 客户端点位", "", "| 名称 | 口径 | 相关回调 | 本地可触发 | 客户端调用 |",
+                  "| --- | --- | ---: | ---: | ---: |"])
+    for item in [*view["points"], *view["revenuePoints"]]:
+        title = "全屏单次广告实收" if item["name"] == "ad_impression" and not item.get("id") else item["title"]
+        feedback = len(item["feedback"]) or "—"
+        left = item["expected"] if item.get("expected") is not None else "—"
         right = item["seen"] if item["seen"] is not None else "—"
-        lines.append(f"| {item['name']} | {left} | {right} |")
-    lines.extend(["", "记录范围为设备本地事件和客户端调用证据. 远程入库需在对应平台核对.", "",
+        lines.append(f"| {item['name']} | {title} | {feedback} | {left} | {right} |")
+    lines.extend(["", "相关回调来自 MAX 或 AdsManager, 客户端调用只计明确的接收记录. 远程入库需在对应平台核对.", "",
                   "## 展示机会", "", "| 时间 | 格式 | 版位 | 结果 | ShowId | 收益 USD |",
                   "| --- | --- | --- | --- | --- | ---: |"])
     for show in view["shows"]:
@@ -402,7 +405,7 @@ class Monitor:
             if self.current.rows:
                 self.note = ""
             elif self.current.lines:
-                self.note = "已收到进程日志. SDK 分卷最多等待 10 秒写入, 完整明细需要开启 Tracking.LocalFiles."
+                self.note = "已收到进程日志. SDK 明细通常在 10 秒内写入, 仅日志模式可查看平台回调. 完整核对需开启 Tracking.LocalFiles."
             else:
                 self.note = "已连接进程, 等待游戏产生 SDK 事件."
 
