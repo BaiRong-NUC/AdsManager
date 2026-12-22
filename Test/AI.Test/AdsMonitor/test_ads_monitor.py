@@ -183,6 +183,36 @@ class LocalArchiveTests(unittest.TestCase):
         self.assertEqual([4, 10], view["feedback"]["banner_revenue"])
         self.assertFalse(view["receipts"])
 
+    def test_banner_receipt_without_native_view_logs(self) -> None:
+        """重放真机仅有客户端调用记录的情形, 收益可用于定位 Banner, 显隐和初始化各自保留原始证据."""
+        # 隔离版从游戏入口启动, 记录了 Firebase 出口, 没有 MAX 原生视图或 FA 初始化日志.
+        source = "I Unity : [AdsManager] [UnityFirebaseReporter.cs:101] Firebase event="
+        decision = source + f"ls_ad_decision, ad_format=INTER, decision_id={FIRST}-D3, 客户端调用完成."
+        banner = source + "ad_impression, ad_format=BANNER, 客户端调用完成."
+        view = analysis.analyze([], [decision, banner])
+        states = {item["name"]: item for item in view["platforms"]}
+        self.assertEqual(("已见客户端调用", 0), (states["Firebase"]["status"], states["Firebase"]["index"]))
+        self.assertEqual(("已见实收记录", 1), (states["Banner"]["status"], states["Banner"]["index"]))
+        self.assertFalse(view["feedback"])
+        self.assertEqual(1, view["banner"])
+
+        # 单独出现 MAX 收益回调时只能确认平台反馈. 后续显隐、失败及初始化应优先, 迟到的实收不能清除故障.
+        revenue = "I Unity : Debug [AppLovin MAX] Invoking event: OnBannerAdRevenuePaidEvent. Params: bn"
+        native = analysis.analyze([], [revenue])
+        self.assertEqual("已见收益回调", native["platforms"][-1]["status"])
+        self.assertEqual(0, native["banner"])
+        hidden = 'D AppLovinSdk: [MaxUnityAdManager] Hiding BANNER with ad unit id "bn"'
+        lines = [decision, banner, "I FA : App measurement initialized", hidden, banner]
+        observed = analysis.analyze([], lines)["platforms"]
+        self.assertEqual("Analytics 已初始化", observed[1]["status"])
+        self.assertEqual(("已隐藏", 3), (observed[-1]["status"], observed[-1]["index"]))
+        lines.extend(["W Unity : [AdsManager] MAX Banner 加载失败, id=bn, code=NetworkError.", revenue, banner])
+        self.assertEqual("网络错误", analysis.analyze([], lines)["platforms"][-1]["status"])
+
+        # 失败的调用和其他格式的实收均不能证明 Banner 已收款.
+        ignored = [banner.replace("客户端调用完成", "客户端调用失败"), banner.replace("BANNER", "INTER")]
+        self.assertEqual("未观测", analysis.analyze([], ignored)["platforms"][-1]["status"])
+
     def test_unity_callback_allowlist_and_log_round_trip(self) -> None:
         """筛选 Unity MAX 明确回调, 敏感字段和加载估值不落盘, 完整报告重开仍保留回调时序."""
         prefix = "1797924139.539 32324 32719 I Unity : Debug [AppLovin MAX] Invoking event: "

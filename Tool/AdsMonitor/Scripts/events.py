@@ -285,6 +285,12 @@ def _banner_status(logs: list[Row]) -> Row:
             state.update(status=status, tone="bad", index=index)
         elif entry["tag"] == "AdsManager" and "Banner" in message and "失败" in message:
             state.update(status="异常", tone="bad", index=index)
+        # 缺少原生视图日志时仍可定位单笔收益. 隐藏、销毁后也可能收到迟到收入, 因此只补空状态.
+        elif state["index"] is None and entry["format"] == "BANNER":
+            if stage == "revenue":
+                state.update(status="已见收益回调", tone="ok", index=index)
+            elif entry["name"] == "ad_impression":
+                state.update(status="已见实收记录", tone="ok", index=index)
     return state
 
 
@@ -324,6 +330,15 @@ def platform_status(logs: list[Row]) -> list[Row]:
         else:
             continue
         states[name].update(status=status, tone=tone, index=index)
+
+    # 某些设备缺少 FA 初始化日志. 只在没有更直接的状态时引用默认出口的调用完成记录.
+    firebase = states["Firebase"]
+    if firebase["index"] is None:
+        for index, entry in enumerate(logs):
+            if (entry["tag"] == "AdsManager" and entry["name"] and "Firebase event=" in entry["line"]
+                    and "客户端调用完成" in entry["line"]):
+                firebase.update(status="已见客户端调用", tone="ok", index=index)
+                break
     return [*states.values(), _banner_status(logs)]
 
 
