@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>AdsManager · SDK 观测台</title>
+  <link rel="stylesheet" href="/app.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <aside class="sidebar">
+    <div class="identity"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>AdsManager</div>
+    <nav id="nav" aria-label="观测页面"></nav>
+    <div class="sidebar-footer">
+      <button id="directory" data-icon="folder">打开日志目录</button>
+      <button id="help" data-icon="help" title="使用说明">使用说明</button>
+      <div class="service"><i class="dot"></i><span id="service">连接本地服务</span></div>
+    </div>
+  </aside>
+  <main>
+    <header class="top">
+      <div class="heading"><h1 id="title">运行概览</h1><span id="mode" class="pill quiet">等待连接</span></div>
+      <div class="actions">
+        <button id="import" data-icon="upload">导入日志</button>
+        <div class="dropdown">
+          <button id="download" data-icon="download" aria-expanded="false" disabled>导出报告 <span data-icon="down"></span></button>
+          <div id="exportMenu" class="menu" hidden>
+            <a data-kind="markdown" data-icon="document">监测报告 · Markdown</a>
+            <a data-kind="json" data-icon="code">完整数据 · JSON</a>
+            <a data-kind="events" data-icon="rows">原始事件 · JSONL</a>
+            <a data-kind="logs" data-icon="terminal">客户端日志 · LOG</a>
+          </div>
+        </div>
+      </div>
+    </header>
+    <section class="targets panel" aria-label="监控目标">
+      <div class="field device-field">
+        <label for="device">Android 设备</label>
+        <div class="control-row">
+          <div class="with-icon"><span data-icon="phone"></span><select id="device"><option value="">读取设备中…</option></select></div>
+          <button class="square" id="refresh" data-icon="refresh" title="刷新设备和应用" aria-label="刷新设备和应用"></button>
+        </div>
+      </div>
+      <div class="field app-field">
+        <label for="package">游戏包名</label>
+        <div class="with-icon dropdown">
+          <span data-icon="box"></span>
+          <input type="text" id="package" autocomplete="off" spellcheck="false" placeholder="搜索或输入应用包名" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="appList">
+          <button id="appToggle" class="inline-icon" data-icon="down" aria-label="选择应用"></button>
+          <div class="menu app-list" role="listbox" id="appList" hidden></div>
+        </div>
+      </div>
+      <div class="control-row buttons">
+        <button id="start" class="primary" data-icon="play">开始监控</button>
+        <button id="restart" data-icon="restart" disabled title="关闭并重新启动所选包, 保留本地存档">重启应用</button>
+        <button id="deviceHistory" class="square" data-icon="archive" title="读取设备中的历史记录" aria-label="读取设备中的历史记录"></button>
+      </div>
+      <div id="notice" class="notice" role="status" hidden></div>
+    </section>
+    <div id="session" class="session"></div>
+    <div id="board"></div>
+  </main>
+  <dialog id="importDialog" class="modal">
+    <div class="block-head"><h2>导入本地日志</h2><button class="inline-icon" data-icon="close" data-close aria-label="关闭"></button></div>
+    <form id="importForm">
+      <div class="field"><label for="importPackage">所属游戏包名 <span class="muted">选填</span></label>
+        <input id="importPackage" type="text" placeholder="可留空, 使用文件名标记" spellcheck="false"></div>
+      <label class="dropzone" id="dropzone" for="files">
+        <span class="big-icon" data-icon="upload"></span><b>点击选择或拖入日志文件</b>
+        <span>支持 .jsonl、.log、.txt 和观测台导出的 .json</span>
+        <input type="file" id="files" accept=".jsonl,.log,.txt,.json" multiple>
+      </label>
+      <div class="filelist" id="filelist"></div>
+      <p class="muted">同一 SessionId 的分卷会合并. 可同时选择对应的客户端日志, 或只选一份完整 JSON. 每批最多 128 个文件, 合计 24 MiB.</p>
+      <div id="importError" class="notice" role="alert" hidden></div>
+      <footer><button type="button" data-close>取消</button><button class="primary" id="confirmImport" type="submit" disabled>导入并查看</button></footer>
+    </form>
+  </dialog>
+  <dialog id="guide" class="modal">
+    <div class="block-head"><h2>使用说明</h2><button class="inline-icon" data-icon="close" data-close aria-label="关闭"></button></div>
+    <div class="guide-body">
+      <h3>监控接入 AdsManager 的游戏</h3>
+      <p>手机开启 USB 调试并授权电脑后, 刷新设备. 搜索包名并选择游戏, 点击「开始监控」. 工具会等候游戏启动, 已运行的游戏会从当前进程开始时回读.</p>
+      <p>重启应用会重新打开当前游戏. 切换游戏前, 先停止并保存当前会话.</p>
+      <h3>查看完整记录</h3>
+      <p>开发包默认开启 JSONL. 其他构建如需决策、库存、发奖和收益明细, 在调用 <code>AdsManager.Init(config)</code> 前设置 <code>config.Tracking.LocalFiles = true;</code>.</p>
+      <p>选择包名右侧的归档按钮可读取设备保留的分卷. 也可以从 <code>Android/data/&lt;包名&gt;/files/AdsTracking/</code> 取出文件离线导入.</p>
+      <h3>离线复盘</h3>
+      <p>点击「导入日志」选择 SDK 分卷和同一次运行的 Logcat, 或观测台导出的完整 JSON. 纯文本可以单独导入. 通过「逐条复盘」播放、拖动进度或跳到下一处异常.</p>
+      <h3>理解结果</h3>
+      <p>点位核对依赖可见的客户端接收记录. 缺少对应日志时显示未观测. 收益只累计已确认展示并带有唯一收益标识的全屏收入, Banner 单列.</p>
+      <p id="paths" class="mono"></p>
+    </div>
+  </dialog>
+  <dialog id="drawer" class="drawer" aria-labelledby="detailTitle">
+    <div class="block-head"><h2 id="detailTitle">事件详情</h2><button class="inline-icon" data-icon="close" data-close aria-label="关闭详情"></button></div>
+    <div id="detail"></div>
+  </dialog>
+  <div id="toast" class="toast" role="status" hidden></div>
+</body>
+</html>

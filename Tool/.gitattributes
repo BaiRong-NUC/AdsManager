@@ -1,0 +1,3 @@
+# Windows 启动脚本按 CRLF 检出, 保证 cmd.exe 能逐行解析中文批处理.
+/启动广告观测台.bat text eol=crlf
+/AdsMonitor/start.bat text eol=crlf
