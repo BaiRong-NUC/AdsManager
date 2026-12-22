@@ -144,6 +144,18 @@ public static partial class AntHostCheck
         backend.Now = 120;
         Check(!ads.ShowInterstitial("Restart_Passive", () => closes++).MoveNext() && backend.InterstitialCalls == 2 &&
             closes == 5, "插屏间隔边界或回调次数错误.");
+
+        // 上一次无库存没有占用间隔. 新一笔在 Show 返回 true 前同步关闭两次,
+        // 首次关闭内重入的第二个插屏必须看到已经生效的冷却, 也要通知一次被拦截的页面.
+        backend.CloseSynchronously = true;
+        var reentered = false;
+        request = ads.ShowInterstitial("GameWin", () =>
+        {
+            closes++;
+            reentered = !ads.ShowInterstitial("Restart_Active", () => closes++).MoveNext();
+        });
+        Check(!request.MoveNext() && reentered && backend.InterstitialCalls == 3 && closes == 7 && !ads.IsPresenting,
+            "插屏同步关闭时重入穿过冷却或重复交付终态.");
     }
 
     /// <summary>单次断言失败立即终止编辑器校验.</summary>
@@ -161,6 +173,7 @@ public static partial class AntHostCheck
         private Action<AdShowResult> _pending; // 当前由测试控制的激励回调.
         internal float Now { get; set; } // 用例手动推进的游戏时间.
         internal bool NoAds { get; set; } // 用例可在插屏提示期间变更去广告权益.
+        internal bool CloseSynchronously { get; set; } // 模拟展示已提交且在返回前收到重复关闭.
         public bool IsFullScreenBusy => this._pending != null;
         public bool IsInterstitialReady { get; set; }
         public bool IsBannerShowing { get; private set; }
@@ -196,7 +209,9 @@ public static partial class AntHostCheck
         {
             InterstitialCalls++;
             closed();
-            return false;
+            if (CloseSynchronously)
+                closed();
+            return CloseSynchronously;
         }
 
         /// <inheritdoc />

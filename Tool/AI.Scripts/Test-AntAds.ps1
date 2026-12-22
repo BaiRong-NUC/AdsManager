@@ -8,13 +8,22 @@
 已安装目标平台模块的 Unity.exe 路径.
 .PARAMETER BuildTarget
 需要实际导入的平台. Android 还会执行 EDM4U 并核对 Gradle, iOS 只校验编辑器导入和依赖声明.
+.PARAMETER PlayPlacements
+正式配置核对通过后在同一独立副本执行跨平台假梯度与 13 处实际页面回放.
+.PARAMETER DeviceApk
+额外生成独立包名、无联网权限的 Android 回放 APK. 只在 Android 目标上使用.
+.PARAMETER GradleHome
+可选的本机 Android 构建缓存, 只用于独立设备包.
 .OUTPUTS
 隔离目录、校验日志和依赖结果. 失败时保留现场, 原始游戏工程只读.
 #>
 param(
     [Parameter(Mandatory)] [string]$AntProject,
     [Parameter(Mandatory)] [string]$UnityEditor,
-    [ValidateSet('Android', 'iOS')] [string]$BuildTarget = 'Android'
+    [ValidateSet('Android', 'iOS')] [string]$BuildTarget = 'Android',
+    [switch]$PlayPlacements,
+    [switch]$DeviceApk,
+    [string]$GradleHome
 )
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path -LiteralPath "$PSScriptRoot/../..").Path
@@ -159,4 +168,13 @@ foreach ($file in $files) {
 }
 Select-String -LiteralPath $log -Pattern '^QA139 ' | ForEach-Object { $_.Line }
 Write-Output "PASS $BuildTarget, SDK sources=$($files.Count), UPM=7, SHA256=5, MAX=18, Ant=4+9."
+
+# 原始插件、模型和游戏配置已经检查完毕, 到这一步才允许修改副本里的平台实现.
+if ($PlayPlacements -or $DeviceApk) {
+    $play = @{ Stage = $stage; UnityEditor = $editor; BuildTarget = $BuildTarget }
+    & "$PSScriptRoot/Invoke-AntPlayback.ps1" @play
+    if ($DeviceApk) {
+        & "$PSScriptRoot/Invoke-AntPlayback.ps1" @play -DeviceApk -GradleHome $GradleHome
+    }
+}
 exit 0
