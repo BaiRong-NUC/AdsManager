@@ -86,7 +86,9 @@ Ant 的 `Packages/manifest.json` 从 `Packages/` 相对引用 `file:../../../../
 | --- | --- | --- |
 | `Bootstrap/AntAppBootstrapper.cs` | 等待 `LoadingHeavyWorkGate`，主线程提交配置 | `AdsManager.Init` |
 | `Sdk/Ads/Integration/AntAdUnits.cs` | 按平台生成新的单元表、分界和上探条件 | `AntAdConfigSource` |
-| `Sdk/Ads/Integration/AntAdConfigSource.cs` | 组装 `AdsConfig`，提供远程分组、收入配置、通关映射、国家码和业务回调 | 启动器、`AbTestConfig`、`MsgLogger` |
+| `Sdk/Ads/Integration/AntAdConfigSource.cs` | 组装 `AdsConfig`，提供远程分组、收入配置、通关映射、模型输入和业务回调 | 启动器、`AbTestConfig`、`MsgLogger` |
+| `Sdk/Ads/Features/AntAdFeatures.cs` | 分段统计前景时间，按当轮国家码合并设备与游戏数据 | `AntAdConfigSource.ReadModelContext` |
+| `Sdk/Ads/Features/AntDeviceFeatures.cs`、`AntActivityLedger.cs` | 缓存设备信息，按 UTC 日保存安装日期、活跃日和关卡终值 | `AntAdFeatures` |
 | `Sdk/Ads/Integration/AntAdsService.cs` | 游戏展示资格、提示、间隔、对局快照、计时恢复、页面结果 | `AdsManagerBackend` 与页面 |
 | `Sdk/Ads/Integration/AntAdsBackend.cs` | 将奖励类型统一映射为小写，转发预览、展示及 Banner 显隐 | `AdsManager` |
 | `Sdk/Analytics/MsgLogger.cs`、`LevelPlayTimer.cs` | 维护本局标识、业务埋点和游玩时长 | `FirebaseReporter` 与本局计时 |
@@ -242,18 +244,30 @@ flowchart TD
 
 ### 6.2 宿主 8 项 `AdModelContext`
 
-**当前实现只接入国家码。** 其余三项类别暂用 `UNKNOWN`，四项数值暂用 `null`。首版价格模型从 19 项候选里选择的 9 项已有来源。下表和第 6.3、6.4 节记录 13.9.11 剩余数据的目标口径与验收要求。
+**Ant 的 8 项宿主输入已接入。** 启动器在初始化游戏设置前记录旧进度和安装日，Gate 放行后获取设备信息并恢复活动台账。每轮插屏预测前，`AntAdConfigSource.ReadModelContext` 读取当前 MAX 国家码、缓存的设备字段和游戏统计，返回本轮独立副本。
+
+```mermaid
+flowchart TD
+    Boot[AntAppBootstrapper] -->|启动、焦点与暂停| Session[AntAdFeatures]
+    Device[AntDeviceFeatures] -->|品牌、系统主版本、系统语言| Session
+    Logger[MsgLogger] -->|开局、结算的 unit_id 与毫秒值| Session
+    Session -->|登记活动与结算| Ledger[AntActivityLedger]
+    Ledger -.安装天数、七日活跃、当日已结算秒数.-> Session
+    State[AdsManager.State] -->|实时国家码| Read[ReadModelContext]
+    Session -->|设备信息、会话秒数与日统计| Read
+    Read -->|每轮一份 AdModelContext| Decision[Decision]
+```
 
 | SDK 字段 | Ant 来源 | 边界与缺失规则 |
 | --- | --- | --- |
 | `Country` | SDK 的 MAX 环境快照中的 `CountryCode`，初始化成功后缓存 | SDK 统一规范为大写地区码；空值或未知用 `UNKNOWN`，不用系统区域或 RemoteConfig 猜测 |
-| `DeviceBrand` | Android `Build.MANUFACTURER`；iOS 固定 `apple` | 建议去空格后小写，对齐 GA4 `device.mobile_brand_name`；编辑器或取不到时用 `UNKNOWN`，不用 `SystemInfo.deviceModel` 冒充品牌 |
-| `OsVersion` | Android `Build.VERSION.RELEASE`；iOS 系统版本字符串 | 只保留主版本数字，例如 `14`、`18`；取不到时用 `UNKNOWN`。不能直接传 `Android OS 14 / API-34` 给 SDK，因为当前模型投影只按 `.` 截断 |
-| `Language` | `Application.systemLanguage` 映射到小写 ISO 639-1 代码，例如 `en`、`zh`、`ja` | 不能用玩家手动选择的游戏 UI 语言代替系统语言；映射失败用 `UNKNOWN` |
+| `DeviceBrand` | Android `Build.MANUFACTURER`，iOS 固定 `apple` | 去首尾空格并转小写，例如 `samsung`。编辑器或取不到时用 `UNKNOWN` |
+| `OsVersion` | Android `Build.VERSION.RELEASE`，iOS `Device.systemVersion` | 只保留主版本数字，例如 `18.2.1` 取 `18`。编辑器或解析失败时用 `UNKNOWN` |
+| `Language` | `Application.systemLanguage` 映射为小写 ISO 639-1 代码 | 与玩家选择的界面语言独立。简体和繁体中文均为 `zh`，映射失败用 `UNKNOWN` |
 | `InstallDays` | 首次打开或迁移得到的 UTC 安装日 | 距安装日的完整 UTC 天数，首日 `0`；没有可信安装日的升级用户为空 |
 | `ActiveDays7D` | 最近 7 个 UTC 日的活跃日台账 | 今天及前 6 天中有前台参与或关卡活动的天数，`0` 到 `7`；覆盖不足时为空 |
 | `SessionSeconds` | 进程级前景单调时钟累计 | 冷启动开始，应用进入后台或触发系统暂停时暂停，回前台继续；切换关卡、重开和普通应用内广告不重置，杀进程重启后从 `0` 重新累计 |
-| `TodayPlayTime` | 当日最终 `level_end.play_time` 台账 | 按 UTC 日、按 `unit_id` 去重后的秒数，`floor(有效毫秒值 / 1000)`；当日没有已结束对局时真实零为 `0`，覆盖不足时为空 |
+| `TodayPlayTime` | 当日最终 `level_end.play_time` 台账 | 按 UTC 日、按 `unit_id` 去重，`floor(有效毫秒值之和 / 1000)`。当日没有已结束对局时为 `0`，覆盖不足时为空 |
 
 说明：
 
@@ -268,21 +282,22 @@ flowchart TD
 
 ### 6.3 本地台账与迁移规则
 
-建议新建版本化本地台账 `Version=1`，至少包含以下字段。台账建议保存在 `Application.persistentDataPath` 下的版本化 JSON 文件，采用临时文件写完后替换的原子写方式；它独立于远程采集，`Tracking.CanSend=false` 或 Firebase/Adjust 未就绪时仍然记录和保存：
+游戏在 `Application.persistentDataPath/ant-ad-activity-v1.json` 保存 `Version=1` 的台账。先写同目录临时文件，再原子替换。保存失败时保留内存中的新值，下次活动或切入后台时重试。台账独立于 `Tracking.LocalFiles`、远程授权与 Firebase、Adjust 就绪状态。
 
 - `InstallDayUtc`：首次触达的 UTC 日期，格式 `yyyyMMdd`。
 - `LedgerStartDayUtc`：本地台账开始可靠覆盖的 UTC 日期。
-- `ActiveDaysUtc`：最近 7 个有活动的 UTC 日期集合，超出窗口即裁剪。
+- `FromFirstLaunch` 记录台账是否始于首次打开，决定首日游玩和活跃窗口是否完整。
+- `ActiveDaysUtc` 保存最近 7 个 UTC 日中有活动的日期，超出窗口即裁剪。
 - `PlayDayUtc`：当前游玩时长所属 UTC 日。
 - `PlayMsByUnit`：当前 UTC 日各 `unit_id` 的最新有效 `play_time` 毫秒值；当日总时长是各值之和。
 
 计算与更新：
 
-1. **安装日**：优先读取新台账；缺失时迁移旧 `ab_install_day`。新装且没有旧进度的用户写入当天并返回 `0`；有旧进度但没有有效 `ab_install_day` 的用户不能伪造为今天安装，保留空值并开始建立台账。建议让 `AbTestConfig` 的安装日读写也复用该来源，避免启动顺序不同导致旧代码先写入当天。
-2. **7 日活跃**：应用进入可交互前台、开始关卡或恢复游戏时标记当天一次，不需要每帧写入。新装用户从安装日开始，安装前不存在活动的日期不计为缺失；升级用户从台账建立日开始，在覆盖不足 7 天时 `ActiveDays7D` 返回空。
-3. **会话时长**：使用单调时钟分段累计前景时间，不依赖 `DateTime.UtcNow` 差值；读取特征时只计算当前累计值，不修改状态。
-4. **当日游玩时长**：在所有实际产生 `level_end` 的路径统一记录最终 `play_time`。复活后再次结算同一 `unit_id` 时，用新值替换该 `unit_id` 的旧值，只补差额，不累加两次。跨 UTC 日时切换到新的一天。记录动作独立于远程采集，不能用 Firebase/Adjust 就绪状态或 `CanSend` 阻断本地特征台账。
-5. **时钟异常与损坏**：设备时间回拨时不做负天数或突然清空，通过 `AdsLog.Warn` 记录告警并保留已有覆盖标记；台账损坏时通过 `AdsLog.Warn` 记录告警、以当天为新覆盖起点，未覆盖字段返回空。
+1. **安装日** 优先读取台账，首次接入时迁移有效的 `ab_install_day`。首次启动且没有旧记录时写入当天，安装天数从 `0` 起算。已有进度但安装日无法确认时保留空值。启动器将可信日期同步给 `AbTestConfig`，首日实验也据此判断。
+2. **7 日活跃** 启动、回前台、开局、结算和持续处于前台跨日均登记活动，同一天只记一次。新装从首日即可计算。升级从建档日算起，在第 7 个 UTC 日开始返回完整窗口的计数。
+3. **会话时长** 以 `Time.realtimeSinceStartupAsDouble` 分段累计。失焦或系统暂停时结束当前段，焦点和运行状态全部恢复后开始下一段。跨关、跨 UTC 日继续累计，冷启动重新计时。
+4. **当日游玩时长** 在 `MsgLogger.EndLevel` 通过重复结算检查后、发送远程事件前记录主线和每日挑战的最终值。复活重结算沿用同一 `unit_id`，用新值覆盖旧值。示例中首局从 1650 毫秒更新为 2800 毫秒，第二局为 500 毫秒，合计 3300 毫秒，快照值为 `3` 秒。
+5. **异常恢复** UTC 日期回拨时保留已有记录，日期恢复前将按日统计留空。台账损坏时记录 `AdsLog.Warn`，从当天重新计算覆盖范围。临时读取异常时保护原文件，本次仅在内存记录。
 
 对老用户的固定规则：
 
@@ -295,12 +310,12 @@ flowchart TD
 
 - 新台账从 15:00 才开始，今天只观测到 1 个活跃日；如果返回 `1`，模型会误以为他是低频玩家，而真实 `ActiveDays7D` 应为 7。
 - 今天的 `level_end` 台账只记录到升级后的 5 分钟；如果返回 `300` 秒，真实 `TodayPlayTime` 可能已是 7500 秒，数据会被系统性低估。
-- 因此升级后第一个 7 日窗口内 `ActiveDays7D` 返回 `null`，升级当天 `TodayPlayTime` 返回 `null`；等功能上线满 7 天、或跨到下一个完整 UTC 日后，再分别在快照中写真实计数或真实零值。`InstallDays` 可从旧 `ab_install_day` 迁移，`SessionSeconds` 从本次进程启动重新累计，这两项不需要等待 7 天。
+- 若在 12 月 22 日 UTC 首次升级并建档，`TodayPlayTime` 从 12 月 23 日开始提供，`ActiveDays7D` 从 12 月 28 日开始统计 22 至 28 日的活动。`InstallDays` 可从旧 `ab_install_day` 迁移，`SessionSeconds` 从本次进程启动重新累计。
 
 ### 6.4 读取与验证方式
 
-- 后续把设备固定信息缓存、前景时钟与台账放在游戏侧。推理时只读内存，采集和文件写入与读取分开。
-- Ant 需补齐 8 项口径的场景测试。现有 SDK 回归覆盖 `ModelContext → PredictionInput.ModelInput → ls_ad_snapshot` 的读取和投影。
+- 使用 `-LocalFiles` 构建观测包。在观测台打开「选档决策 → 插屏 → 预测前输入」，按 `DecisionId` 核对 `DecisionSelected.Data.PredictionInput.ModelInput`。新装首轮应看到安装 `0` 天、活跃 `1` 天和已结算游玩 `0` 秒。已有快照保留当时读到的值。
+- [Ant 宿主回放](../../Test/AI.Test/Unity/AntFeaturesCheck.cs) 在隔离工程校验 8 项输入、设备字段归一化、前后台交错、闰日、升级窗口、存档恢复和复活重结算。SDK 回归覆盖 `ModelContext → PredictionInput.ModelInput → ls_ad_snapshot` 的读取和投影。
 - 验证 `ActiveDays7D=null`、`TodayPlayTime=null` 与真实 `0` 在归一化、快照和模型输入中保持不同，离线模型用例覆盖数值特征的缺失分支。
 - 联合验收时，自动测试使用假梯度、固定自定义 `Model` 委托和本地 `Sink` 检查通用算法、Android 梯度与 iOS 单 Base 配置、首装无历史兜底、历史积累后选档、缺失值分支与最终单元选择；Android 正式梯度配置与 iOS 单 Base 配置另做配置完整性校验，不在自动化测试中发真实广告请求。不得为了测试方便把假单元带进正式配置。
 
@@ -402,7 +417,7 @@ flowchart TD
 | --- | --- | --- |
 | 13.9.9 初始化 | 单一启动入口、根包七依赖、双端单元、按帧初始化、状态快照、回退和独立 Banner | **通过**。覆盖双端 Unity 导入、代码编译、Android EDM4U 和模拟平台故障回放 |
 | 13.9.10 采集与归因 | Firebase、Remote Config、Adjust、通关去重、Taichi 累计、业务公共入口 | 模块级回归通过，待补 Ant 整套配置与接收结果的联合断言 |
-| 13.9.11 对局与特征 | 当前局、结算、回厅、每日空快照、奖励小写键和 MAX 国家码 | 设备字段、四项数值及升级台账待实现，按第 6 节验证 |
+| 13.9.11 对局与特征 | 当局展示上下文、8 项模型输入和 UTC 活动台账，Ant 提交 `50b2a551` | Android 与 iOS 目标隔离导入、宿主回放和条件编译通过。手机上的实际设备字段随新包核对 |
 | 13.9.12 展示接入 | 单一生产适配器、间隔、提示、结束回调、全屏互斥和 Banner | 服务与算法离线回放通过，待覆盖更多完整页面组合和假梯度平台组合 |
 | 13.9.13 业务回调 | 4 处插屏与 9 处激励已接入，HUD、购买权益和游戏时长已改用新入口 | 逐页交互与原生场景仍待验收。测试分支已切换到 AdsManager |
 

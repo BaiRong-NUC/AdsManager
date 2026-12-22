@@ -173,7 +173,7 @@ flowchart TD
 
 ## 宿主输入与档号
 
-Ant 使用 `AntAdUnits` 维护 Android 插屏的 Base、十档单元和九个分界。iOS 插屏和双端激励各用单 Base。`AntAdConfigSource.ReadModelContext` 读取本次 MAX 国家码，其余宿主观测仍按缺失处理。当前模型从 19 项候选中选入 9 项，来自宿主的入选字段只有国家码。[接入进度](../Analyzes/Ant接入新广告SDK第二阶段方案.md)
+Ant 使用 `AntAdUnits` 维护 Android 插屏的 Base、十档单元和九个分界。iOS 插屏和双端激励各用单 Base。`AntAdConfigSource.ReadModelContext` 在预测前取得本轮 MAX 国家码，合并 `AntAdFeatures` 的品牌、系统主版本、系统语言、安装天数、七日活跃天数、前台会话秒数和当日已结算秒数。`ecpm-v1` 从 19 项候选中读取国家、广告格式和 7 项同格式广告历史。[宿主输入和升级窗口](../Analyzes/Ant接入新广告SDK第二阶段方案.md#6-13911-对局上下文与特征)
 
 宿主通过 `config.ModelContext` 返回 `LSFramework.Ads.Decision.Data.AdModelContext`。每次推理调用一次，读取抛错时本轮回退基准。关卡、对局和奖励类型通过 `UpdateGameContext` 或展示请求传入。
 

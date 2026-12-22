@@ -64,7 +64,12 @@ flowchart TD
     Resource -->|启动时读取一次| Local[EcpmPredictor · 共享只读参数]
     Custom -->|AdTierModel| Decision
     Local -->|AdTierModel 和文件版本| Decision
-    Host -->|宿主输入与动态地区| Decision
+    Host -->|传递 ModelContext 委托| Decision
+    Game -->|设备信息、前景时钟、UTC 活动与结算| AntFeatures[AntAdFeatures]
+    Host -.MAX 国家码.-> Read[AntAdConfigSource.ReadModelContext]
+    AntFeatures -->|三项设备字段和四项游戏统计| Read
+    Decision -->|推理前调用一次| Read
+    Read -.本轮八项宿主输入.-> Decision
     Features[Decision/Features] -->|同格式历史| Decision
     Decision -->|先按预测价 P 冻结 N| Policy[AdProbePolicy · 实收连跌和频控]
     Policy -.最新实收 C 计算 S 和候选 H.-> Decision
