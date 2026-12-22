@@ -242,6 +242,8 @@ AdsManager.TryShowRewarded("Revive", result =>
 
 首载或刷新遇到 `NetworkError`、`NetworkTimeout` 或 `NoNetwork` 时，若游戏仍要求显示，SDK 依次等待 2、4、8 秒重试。等待期间重复调用 `ShowBanner()` 会复用已排队的请求。隐藏、加载成功或退出会取消重试。其他错误、隐藏期间加载失败或自动重试耗尽后，下一次 `ShowBanner()` 可再次加载。
 
+`BannerConfig.AutoRefreshOnShow` 默认为 `true`。显示时调用 `MaxSdk.StartBannerAutoRefresh`，隐藏时调用 `MaxSdk.StopBannerAutoRefresh`，正常刷新周期由 MAX 管理。当前集成的 MAX Android 13.7.1 优先使用平台下发的刷新间隔，内置回退值为 30 秒。相邻两次加载成功的时间差还受网络耗时和显隐时机影响。[MAX Unity 自动刷新接口](https://developers.applovin.com/en/max/unity/ad-formats/banner-and-mrec-ads/)
+
 Banner 有独立的单元和收益通道，插屏或激励占用全屏权期间也可处理 Banner 回调。
 
 ## 接入预测

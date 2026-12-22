@@ -68,6 +68,11 @@ export const labels = {
   RevenuePaid: '收益到账', RevenueUnmatched: '收益未归属',
 };
 export const reasons = {
+  Model: '按模型预测选档', InvalidPrice: '价格无效', InvalidHistory: '历史顺序或时间无效', OutsideWindow: '超出上探时间窗',
+  ProbeDisabled: '本轮未启用上探', ProbeCheckFailed: '上探复核异常', PriceDecay: '连续衰减触发上探',
+  NeedNormalShows: '普通展示次数不足', NoDecay: '未满足衰减条件', TopTier: '已是最高档',
+  SameTier: '上探与常规同档', BelowNormal: '候选低于常规档', Cooldown: '上探冷却中',
+  DailyLimit: '达到滚动 24 小时上限', CandidateUnavailable: '上探或常规档不可发单',
   Startup: '首次备货', Preload: '手动预加载', Closed: '关闭后补货', Expired: '过期补货',
   DisplayFailed: '展示失败', Retry: '重试', LowerTier: '相邻退档', ProbeRecovery: '上探恢复',
   ProbeNormal: '回到常规档', NoInventory: '无库存', FullScreenBusy: '全屏占用',

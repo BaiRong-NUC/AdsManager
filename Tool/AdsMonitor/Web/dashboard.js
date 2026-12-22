@@ -17,8 +17,11 @@ export function empty(message, action = '') {
   return `<div class="empty">${icon('rows', 24)}<strong>${esc(message)}</strong><span>${esc(action)}</span></div>`;
 }
 
-/** 首次打开或等待设备时提供实际可用的操作入口. */
-export function welcome(active, ready) {
+/** 根据监控状态 active、设备选择 ready 和当前页面 tab 提供对应的启动提示. */
+export function welcome(active, ready, tab) {
+  if (active && tab === 'decisions') {
+    return empty('等待本轮选档', '在手机上启动带本地明细的游戏. MAX 就绪后会自动进行首轮选档, 收到分卷后在此显示.');
+  }
   return `<section class="panel welcome">
     <div class="welcome-symbol">${icon('monitor', 36)}</div>
     <h2>${active ? '等待游戏产生 SDK 记录' : '选择要监控的游戏'}</h2>
@@ -360,9 +363,9 @@ function renderTable(mode, items) {
   if (mode === 'points') return table(['决策 ID', '时间', '格式', '目标档', '摘要次数', '快照次数', '配对结果', ''], items.map(item =>
     row(`data-event="${item.index}"`, [keyCell(item.id), clock(item.time), formatBadge(item.format), esc(tier(item.target)),
       item.pairing === 'unknown' ? '—' : item.receipts[0], item.pairing === 'unknown' ? '—' : item.receipts[1], pill(...pairLabels[item.pairing])])).join(''));
-  if (mode === 'decisions') return table(['时间', '格式', '决策', '国家', '目标档', '预测 eCPM', '选档原因', '发单', '快照', ''], items.map(item =>
+  if (mode === 'decisions') return table(['时间', '格式', '决策', '国家', '目标档', '预测 eCPM', '参考 eCPM', '选档原因', '发单', '快照', ''], items.map(item =>
     row(`data-event="${item.index}"`, [clock(item.time), formatBadge(item.format), keyCell(item.id), esc(item.country || '—'),
-      esc(tier(item.target)) + (item.probe ? ' ' + pill('上探', 'violet') : ''), num(item.predicted),
+      esc(tier(item.target)) + (item.probe ? ' ' + pill('上探', 'violet') : ''), num(item.predicted), num(item.reference),
       clip(reasons[item.reason] || item.reason), num(item.loads), pill(...pairLabels[item.pairing])])).join(''));
   if (mode === 'loads') return table(['时间', '格式', '加载 ID', '广告单元', '实际档', '触发原因', '渠道 / 失败原因', '耗时', '状态', ''], items.map(item => {
     const status = item.expired ? pill('已过期', 'warn') : item.status === 'success' ? pill('成功', 'ok') :
@@ -392,7 +395,18 @@ export function listContent(tab, view, history, state) {
   const start = (state.page - 1) * pageSize;
   const visible = filtered.slice(start, start + pageSize);
   if (!visible.length) {
-    if (!view?.events.length && ['points', 'decisions', 'events'].includes(mode)) {
+    if (mode === 'decisions' && !all.length) {
+      // 选档摘要可能先于异步 JSONL 到达. 仅陈述已观测的记录, 不将平台加载结果当成选档依据.
+      if (view.events.length) return empty('已收到 SDK 明细', '这份记录里尚未出现正式选档事件 DecisionSelected.');
+      if (view.receipts?.ls_ad_decision) {
+        return empty('已收到选档调用记录', '详细的模型输入和库存要从 AdsTracking 分卷读取. 首批事件通常在 10 秒内写入.');
+      }
+      if (!view.meta?.closed) {
+        return empty('等待 SDK 写入决策', '首批明细通常在 MAX 就绪后约 10 秒写入. 若一直只有日志, 请核对手机安装的是带 LocalFiles 的观测包.');
+      }
+      return empty('当前会话只有日志', '这份归档缺少选档明细. 后续测试可用 build-release.ps1 -LocalFiles -Install 构建并安装观测包.');
+    }
+    if (!view?.events.length && ['points', 'events'].includes(mode)) {
       return empty('缺少 SDK 本地明细', '当前会话仅有日志. 开启 Tracking.LocalFiles 后可核对决策、库存和展示 ID.');
     }
     return all.length ? empty('没有符合筛选条件的记录', '尝试其他关键词或清除筛选条件') :

@@ -44,6 +44,14 @@
 
 观测台从 ADB 读取目标包的本地记录。界面只监听 `127.0.0.1`，所有页面资源随工具一起提供。监控已安装的游戏只需设备与包名。
 
+### 直接查看选档决策
+
+启动服务后可打开[本机选档决策](http://127.0.0.1:18766/?page=decisions)。开始监控后再进入游戏。MAX 就绪后第 5 帧开始首轮选档，收到 `DecisionSelected` 后页面自动显示。指定 `?page=decisions&session=<归档编号>` 可直接回看本地历史，归档编号是 `Log/AdsMonitor/` 下的目录名。回放和实时会话各自显示独立数据。
+
+普通包和观测包可以使用相同的版本号。若只收到平台日志，请核对实际安装的是 `_Monitor_` 产物，或已由游戏显式开启 `Tracking.LocalFiles`。旧版纯日志中缺少决策时的输入和候选库存，无法根据已加载的广告单元补出完整决策。
+
+Ant 的 Android 插屏配置了 Base 和十档梯度。首次启动缺少同格式已结算价格时，`NoHistory` 会选择 Base。收到有效实收并正常关闭插屏后，下一轮可使用同格式末价进行预测。激励只配 Base，`NoPriceBands` 表示该格式跳过价格选档。预测 eCPM 为模型输出，参考 eCPM 为实际用于查档的价格，回退时可以只有参考价。
+
 ## 没接手机时复盘日志
 
 点击「导入日志」，选择或拖入文件。可选填游戏包名作为标签。导入时无需安装 ADB。每批最多 128 个文件、24 MiB，支持 UTF-8 和带 BOM 的 UTF-16 文本。
@@ -83,8 +91,9 @@
 | 观测台提示 | 判断依据 |
 | --- | --- |
 | MAX 格式解析 | Android MAX 13.7.1 的 `MaxAdFormat.formatFromString` 会将 `REWARDED_INTER` 记为未知格式。最近日志合并连续的同类记录，点击可查看最后一条。完整日志、复盘和导出保留每条记录的原始时间与级别。插屏和激励加载结果以各自回调为准 |
-| MAX 收益订阅 | `AppLovinCommunicator` 对 `max_revenue_events` 的重复订阅提示单独计数。实际收益通过展示与收益回调核对 |
+| MAX 收益订阅 | `AppLovinCommunicator` 对 `max_revenue_events` 的重复订阅提示单独计数。Android MAX 13.7.1 对同一主题和订阅者复用已有记录。重复计收需另查同一展示的 `revenue_id`、`ad_unique_id` 及标准收益调用次数 |
 | Banner 显隐 | `MaxUnityAdManager` 的 `Showing BANNER` 和 `Hiding BANNER` 更新状态条，点击可回到该行。启动或停止刷新、隐藏后的加载及收益回调保留最后一次明确的显隐状态 |
+| Banner 刷新 | `AutoRefreshOnShow` 默认开启，AdsManager 调用 MAX 启停自动刷新，刷新时间由 MAX 控制。加载耗时、预加载、隐藏和恢复都会影响成功回调间隔。网络故障后的 2、4、8 秒为有限重试等待时间 |
 | Banner 网络错误 | 旧版 `NetworkError` 只表示一般网络异常。明确出现域名解析失败时标注 `reason=DNS`。可筛选 Banner 加载失败、网络重试、加载成功。成功后恢复已知显隐状态，缺少显隐记录时显示「已加载」 |
 | Adjust 生产模式 | `PRODUCTION` 是正式环境提示。初始化结果与实际归因回调分别核对 |
 | Firebase Analytics 已初始化 | Android 的 `FA` 已记录 `App measurement initialized`。事件投递仍按接收记录核对 |

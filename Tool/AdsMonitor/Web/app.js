@@ -59,7 +59,7 @@ function controls() {
   $('deviceHistory').disabled = busy || active || !ready;
   $('download').disabled = !view || !(view.events.length || view.logs.length);
   $('import').disabled = busy;
-  const message = notice || (active && status.note) || '';
+  const message = notice || (active && follow && status.note) || '';
   $('notice').textContent = message;
   $('notice').hidden = !message;
   $('notice').classList.toggle('error', Boolean(notice) || ['disconnected', 'partial'].includes(status.state));
@@ -112,7 +112,7 @@ function render(refreshOnly = false) {
   const board = $('board');
   if (tab !== 'history' && (!view || !(view.events.length || view.logs.length))) {
     pauseReplay();
-    board.innerHTML = welcome(status.active && follow, target().serial && target().package);
+    board.innerHTML = welcome(status.active && follow, target().serial && target().package, tab);
     return;
   }
   if (tab === 'replay') {
@@ -165,7 +165,8 @@ async function loadSession(id, live) {
   view = data;
   follow = live;
   if (id && (data.events.length || data.logs.length)) localStorage.setItem('monitor.session', id);
-  if (!live || tab === 'history') await navigate('overview');
+  // 从选档页结束监控时继续查看刚保存的决策, 避免页面跳回概览后丢失核对位置.
+  if (!live || tab === 'history') await navigate(tab === 'decisions' ? 'decisions' : 'overview');
   else render(true);
 }
 
@@ -326,7 +327,7 @@ async function run(action) {
       follow = true;
       view = null;
       lastRevision = '';
-      await navigate('overview');
+      await navigate(tab === 'decisions' ? 'decisions' : 'overview');
     } else if (action === 'start') {
       $('start').textContent = '正在保存…';
       $('notice').textContent = '正在收取最后一批记录. 近期广告回调可能需要等待 SDK 写入分卷.';
@@ -344,7 +345,7 @@ async function run(action) {
       status = await api('restart', app);
       follow = true;
       lastRevision = '';
-      await navigate('overview');
+      await navigate(tab === 'decisions' ? 'decisions' : 'overview');
       notify('已请求重新启动目标应用');
     } else if (action === 'deviceHistory') {
       $('deviceHistory').classList.add('spin');
@@ -518,9 +519,17 @@ async function boot() {
     $('paths').textContent = `ADB　${info.adb || '未找到'}\n日志　${status.root}`;
     $('directory').title = status.root;
     $('service').textContent = '本地服务已连接';
+    // 决策链接可以锁定一份已有的回放. 查看回放时继续采集当前目标, 绝不拿别的会话填补空白.
+    const query = new URLSearchParams(location.search);
+    const requested = query.get('session');
     const previous = localStorage.getItem('monitor.session');
-    const first = status.active ? status.id : (history.find(item => item.id === previous) || history[0])?.id;
-    if (first) await loadSession(first, status.active);
+    const fallback = status.active ? status.id : (history.find(item => item.id === previous) || history[0])?.id;
+    const first = requested || fallback;
+    follow = !requested || requested === status.id;
+    if (first) await loadSession(first, status.active && follow);
+
+    // 游戏尚未启动时也保留选档页, 首批分卷到达后在原页刷新.
+    if (query.get('page') === 'decisions') await navigate('decisions');
     if (info.adb || status.active) {
       await refreshDevices();
     } else {
