@@ -10,7 +10,7 @@ using LSFramework.Ads.Flow.Show;
 using UnityEngine;
 
 /// <summary>随校验脚本临时编入隔离工程的游戏程序集, 只调用配置工厂和可控后端, 不进入 Play Mode.</summary>
-public static class AntHostCheck
+public static partial class AntHostCheck
 {
     /// <summary>从编辑器验收入口运行真实游戏展示服务的无网络用例.</summary>
     public static void Execute()
@@ -25,7 +25,9 @@ public static class AntHostCheck
             name.StartsWith("AdjustSdk.") || name.StartsWith("MaxSdk.")), "游戏仍直接依赖厂商程序集.");
         Check(game.GetType("ApplovinSDKManager") == null && game.GetType("AdjustCallback") == null &&
             game.GetType("AntGame.Sdk.Ads.LegacyMaxBackend") == null, "游戏程序集仍包含旧入口.");
-        ValidateConfig(AntAdConfigSource.Create());
+        var config = AntAdConfigSource.Create();
+        ValidateConfig(config);
+        VerifyModelContext(config);
         VerifyRewards();
         VerifyInterstitial();
         Debug.Log("QA139 Ant config, single SDK, rewards, prompt, cooldown and Banner PASS");

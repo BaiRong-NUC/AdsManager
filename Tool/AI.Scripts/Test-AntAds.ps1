@@ -128,6 +128,8 @@ Copy-Item -LiteralPath "$repo/Test/AI.Test/Unity/AntAdsImportCheck.cs" -Destinat
 # 让宿主实际配置与离线模型回放使用同一份预期表, 测试文件只复制到独立工程.
 Copy-Item -LiteralPath "$repo/Test/AI.Test/Unity/AntInterstitialFixture.cs" -Destination "$game/Assets/AntInterstitialFixture.cs"
 Copy-Item -LiteralPath "$repo/Test/AI.Test/Unity/AntHostCheck.cs" -Destination "$game/Assets/AntHostCheck.cs"
+# 在同一临时程序集回放 Ant 的宿主特征, 活动存档只写入隔离工程的 Library.
+Copy-Item -LiteralPath "$repo/Test/AI.Test/Unity/AntFeaturesCheck.cs" -Destination "$game/Assets/AntFeaturesCheck.cs"
 Test-AntPackageLock $game $sdkCopy
 
 # 仅在副本执行编辑器验收, 日志需包含本次目标平台的方法结束标记.
