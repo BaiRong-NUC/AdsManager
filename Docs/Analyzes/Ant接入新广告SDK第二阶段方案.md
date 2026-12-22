@@ -175,7 +175,7 @@ MAX Consent Flow 依据项目隐私配置处理 Google UMP 和 iOS ATT，结果�
 | MAX 已启动、复用失败或初始化超时 | 先订阅再复用，已有实例避免第二次初始化。保留迟到成功入口，首次有效结果只安排一次预加载 | `RecoverInvalidExistingMax`、`MaxInitializationTimeoutAndLateSuccess` |
 | Base 缺失、空梯度、重复 ID 或非法分界 | 无 Base 仅停用当前格式。存在 Base 且梯度无效时只走 Base。其他格式独立运行 | `InvalidUnitsStayLocal` |
 | 旧素材在下一次同版位展示时回调 | 根据已知素材和渠道排除冲突，提前奖励和收入等展示确认。无法唯一归属的收入仅留诊断 | [同版位回放](../../Test/AI.Test/Unity/MaxSessionIsolationTest.cs) |
-| Banner 创建或加载失败 | 创建失败时停用本轮 Banner。加载失败后等待成功通知或下一次显示重试 | [Banner 回归](../../Test/AI.Test/Flow/BannerFlowTest.cs) |
+| Banner 创建或加载失败 | 创建失败时停用本轮 Banner。仍需显示时网络故障按 2、4、8 秒重试，隐藏、成功或退出时取消。普通失败或重试耗尽后等待下一次显示请求 | [Banner 回归](../../Test/AI.Test/Flow/BannerFlowTest.cs) |
 
 MAX 的原生通知没有 SDK 的展示流水号。如果两次展示的可见标识全部相同或缺失，就无法进一步区分所有重复回调。[匹配规则与上限](../Layers/Platform.md#迟到回调)
 

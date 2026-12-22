@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Threading;
 using LSFramework.Ads.Platform.Contracts;
@@ -98,6 +99,87 @@ namespace LSFramework.Ads.Tests.AI.Test.Flow
             fixture.Banner.Fail();
             TestAssert.That(!banner.Show() && !banner.IsShowing && fixture.Banner.Disposals == 1,
                 "退出后 Banner 仍响应回调或重复释放.");
+        }
+
+        /// <summary>复现首载网络失败后页面持续等待的情况, 检查重试间隔、次数上限与手动恢复.</summary>
+        internal static void NetworkRetry()
+        {
+            // 在首载回调之前请求显示. 不重复打开页面, 只推进模拟时钟触发网络重试.
+            using var fixture = new InitializationFixture(config => config.Banner = new BannerConfig { AdUnitId = "bn" });
+            fixture.Banner.AutoLoad = false;
+            fixture.Start();
+            fixture.Frames.Advance(15);
+            var banner = fixture.Runtime.Banner;
+            banner.Show();
+
+            // 连续失败期间重复回调及刷新 HUD 都不能提前发单, 每个到期点只补发一次.
+            foreach (var seconds in new[] { 2, 4, 8 })
+            {
+                var loads = fixture.Banner.Loads;
+                fixture.Banner.Fail(network: true);
+                fixture.Banner.Fail(network: true);
+                fixture.Timeouts.AdvanceBy(TimeSpan.FromSeconds(seconds - 1));
+                TestAssert.That(banner.Show() && !banner.IsShowing && fixture.Banner.Loads == loads,
+                    $"Banner 在 {seconds} 秒退避到期前重复加载.");
+                fixture.Timeouts.AdvanceBy(TimeSpan.FromSeconds(1));
+                TestAssert.That(fixture.Banner.Loads == loads + 1, $"Banner 在 {seconds} 秒到期时未准确重试一次.");
+            }
+
+            // 第三次补发仍失败时停止自动请求, 新的显示请求可以恢复并开启原生刷新.
+            fixture.Banner.Fail(network: true);
+            fixture.Timeouts.AdvanceBy(TimeSpan.FromMinutes(1));
+            TestAssert.That(fixture.Banner.Loads == 4, "Banner 网络故障超过三次自动重试上限.");
+            fixture.Banner.AutoLoad = true;
+            TestAssert.That(banner.Show() && fixture.Banner.Loads == 5 && banner.IsShowing && fixture.Banner.Refreshing,
+                "重试耗尽后未能通过下一次显示请求恢复 Banner.");
+
+            // 自动刷新失败时先停刷新, 成功后的新一轮从两秒开始, 无需再次请求显示.
+            fixture.Banner.Fail(network: true);
+            TestAssert.That(!banner.IsShowing && !fixture.Banner.Refreshing, "网络失败时仍在刷新 Banner.");
+            fixture.Timeouts.AdvanceBy(TimeSpan.FromSeconds(2));
+            TestAssert.That(fixture.Banner.Loads == 6 && banner.IsShowing && fixture.Banner.Refreshing,
+                "Banner 网络恢复后没有自动重新显示.");
+        }
+
+        /// <summary>验证网络重试只服务当前显示意图, 在隐藏、迟到成功、退出时撤销.</summary>
+        internal static void NetworkRetryCancellation()
+        {
+            // 未请求展示时首载遇到网络异常, 保持隐藏. 之后主动重试遇到普通失败也不自动补发.
+            using var fixture = new InitializationFixture(config => config.Banner = new BannerConfig { AdUnitId = "bn" });
+            fixture.Banner.AutoLoad = false;
+            fixture.Start();
+            fixture.Frames.Advance(15);
+            var banner = fixture.Runtime.Banner;
+            var wait = TimeSpan.FromSeconds(10);
+            fixture.Banner.Fail(network: true);
+            fixture.Timeouts.AdvanceBy(wait);
+            TestAssert.That(fixture.Banner.Loads == 1, "未请求显示也自动重试了隐藏的 Banner.");
+            banner.Show();
+            fixture.Banner.Fail();
+            fixture.Timeouts.AdvanceBy(wait);
+            TestAssert.That(fixture.Banner.Loads == 2, "把普通 Banner 失败当成网络故障自动重试.");
+
+            // 已安排重试后用户离开页面, 即使原视图还没有显示也必须取消计时器.
+            banner.Show();
+            fixture.Banner.Fail(network: true);
+            banner.Hide();
+            fixture.Timeouts.AdvanceBy(wait);
+            TestAssert.That(!banner.IsShowing && fixture.Banner.Loads == 3, "隐藏后仍自动加载 Banner.");
+
+            // 返回页面后在退避中收到成功回调, 采用本次成功, 避免到期后覆盖已展示的素材.
+            banner.Show();
+            fixture.Banner.Fail(network: true);
+            fixture.Banner.Complete();
+            fixture.Timeouts.AdvanceBy(wait);
+            TestAssert.That(banner.IsShowing && fixture.Banner.Loads == 4 && fixture.Banner.Shows == 1,
+                "成功回调没有取消等待中的 Banner 网络重试.");
+
+            // 发生下一次刷新失败后立即退出, 保留模拟时钟验证旧视图不会再发单.
+            fixture.Banner.Fail(network: true);
+            fixture.Runtime.Dispose();
+            fixture.Timeouts.AdvanceBy(wait);
+            TestAssert.That(!banner.IsShowing && fixture.Banner.Loads == 4 && fixture.Banner.Disposals == 1,
+                "退出后重试仍访问已销毁的 Banner.");
         }
 
         /// <summary>验证 Banner 只输出实际展示的单笔收益, 不进入模型、全屏决策和七点位关联链.</summary>

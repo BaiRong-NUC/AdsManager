@@ -238,7 +238,9 @@ AdsManager.TryShowRewarded("Revive", result =>
 
 ### Banner
 
-`BannerConfig.AdUnitId` 为空时停用。Ant 采用底部居中、透明背景、宽 330、预留高 100、`MY_PLACEMENT` 与显示时刷新。高度供 HUD 布局使用，实际素材高度由 MAX 决定。MAX 就绪后第五帧创建隐藏视图，使用平台自动首载。创建前调用 `ShowBanner()` 会保存意图并返回 `false`，加载完成后仅在仍有显示意图时出现。`HideBanner()` 会撤销意图、停止刷新并隐藏。明确加载失败后，下一次显示请求可重试。
+`BannerConfig.AdUnitId` 为空时停用。Ant 采用底部居中、透明背景、宽 330、预留高 100、`MY_PLACEMENT` 与显示时刷新。高度供 HUD 布局使用，实际素材高度由 MAX 决定。MAX 就绪后第五帧创建隐藏视图，使用平台自动首载。创建前调用 `ShowBanner()` 会保存意图并返回 `false`，加载完成后仅在仍有显示意图时出现。`HideBanner()` 会撤销意图、停止刷新并隐藏。
+
+首载或刷新遇到 `NetworkError`、`NetworkTimeout` 或 `NoNetwork` 时，若游戏仍要求显示，SDK 依次等待 2、4、8 秒重试。等待期间重复调用 `ShowBanner()` 会复用已排队的请求。隐藏、加载成功或退出会取消重试。其他错误、隐藏期间加载失败或自动重试耗尽后，下一次 `ShowBanner()` 可再次加载。
 
 Banner 有独立的单元和收益通道，插屏或激励占用全屏权期间也可处理 Banner 回调。
 

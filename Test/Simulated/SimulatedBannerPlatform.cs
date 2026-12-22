@@ -4,12 +4,13 @@ using LSFramework.Ads.Platform.Contracts;
 namespace LSFramework.Ads.Test.Simulated
 {
     /// <summary>仅记录视图操作的离线平台, 测试可主动控制加载、刷新和收入时序.</summary>
-    internal sealed class SimulatedBannerPlatform : IBannerPlatform
+    internal sealed class SimulatedBannerPlatform : IBannerPlatform, IBannerFailureInfo
     {
         public event Action Loaded;
         public event Action LoadFailed;
         public event Action<double, string> RevenuePaid;
 
+        public bool IsNetworkFailure { get; private set; } // 当前失败回调是否模拟网络故障.
         internal bool AutoLoad { get; set; } = true; // 默认公开入口在创建时即返回首载成功.
         internal bool FailCreation { get; set; } // 模拟厂商创建过程中抛错.
         internal bool FailShow { get; set; } // 模拟原生视图已打开但启动刷新失败.
@@ -57,10 +58,20 @@ namespace LSFramework.Ads.Test.Simulated
         }
 
         /// <summary>返回成功加载, 也用于模拟自动刷新后的新素材.</summary>
-        internal void Complete() => Loaded?.Invoke();
+        internal void Complete()
+        {
+            IsNetworkFailure = false;
+            Loaded?.Invoke();
+        }
 
         /// <summary>模拟首次请求或自动刷新失败.</summary>
-        internal void Fail() => LoadFailed?.Invoke();
+        /// <param name="network">为真时模拟网络错误, 默认为普通失败.</param>
+        internal void Fail(bool network = false)
+        {
+            // 先提供本次失败的分类, 流程收到通知时即可决定是否安排重试.
+            IsNetworkFailure = network;
+            LoadFailed?.Invoke();
+        }
 
         /// <summary>模拟一次 Banner 收益通知.</summary>
         /// <param name="usd">本次回调的美元金额.</param>

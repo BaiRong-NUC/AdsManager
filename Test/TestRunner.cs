@@ -64,6 +64,8 @@ namespace LSFramework.Ads.Tests
             // Banner 走独立的创建和显隐流程, 收益通过本地接收器核对.
             Run("Banner 创建与显隐", BannerFlowTest.StartAndVisibility);
             Run("Banner 失败、重试与释放", BannerFlowTest.FailureIsolation);
+            Run("Banner 网络退避与恢复", BannerFlowTest.NetworkRetry);
+            Run("Banner 网络重试取消与隔离", BannerFlowTest.NetworkRetryCancellation);
             Run("Banner 刷新与收入", BannerFlowTest.RevenuePerRefresh);
             Run("Banner 公开入口", BannerFlowTest.PublicEntry);
             Run("Taichi 阈值与旧余额", AdRevenueTest.ThresholdAndRestart);

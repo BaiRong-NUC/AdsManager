@@ -38,6 +38,8 @@ flowchart TD
     Pending -->|就绪时复查授权后尝试一次| Report[UnityFirebaseReporter]
     Sink -->|已就绪时直接投递| Report
     Game -->|显隐意图| Banner
+    Banner -->|创建、显隐、暂停刷新后重试| BannerView[MaxBannerPlatform]
+    BannerView -.加载结果与网络失败分类.-> Banner
     Banner -.可见性与布局高度.-> Game
     Game -->|展示请求与对局快照| Full
     Full -.插屏结束或激励三态.-> Game
@@ -132,7 +134,7 @@ flowchart TD
 | [AdsManager](../../SDK/README.md#初始化与展示) | 游戏配置、对局、版位、生命周期 | 初始化受理与幂等、状态快照、库存预览、预加载与展示请求，提供 Unity 单帧等待并向游戏转交结果 |
 | [Lifecycle](../Layers/Lifecycle.md) | 配置、平台适配器、调度器、本地存储 | 组装接收器，按帧推进初始化，发布 `AdSdkState`，MAX 就绪后创建 Banner 并启动全屏预加载 |
 | [Contracts](../../SDK/Runtime/Contracts/) | 展示上下文、发单原因、加载计划及结果 | 对局快照与库存关联的共享数据，随原 `.meta` 移动 |
-| [Flow](../Layers/Flow.md) | 版位、选档结果、库存估值与平台回调 | 备货、选库存、展示会话和激励结果。`Flow/Banner` 另管单视图显隐和刷新 |
+| [Flow](../Layers/Flow.md) | 版位、选档结果、库存估值与平台回调 | 备货、选库存、展示会话和激励结果。`Flow/Banner` 另管单视图显隐、刷新及有显示意图时的网络重试 |
 | [Decision](../Layers/Decision.md) | 19 项特征、价格分界、单元表 | 参考价、原始目标、唯一后备档和当前单元 ID |
 | [Inventory](../Layers/Inventory.md) | 备货需求、就绪查询、加载结果 | 按格式串行发单与计次、跨轮复用库存、失败通知、维护任务 |
 | [Tracking](../Layers/Tracking.md) | 决策、加载、展示和收益 | 带关联 ID 的事件，分发给已配置的接收器 |

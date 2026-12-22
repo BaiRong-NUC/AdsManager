@@ -117,7 +117,16 @@ sequenceDiagram
     participant S as IBannerRevenueSink
     B->>M: MAX 就绪后第 5 帧创建、隐藏、停止刷新
     G->>B: ShowBanner，保存显示意图
-    M-->>B: 首次加载完成
+    opt 首载或刷新报告网络错误
+        M-->>B: LoadFailed，网络失败分类
+        B->>M: 如果已显示，停止刷新并隐藏
+        loop 仍需展示且连续网络失败，最多三次
+            B->>B: 依次等待 2、4、8 秒，到期复核显示意图和失败状态
+            B->>M: Load，复用已有视图
+            M-->>B: 加载结果，成功或其他错误结束退避
+        end
+    end
+    M-->>B: 首载、重试或原生刷新成功时通知 Loaded
     alt 仍希望显示
         B->>M: 展示并按配置开启刷新
         M-->>B: 当前已展示素材的有效收入
@@ -129,4 +138,6 @@ sequenceDiagram
     end
 ```
 
-创建会触发原生首载。初次加载或刷新明确失败后，后续 `ShowBanner` 可提交重试。隐藏后允许已展示素材的收入迟到，重复显隐同一份素材不会新增收入资格。创建失败时只停用本轮 Banner。详见 [Banner 回归](../../Test/AI.Test/Flow/BannerFlowTest.cs)。
+创建会触发原生首载。游戏仍要求显示时，`NetworkError`、`NetworkTimeout`、`NoNetwork` 采用全屏加载退避的前三个间隔，给短时断网或 DNS 故障留出恢复时间。连续三次补发后停止自动请求，等待下一次 `ShowBanner`。无填充、配置错误、失败原因未知或缺少调度器时也等下次显示请求。创建失败只停用本轮 Banner。
+
+退避中重复调用 `ShowBanner` 共用一个任务。`HideBanner`、退出和迟到的加载成功会取消计时并重置次数。隐藏后允许已展示素材的收入迟到，重复显隐同一份素材只结算一次。[Banner 回归](../../Test/AI.Test/Flow/BannerFlowTest.cs)

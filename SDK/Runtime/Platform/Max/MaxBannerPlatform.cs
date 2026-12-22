@@ -7,10 +7,13 @@ using UnityEngine;
 namespace LSFramework.Ads.Platform.Max
 {
     /// <summary>将单个 Banner 的原生操作与静态回调限制在当前运行期和单元内.</summary>
-    public sealed class MaxBannerPlatform : IBannerPlatform
+    public sealed class MaxBannerPlatform : IBannerPlatform, IBannerFailureInfo
     {
         private string _unit; // 仅订阅当前 Banner 单元, 释放时先置空.
         private bool _autoRefresh; // 当前显示期间是否允许自动刷新.
+        private bool _networkFailure; // 只在当前单元明确报告网络错误时允许流程安排重试.
+
+        bool IBannerFailureInfo.IsNetworkFailure => this._networkFailure;
 
         public event Action Loaded;
         public event Action LoadFailed;
@@ -76,18 +79,30 @@ namespace LSFramework.Ads.Platform.Max
         /// <param name="info">加载结果.</param>
         private void OnLoaded(string id, MaxSdkBase.AdInfo info)
         {
-            if (Matches(id, info))
-                Loaded?.Invoke();
+            if (!Matches(id, info))
+                return;
+
+            // 初次或刷新成功均可结束上一次网络故障, 实际是否展示由流程复核游戏意图.
+            this._networkFailure = false;
+            AdsLog.Info($"MAX Banner 加载成功, id={id}.");
+            Loaded?.Invoke();
         }
 
-        /// <summary>记录本单元的加载错误码并通知流程下次可重试.</summary>
+        /// <summary>只记录本单元的错误码、耗时和固定的网络分类, 供流程判断能否自动重试.</summary>
         /// <param name="id">加载单元.</param>
         /// <param name="error">平台错误码来源.</param>
         private void OnLoadFailed(string id, MaxSdkBase.ErrorInfo error)
         {
             if (!Matches(id, null))
                 return;
-            AdsLog.Warn($"MAX Banner 加载失败, id={id}, code={error?.Code}.");
+
+            // 原始消息可能带有地址或凭据. 将域名解析失败提炼为固定标记, 其余原因沿用 MAX 错误码.
+            this._networkFailure = error?.Code is MaxSdkBase.ErrorCode.NetworkError
+                or MaxSdkBase.ErrorCode.NetworkTimeout or MaxSdkBase.ErrorCode.NoNetwork;
+            var dns = this._networkFailure &&
+                error?.Message?.IndexOf("Unable to resolve host", StringComparison.OrdinalIgnoreCase) >= 0;
+            var reason = dns ? ", reason=DNS" : string.Empty;
+            AdsLog.Warn($"MAX Banner 加载失败, id={id}, code={error?.Code}{reason}, latencyMs={error?.LatencyMillis}.");
             LoadFailed?.Invoke();
         }
 

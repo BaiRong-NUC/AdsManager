@@ -53,7 +53,7 @@ namespace LSFramework.Ads.Lifecycle
         /// <param name="firebasePlatform">Firebase 平台适配器.</param>
         /// <param name="attributionPlatform">归因平台适配器.</param>
         /// <param name="frameScheduler">按帧推进初始化步骤的调度器.</param>
-        /// <param name="timeoutScheduler">可选的超时调度器, 用于依赖检查、Remote Config 和 MAX 超时.</param>
+        /// <param name="timeoutScheduler">可选的主线程调度器, 用于依赖检查、Remote Config、MAX 超时和 Banner 网络重试.</param>
         /// <param name="keyValueStore">首次版本等本地键值的存储.</param>
         /// <param name="bannerPlatform">独立 Banner 视图的底层实现.</param>
         /// <param name="adSink">本次运行唯一的广告出口, 可同时接收 Banner 收入.</param>
@@ -126,7 +126,7 @@ namespace LSFramework.Ads.Lifecycle
             if (banner != null && !string.IsNullOrWhiteSpace(banner.AdUnitId))
             {
                 if (banner.IsValid)
-                    Banner = new BannerFlow(banner, bannerPlatform, adSink as IBannerRevenueSink);
+                    Banner = new BannerFlow(banner, bannerPlatform, adSink as IBannerRevenueSink, timeoutScheduler);
                 else
                     AdsLog.Warn($"Banner 位置、尺寸或颜色无效, id={banner.AdUnitId}, 仅停用 Banner.");
             }

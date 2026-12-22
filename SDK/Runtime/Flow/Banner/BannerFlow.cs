@@ -2,15 +2,20 @@ using System;
 using LSFramework.Ads.Platform.Contracts;
 using LSFramework.Ads.Tracking;
 using LSFramework.Ads.Utils.Logging;
+using LSFramework.Ads.Utils.Scheduling;
 
 namespace LSFramework.Ads.Flow.Banner
 {
     /// <summary>单个 Banner 的加载、可见性和刷新周期. 宿主只提交显隐意图, 全屏展示权与这里独立.</summary>
     internal sealed class BannerFlow : IDisposable
     {
+        private const int MaxNetworkRetries = 3; // 每次连续网络故障只采用 2、4、8 秒三次退避.
         private readonly BannerConfig _config; // 启动时冻结的单元及布局.
         private readonly IBannerPlatform _platform; // 本次运行独享的视图.
         private readonly IBannerRevenueSink _sink; // 当前唯一的收入接收器.
+        private readonly IScheduler _scheduler; // 由运行时提供的主线程调度器, 缺省时只允许手动重试.
+        private IDisposable _pendingRetry; // 唯一等待中的网络重试, 隐藏、成功或退出时取消.
+        private int _networkRetries; // 本次连续网络故障已经安排的自动重试次数.
         private bool _started; // 已尝试创建, 同一运行期至多一次.
         private bool _created; // 视图已完成全部平台设置.
         private bool _requested; // 游戏最后一次请求是否为显示.
@@ -27,11 +32,13 @@ namespace LSFramework.Ads.Flow.Banner
         /// <param name="config">当前构建目标的配置.</param>
         /// <param name="platform">平台实现.</param>
         /// <param name="sink">本轮收入出口, 未配置时为空.</param>
-        internal BannerFlow(BannerConfig config, IBannerPlatform platform, IBannerRevenueSink sink)
+        /// <param name="scheduler">用于在宿主线程重试网络失败的可选调度器.</param>
+        internal BannerFlow(BannerConfig config, IBannerPlatform platform, IBannerRevenueSink sink, IScheduler scheduler)
         {
             this._config = config.Clone();
             this._platform = platform ?? throw new ArgumentNullException(nameof(platform));
             this._sink = sink;
+            this._scheduler = scheduler;
         }
 
         /// <summary>MAX 就绪后第五帧创建一次并由平台自动首载. 失败只关闭 Banner 流程.</summary>
@@ -67,29 +74,41 @@ namespace LSFramework.Ads.Flow.Banner
             if (!this._created)
                 return false;
 
-            if (this._failed)
+            // 页面反复同步显示意图时, 复用已经排队的任务, 避免绕过退避或重复加载.
+            if (this._pendingRetry != null)
+                return true;
+            if (!this._failed)
+                return !this._loaded || PresentIfReady();
+
+            // 隐藏期间首载失败或自动重试用尽时, 下一次明确显示请求可以主动恢复.
+            this._networkRetries = 0;
+            return Reload();
+        }
+
+        /// <summary>自动与手动重试共用一次加载入口, 在提交前占用本次失败的重试机会.</summary>
+        /// <returns>平台受理请求且未同步报告失败或释放时为真.</returns>
+        private bool Reload()
+        {
+            // 先清除失败标记, 同步失败回调才可以重新登记下一次退避.
+            this._failed = false;
+            try
             {
-                // 先清除失败标记再调用, 避免同步加载回调触发第二次请求.
-                this._failed = false;
-                try
-                {
-                    this._platform.Load();
-                }
-                catch (Exception exception)
-                {
-                    this._failed = true;
-                    AdsLog.Warn($"Banner 手动加载失败, id={this._config.AdUnitId}, 等待下次显示请求. {exception}");
-                    return false;
-                }
+                this._platform.Load();
                 return !this._failed && !this._disposed;
             }
-            return !this._loaded || PresentIfReady();
+            catch (Exception exception)
+            {
+                this._failed = true;
+                AdsLog.Warn($"Banner 手动加载失败, id={this._config.AdUnitId}, 等待下次显示请求. {exception}");
+                return false;
+            }
         }
 
         /// <summary>取消排队显示并隐藏当前视图. 加载迟到时仅更新就绪状态.</summary>
         internal void Hide()
         {
             this._requested = false;
+            CancelRetry();
             HideVisible();
         }
 
@@ -98,6 +117,8 @@ namespace LSFramework.Ads.Flow.Banner
         {
             if (this._disposed)
                 return;
+            // 退避期间原生视图可能已经恢复, 此时直接采用这次成功并撤销补发.
+            CancelRetry();
             this._loaded = true;
             this._failed = false;
             this._fresh = !IsShowing;
@@ -105,14 +126,50 @@ namespace LSFramework.Ads.Flow.Banner
             PresentIfReady();
         }
 
-        /// <summary>初次加载或刷新失败时停止显示, 等待后续成功通知或游戏重试.</summary>
+        /// <summary>首载或刷新失败后停止显示. 仅在游戏仍需要展示且平台确认网络异常时安排有限重试.</summary>
         private void OnLoadFailed()
         {
-            if (this._disposed)
+            // 同一笔加载反复返回失败时, 只接受第一次反馈并保留原到期时间.
+            if (this._disposed || this._failed)
                 return;
             this._loaded = false;
             this._failed = true;
             HideVisible();
+
+            // 隐藏未成功时平台可能仍在自动刷新. 无填充、配置错误和未知原因等待下次主动请求.
+            if (!this._requested || IsShowing || this._scheduler == null ||
+                (this._platform as IBannerFailureInfo)?.IsNetworkFailure != true ||
+                this._networkRetries >= MaxNetworkRetries)
+                return;
+
+            // 沿用全屏加载的前三个退避间隔. 回调在主线程执行, 只持有本次视图的任务句柄.
+            var seconds = 1 << (this._networkRetries + 1);
+            try
+            {
+                this._pendingRetry = this._scheduler.Schedule(TimeSpan.FromSeconds(seconds), RetryAfterDelay);
+                this._networkRetries++;
+                AdsLog.Info($"安排 Banner 网络重试, id={this._config.AdUnitId}, attempt={this._networkRetries}, delaySeconds={seconds}.");
+            }
+            catch (Exception exception)
+            {
+                AdsLog.Warn($"Banner 网络重试调度失败, id={this._config.AdUnitId}, 等待下次显示请求. {exception}");
+            }
+        }
+
+        /// <summary>先释放到期任务, 再复核视图和显示意图, 防止隐藏或迟到成功后补发.</summary>
+        private void RetryAfterDelay()
+        {
+            this._pendingRetry = null;
+            if (!this._disposed && this._created && this._requested && this._failed && !IsShowing)
+                Reload();
+        }
+
+        /// <summary>成功、撤回意图或退出时移除未执行的加载, 清空连续故障次数.</summary>
+        private void CancelRetry()
+        {
+            this._pendingRetry?.Dispose();
+            this._pendingRetry = null;
+            this._networkRetries = 0;
         }
 
         /// <summary>只有当前仍希望显示并且已完成加载时才调用平台, 防止重复开启自动刷新.</summary>

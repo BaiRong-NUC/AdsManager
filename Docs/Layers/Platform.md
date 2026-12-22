@@ -37,8 +37,8 @@ flowchart TD
     Flow -->|格式、单元和平台信息| Inventory
     Flow -->|IAdPresenter 展示| Full
     Full -.IAdPresentation 单次结果.-> Session[AdShowSession]
-    Banner[BannerFlow] -->|IBannerPlatform 创建、显隐与刷新| View[MaxBannerPlatform]
-    View -.加载结果与实收.-> Banner
+    Banner[BannerFlow] -->|IBannerPlatform 创建、显隐、刷新与重试| View[MaxBannerPlatform]
+    View -.加载结果、网络失败分类与实收.-> Banner
 ```
 
 ## 平台接口
@@ -69,6 +69,12 @@ sequenceDiagram
         I->>I: 按原 LoadId 结算一次
     end
 ```
+
+### Banner 加载反馈
+
+`MaxBannerPlatform` 先核对广告单元，再通过原有 `IBannerPlatform.LoadFailed` 通知流程。新增的内部接口 `IBannerFailureInfo` 让流程在回调中读取网络失败分类，已有实现继续使用原回调签名。MAX 返回 `NetworkError`、`NetworkTimeout` 或 `NoNetwork` 时，`BannerFlow` 根据当前显示意图安排[有限重试](Flow.md#banner-的独立流程)。
+
+本地日志记录单元、错误码和 `latencyMs`，网络错误消息含 `Unable to resolve host` 时附加 `reason=DNS`，原始地址和响应内容留在 MAX 内。加载成功后记录 `MAX Banner 加载成功`，供观测台更新状态。
 
 ## MAX Bidding 的加载字段
 
