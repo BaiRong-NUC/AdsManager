@@ -359,7 +359,10 @@ class LocalServiceTests(unittest.TestCase):
         """常用工具由 Tool 直接启动, 历史仍位于项目独立的 Log 目录."""
         self.assertEqual(TOOL, sessions.DIRECTORY)
         self.assertEqual(ROOT / "Log" / "AdsMonitor", sessions.ARCHIVE)
-        self.assertTrue((TOOL / "start.bat").is_file())
+        # 三个常用入口由 Windows PowerShell 5.1 直接读取, UTF-8 BOM 保证中文路径与消息正确.
+        for name in ("start.ps1", "build-release.ps1", "install-aab.ps1", "Android/Common.ps1"):
+            self.assertTrue((TOOL / name).read_bytes().startswith(b"\xef\xbb\xbf"), name)
+        self.assertTrue((TOOL / "Android/AndroidRelease.cs").is_file())
 
     def test_import_without_adb_and_reject_cross_origin(self) -> None:
         """在无 ADB 的环境走浏览器正常导入接口, 仅允许本机页面操作."""
