@@ -307,9 +307,15 @@ def _diagnose(rows: list[Row], logs: list[Row], loads: list[Row], shows: list[Ro
 
     if any("事件记录不完整, dropped=" in line["line"] or "事件投递失败, sink=" in line["line"] for line in logs):
         add("采集异常", "SDK 报告明细丢弃或接收器投递失败.", "bad", "logs")
-    errors = sum(line["level"] in ("E", "F") for line in logs)
-    if errors:
-        add("SDK 错误日志", f"观察到 {errors} 条错误, 可查看原始调用信息.", "bad", "logs")
+    # 按原生错误含义列出次数, 其他 E/F 日志单列. 每条只计入一项, 原始级别和索引均保留.
+    errors = Counter(line["maxIssue"] for line in logs if line["level"] in ("E", "F"))
+    if errors["REWARDED_INTER"]:
+        add("MAX 格式解析", f"REWARDED_INTER · {errors['REWARDED_INTER']} 条, 加载结果以回调为准.", "warn", "logs")
+    if errors["max_revenue_events"]:
+        add("MAX 收益订阅", f"max_revenue_events · {errors['max_revenue_events']} 次重复订阅.", "warn", "logs")
+    if errors[""]:
+        title = "其他错误日志" if len(errors) > 1 else "SDK 错误日志"
+        add(title, f"观察到 {errors['']} 条错误, 可查看原始调用信息.", "bad", "logs")
     return checks
 
 

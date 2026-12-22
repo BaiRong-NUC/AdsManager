@@ -10,6 +10,11 @@ const pairLabels = { paired: ['已配对', 'ok'], duplicate: ['重复', 'bad'], 
   equal: ['次数一致', 'blue'], unknown: ['未观测', 'quiet'], different: ['有差异', 'warn'], unused: ['未触发', 'quiet'] };
 const pageSize = 30;
 const titleCase = {live: '设备监控', import: '本地导入', device: '设备历史'};
+// 概览和客户端日志筛选共用相同回调名. Banner 只进入日志统计, 与全屏加载和收益分开显示.
+const callbackLabels = {
+  shown: '展示反馈', revenue: '收益回调', failed: '展示失败', load_failed: '加载失败', retry: '安排重试', expired: '库存失效',
+  banner_loaded: 'Banner 加载成功', banner_failed: 'Banner 加载失败', banner_retry: 'Banner 网络重试',
+};
 
 /** 为空的视图显示原因 message 和下一步 action. */
 export function empty(message, action = '') {
@@ -82,11 +87,9 @@ function metrics(view) {
 function comparison(view) {
   const series = Object.entries(view.formats);
   if (!series.length) {
-    const names = {shown: '展示反馈', revenue: '收到收益回调', failed: '平台展示失败', load_failed: '平台报告加载失败',
-      retry: '安排加载重试', expired: '平台库存失效'};
     const observed = Object.entries(view.callbacks);
     const rows = observed.map(([key, count]) => `<button class="check" data-callback="${esc(key)}">
-      ${icon('terminal', 15)}<b>${esc(names[key])}</b><span class="check-detail">${num(count)} 条</span>${icon('right', 14)}</button>`);
+      ${icon('terminal', 15)}<b>${esc(callbackLabels[key])}</b><span class="check-detail">${num(count)} 条</span>${icon('right', 14)}</button>`);
     return `<div class="block-head"><h2>SDK 日志反馈</h2>${pill('仅日志', 'quiet')}</div>
       ${rows.length ? `<div class="checks">${rows.join('')}</div>` : empty('尚无加载或展示反馈', '可在事件与日志中查看平台初始化记录')}`;
   }
@@ -166,10 +169,28 @@ function eventRow(item) {
 
 const eventHeaders = ['时间', '格式', '事件', '版位 / 单元', '结果', '关联 ID', ''];
 
+/** 从 logs 倒序选取最近六行. 连续的 MAX 旧格式错误只占一行, 详情指向该组最新的原始记录. */
+function recentLogs(logs) {
+  const entries = [];
+  for (let index = logs.length - 1; index >= 0 && entries.length < 6; index--) {
+    const raw = logs[index];
+    const entry = {raw, index, count: 1};
+    // 只合并相邻的同类原生日志, 其他错误和业务回调都在原来的时间位置显示.
+    if (raw.maxIssue === 'REWARDED_INTER') {
+      while (index > 0 && logs[index - 1].maxIssue === raw.maxIssue) {
+        entry.count++;
+        index--;
+      }
+    }
+    entries.push(entry);
+  }
+  return entries;
+}
+
 /** 展示 view 的全局指标、分格式对比和按实际顺序倒排的最新记录. */
 export function overview(view) {
   const recent = view.events.slice(-6).reverse().map((raw, position) => eventRow({raw, index: view.events.length - position - 1}));
-  const latest = recent.length ? table(eventHeaders, recent.join('')) : logTable(view.logs.map((raw, index) => ({raw, index})).slice(-6).reverse());
+  const latest = recent.length ? table(eventHeaders, recent.join('')) : logTable(recentLogs(view.logs));
   return `${metrics(view)}<div class="overview-grid">
     <section class="panel graph">${comparison(view)}</section>
     <section class="panel diagnostics">${health(view.checks)}</section>
@@ -197,8 +218,7 @@ function filterOptions(tab, view) {
     shows: [['shown', '确认展示'], ['failed', '展示失败'], ['rejected', '被拦截'], ['reward', '收到奖励'], ['pending', '待结算']],
     points: [['paired', '已配对'], ['missing', '记录不全'], ['duplicate', '重复'], ['unknown', '未观测']],
     events: [...new Set((view?.events || []).map(item => item.EventType))].map(name => [name, labels[name] || name]),
-    logs: [['warn', '警告与错误'], ['error', '仅错误'], ['point', '接收记录'], ['shown', '展示反馈'],
-      ['revenue', '收益回调'], ['failed', '展示失败'], ['load_failed', '加载失败'], ['retry', '安排重试'], ['expired', '库存失效']],
+    logs: [['warn', '警告与错误'], ['error', '仅错误'], ['point', '接收记录'], ...Object.entries(callbackLabels)],
   };
   return options[tab] || [];
 }
@@ -260,9 +280,10 @@ function matches(mode, item, state) {
 
 /** 根据 entries 的原始日志内容和级别生成表格. */
 function logTable(entries) {
-  const body = entries.map(({raw, index}) => {
+  const body = entries.map(({raw, index, count}) => {
     const level = ['E', 'F'].includes(raw.level) ? 'bad' : raw.level === 'W' ? 'warn' : 'quiet';
-    const line = raw.line.replace(/^.*?\[AdsManager\]\s*(\[[^\]]+\]\s*){0,2}/, '');
+    const line = count > 1 ? `MAX 无法解析 REWARDED_INTER · 连续 ${num(count)} 条` :
+      raw.line.replace(/^.*?\[AdsManager\]\s*(\[[^\]]+\]\s*){0,2}/, '');
     return row(`data-log="${index}"`, [clock(raw.time), pill(raw.level, level), esc(raw.tag),
       `<span class="log-line">${esc(line)}</span>`]);
   }).join('');

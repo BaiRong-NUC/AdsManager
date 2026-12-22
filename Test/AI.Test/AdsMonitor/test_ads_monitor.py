@@ -111,6 +111,65 @@ class LocalArchiveTests(unittest.TestCase):
         self.assertIsNone(view["metrics"]["revenue"])
         self.assertTrue(all(p["seen"] is None and p["expected"] is None for p in view["points"]))
 
+    def test_max_native_format_errors_keep_their_original_indices(self) -> None:
+        """同一批原生格式错误只生成一项诊断, 逐条复盘和其他真实错误仍独立可查."""
+        # 按真机顺序还原 Analytics 初始化、MAX 九条同类错误与一次 Banner 失败.
+        prefix = "1797921953.616 24604 24604 E AppLovinSdk: [AppLovinSdk] Unknown ad format: "
+        raw = ["I FA : App measurement initialized, version: 198006", *([prefix + "REWARDED_INTER"] * 9),
+               "W Unity : [AdsManager] MAX Banner 加载失败, id=bn, code=NetworkError.",
+               prefix + "REWARDED_INTER_OTHER", "E Unity : [AdsManager] [AppLovinSdk] Unknown ad format: REWARDED_INTER",
+               "E AppLovinSdk: [AppLovinCommunicator] Attempting to re-subscribe subscriber (12) to topic (max_revenue_events)"]
+        record = sessions.import_records(self.root, [{"name": "max.log", "content": "\n".join(raw)}], {})[0]
+        view = self.observer.snapshot(record["id"])
+
+        # 保留九条原始 E 级记录, 相似名称和游戏自身的错误不能混入 MAX 分组或伪造加载结果.
+        self.assertEqual(raw, [line["line"] for line in view["logs"]])
+        legacy = [i for i, line in enumerate(view["logs"]) if line["maxIssue"] == "REWARDED_INTER"]
+        self.assertEqual(list(range(1, 10)), legacy)
+        self.assertEqual(12, sum(line["level"] == "E" for line in view["logs"]))
+        self.assertEqual({"banner_failed": 1}, view["callbacks"])
+        checks = {entry["title"]: entry["detail"] for entry in view["checks"]}
+        self.assertIn("9 条", checks["MAX 格式解析"])
+        self.assertIn("1 次重复订阅", checks["MAX 收益订阅"])
+        self.assertIn("2 条", checks["其他错误日志"])
+
+        # 旧日志只有通用网络错误码, 不能推断具体的 DNS 故障或 Firebase 已接收业务事件.
+        platforms = {item["name"]: item for item in view["platforms"]}
+        self.assertEqual("Analytics 已初始化", platforms["Firebase"]["status"])
+        self.assertFalse(view["receipts"])
+        self.assertEqual(("网络错误", 10), (platforms["Banner"]["status"], platforms["Banner"]["index"]))
+
+    def test_banner_network_diagnostic_and_recovery(self) -> None:
+        """单独呈现 Banner 网络故障, 后续成功时状态和点击目标都切换到最新回调."""
+        # 模拟新版适配器提供的脱敏原因. 失败之后排队本身不代表恢复.
+        lines = ["W Unity : [AdsManager] MAX Banner 加载失败, id=bn, code=NetworkError, reason=DNS, latencyMs=40031.",
+                 "I Unity : [AdsManager] 安排 Banner 网络重试, id=bn, attempt=1, delaySeconds=2."]
+        view = analysis.analyze([], lines)
+        state = next(item for item in view["platforms"] if item["name"] == "Banner")
+        self.assertEqual(("DNS 解析失败", "bad", 0), (state["status"], state["tone"], state["index"]))
+
+        # 重试实际加载成功才解除故障状态, 仍需独立的展示及收益证据.
+        lines.append("I Unity : [AdsManager] MAX Banner 加载成功, id=bn.")
+        recovered = analysis.analyze([], lines)
+        state = next(item for item in recovered["platforms"] if item["name"] == "Banner")
+        self.assertEqual(("已加载", "ok", 2), (state["status"], state["tone"], state["index"]))
+        self.assertEqual({"banner_failed": 1, "banner_retry": 1, "banner_loaded": 1}, recovered["callbacks"])
+        self.assertEqual(0, recovered["banner"])
+
+    def test_max_init_key_hidden_for_new_and_existing_logs(self) -> None:
+        """模拟新版采集与旧版日志重开, 覆盖 MAX 初始化参数的特殊密钥写法."""
+        # 先通过正式导入路径验证落盘前已遮盖密钥.
+        raw = "D AppLovinSdk: [AppLovinSdkInitializationConfiguration] Initializing with key: sample-secret"
+        record = sessions.import_records(self.root, [{"name": "max.log", "content": raw}], {})[0]
+        log = self.root / record["id"] / "sdk.log"
+        self.assertNotIn("sample-secret", log.read_text(encoding="utf-8"))
+
+        # 用原始文本模拟历史文件, 页面和导出的日志都必须经过同一套脱敏规则.
+        log.write_text(raw, encoding="utf-8")
+        view = self.observer.snapshot(record["id"])
+        self.assertIn("[已隐藏]", view["logs"][0]["line"])
+        self.assertNotIn(b"sample-secret", monitor.export_file(view, "logs")[0])
+
     def test_json_export_round_trip_without_device(self) -> None:
         """导出后导入同一份完整报告, 只信任原始证据并重新计算统计."""
         row = event(1, "LoadRequested", LoadId=FIRST + "-L1")

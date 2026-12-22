@@ -21,6 +21,7 @@ from events import (
     decode_events,
     fields,
     log_record,
+    redact_log,
     sdk_lines,
     text,
 )
@@ -124,7 +125,9 @@ class Session:
         # 客户端输出可早于 JSONL 批量落盘. 停止监控时只为最近的广告回调等待剩余窗口.
         observed = [log_record(line) for line in lines]
         for entry in observed:
-            if entry["time"] and (entry["callback"] or entry["name"] in POINTS):
+            # Banner 加载和重试只有客户端日志, 停止时无需为它们等待全屏 JSONL 分卷.
+            full_screen_callback = entry["callback"] and entry["format"] != "BANNER"
+            if entry["time"] and (full_screen_callback or entry["name"] in POINTS):
                 self.last_signal = max(self.last_signal, entry["time"])
         if not self.rows:
             stamps = [entry["time"] for entry in observed if entry["time"] is not None]
@@ -189,7 +192,8 @@ def open_session(root: Path, key: str) -> Row:
     data = folder / "events.jsonl"
     logfile = folder / "sdk.log"
     rows, skipped = decode_events(data.read_bytes()) if data.exists() else ([], 0)
-    lines = logfile.read_text(encoding="utf-8").splitlines() if logfile.exists() else []
+    # 旧版归档可能含有 MAX 初始化密钥. 读取时补做脱敏, 不改动原文件或日志索引.
+    lines = [redact_log(line) for line in logfile.read_text(encoding="utf-8").splitlines()] if logfile.exists() else []
     # 意外退出时文件可能领先于索引, 回放用当前确实能读取的记录数.
     meta.update(events=len(rows), logs=len(lines))
     view = analyze(rows, lines, skipped + meta.get("invalid", 0), meta.get("duplicates", 0))

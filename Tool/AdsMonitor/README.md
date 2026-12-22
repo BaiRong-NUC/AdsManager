@@ -64,6 +64,15 @@
 
 ## 记录位置与排查
 
+| 观测台提示 | 判断依据 |
+| --- | --- |
+| MAX 格式解析 | Android MAX 13.7.1 的 `MaxAdFormat.formatFromString` 会将 `REWARDED_INTER` 记为未知格式。最近日志合并连续的同类记录，点击可查看最后一条。完整日志、复盘和导出保留每条记录的原始时间与级别。插屏和激励加载结果以各自回调为准 |
+| MAX 收益订阅 | `AppLovinCommunicator` 对 `max_revenue_events` 的重复订阅提示单独计数。实际收益通过展示与收益回调核对 |
+| Banner 网络错误 | 旧版 `NetworkError` 只表示一般网络异常。新版日志带 `reason=DNS` 时显示「DNS 解析失败」，`latencyMs` 是 MAX 报告的毫秒耗时。可按 Banner 加载失败、网络重试、加载成功筛选，成功回调会将状态更新为「已加载」 |
+| Firebase Analytics 已初始化 | Android 的 `FA` 已记录 `App measurement initialized`。事件投递仍按接收记录核对 |
+
+采集时会遮盖 MAX 初始化日志的 SDK Key。重开旧归档时，页面与导出也会对原行做脱敏。
+
 SDK 编辑器和 Unity Development Build 默认开启本地分卷。其他测试构建需要完整明细时，在调用 `AdsManager.Init(config)` 之前设置 `config.Tracking.LocalFiles = true;`。手机上的文件位于 `/sdcard/Android/data/<包名>/files/AdsTracking/`，SDK 默认保留最近三个 UTC 自然日，合计约 5 MiB。设备读取权限、旧系统的进程时长支持和 Logcat 缓冲区都会影响能回读的范围。
 
 点击左下角的「打开日志目录」进入项目下的 `Log/AdsMonitor/`。每次归档写入 `events.jsonl`、`sdk.log`、`meta.json`、`summary.json` 和 `report.md`。要在另一台电脑回放，使用页面导出的完整 JSON。停止监控后可在启动窗口按 Ctrl+C 关闭本机服务。

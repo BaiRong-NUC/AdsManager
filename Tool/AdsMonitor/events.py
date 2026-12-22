@@ -94,6 +94,10 @@ THREAD_TIME = re.compile(r"^(?:\d{4}-)?\d\d-\d\d\s+\d\d:\d\d:\d\d\.(\d{3})\b")
 LOG_HEADER = re.compile(r"(?:\s|^)([VDIWEF])(?:/|\s+)(Unity|FA|Adjust|AppLovinSdk|AndroidRuntime)\b", re.IGNORECASE)
 SDK_TIME = re.compile(r"\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\]")
 SECRET = re.compile(r"(?i)\b(authorization|api[_-]?key|sdk[_-]?key|access[_-]?token|app[_-]?token|password|advertising[_-]?id|gaid|idfa)\b([\s\"']*[:=]\s*[\"']*)(?:Bearer\s+)?[^\s,;\"']+")
+MAX_INIT_KEY = re.compile(r"(\[AppLovinSdkInitializationConfiguration\] Initializing with key:\s*)\S+")
+MAX_REWARDED_INTER = re.compile(r"\[AppLovinSdk\]\s+Unknown ad format:\s*REWARDED_INTER\s*$")
+MAX_RESUBSCRIBE = re.compile(r"\[AppLovinCommunicator\] Attempting to re-subscribe subscriber "
+                             r"\(\d+\) to topic \(max_revenue_events\)\s*$")
 RECEIPT = re.compile(r"(?:^|\s)event=([a-zA-Z_][\w.]{0,99})(?=\s|,|$)")
 FIREBASE_EVENT = re.compile(r"Logging event \(FE\):\s*(?:origin=[^,]+,\s*)?(?:name=)?([a-zA-Z_][\w]{0,39})(?=[\s,(]|$)")
 PARAMETER = re.compile(r"\b(decision(?:_id)?|load|ad_unique_id|ad_format|format|show_id|event_id|revenue_id)=([^\s,}]*)")
@@ -102,7 +106,14 @@ CALLBACKS = {
     "展示反馈, format=": "shown", "收到收益回调, format=": "revenue",
     "平台展示失败, format=": "failed", "平台报告加载失败, format=": "load_failed",
     "安排加载重试, format=": "retry", "平台库存失效, format=": "expired",
+    "MAX Banner 加载成功,": "banner_loaded", "MAX Banner 加载失败,": "banner_failed",
+    "安排 Banner 网络重试,": "banner_retry",
 }
+
+
+def redact_log(line: str) -> str:
+    """遮盖单行 line 中的常规凭据与 MAX 初始化时输出的 SDK Key, 供实时采集和旧归档共用."""
+    return MAX_INIT_KEY.sub(r"\1[已隐藏]", SECRET.sub(r"\1\2[已隐藏]", line))
 
 
 def sdk_lines(content: bytes) -> list[str]:
@@ -114,7 +125,7 @@ def sdk_lines(content: bytes) -> list[str]:
         # 单独收集目标进程的 SDK、归因和崩溃信息. 普通 Unity 调试输出不落盘.
         if "[AdsManager]" not in line and not (header and header[2].lower() != "unity"):
             continue
-        selected.append(SECRET.sub(r"\1\2[已隐藏]", line[:16384]))
+        selected.append(redact_log(line[:16384]))
     return selected
 
 
@@ -154,10 +165,21 @@ def log_record(line: str) -> Row:
     name = receipt[1] if receipt else ""
     if native and native[1] in POINTS and (len(sessions) == 1 or args.get("ad_format") == "BANNER"):
         name = native[1]
+    # 原生格式解析和收益主题订阅均是独立诊断. 只认 MAX 明确的原文, 不充当加载或收益回调.
+    max_issue = ""
+    if not sdk and tag == "AppLovinSdk" and level == "E":
+        if MAX_REWARDED_INTER.search(line):
+            max_issue = "REWARDED_INTER"
+        elif MAX_RESUBSCRIBE.search(line):
+            max_issue = "max_revenue_events"
+
+    # Banner 的适配器日志只含单元 ID, 通过专属回调识别格式, 方便详情页与全屏日志区分.
+    ad_format = "BANNER" if callback.startswith("banner_") else args.get("ad_format", args.get("format", "")).upper()
     return {
         "line": line, "time": when, "level": level, "tag": "AdsManager" if sdk else tag,
+        "maxIssue": max_issue,
         "callback": callback, "session": next(iter(sessions)) if len(sessions) == 1 else "",
-        "name": name, "format": args.get("ad_format", args.get("format", "")).upper(),
+        "name": name, "format": ad_format,
         "decision": args.get("decision_id", args.get("decision", "")),
         "load": args.get("ad_unique_id", args.get("load", "")), "show": args.get("show_id", ""),
         "event": args.get("event_id", ""), "revenue": args.get("revenue_id", ""),
@@ -181,6 +203,10 @@ def platform_status(logs: list[Row]) -> list[Row]:
             name, status, tone = "Firebase", "本地模拟就绪", "ok"
         elif "Firebase 依赖检查迟到成功" in message:
             name, status, tone = "Firebase", "已就绪", "ok"
+        elif (entry["tag"].upper() == "FA" and entry["level"] == "I" and "App measurement initialized" in message
+              and states["Firebase"]["index"] is None):
+            # 原生 FA 只能证明 Analytics 初始化, Unity 依赖就绪与事件投递分别由后续证据判定.
+            name, status, tone = "Firebase", "Analytics 已初始化", "ok"
         elif entry["tag"].upper() == "FA" and entry["name"]:
             name, status, tone = "Firebase", "已见客户端事件", "ok"
         elif "归因平台初始化调用完成" in message:
@@ -190,6 +216,16 @@ def platform_status(logs: list[Row]) -> list[Row]:
             status, tone = ("已显示", "ok") if "banner=shown" in message else ("已隐藏", "quiet")
         elif "Firebase 依赖检查" in message and ("失败" in message or "超时" in message):
             name = "Firebase"
+        elif entry["callback"] == "banner_loaded":
+            name, status, tone = "Banner", "已加载", "ok"
+        elif entry["callback"] == "banner_failed":
+            # 旧版只记录 MAX 错误码. 只有明确的 DNS 标记才能把网络问题定位为域名解析失败.
+            name = "Banner"
+            code = re.search(r"\bcode=(\w+)", message)
+            status = {"NetworkError": "网络错误", "NetworkTimeout": "请求超时", "NoNetwork": "设备离线",
+                      "NoFill": "无填充"}.get(code[1] if code else "", "加载失败")
+            if "reason=DNS" in message:
+                status = "DNS 解析失败"
         elif "Banner" in message and "失败" in message:
             name = "Banner"
         elif "归因平台初始化失败" in message or "Adjust 初始化步骤异常" in message:
