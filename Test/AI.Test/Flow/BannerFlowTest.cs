@@ -107,6 +107,9 @@ namespace LSFramework.Ads.Tests.AI.Test.Flow
             var rows = new List<(string Name, IReadOnlyDictionary<string, object> Row)>();
             using var fixture = new InitializationFixture(config =>
             {
+                // 夹具现在把全屏和 Banner 都交给同一出口. 本场景只启用 Banner, 保持收入断言独立.
+                config.InterstitialIds = null;
+                config.RewardedIds = null;
                 config.Banner = new BannerConfig { AdUnitId = "bn" };
                 config.Tracking.Sink = new FirebaseEventSink((name, row) => rows.Add((name, row)));
             });

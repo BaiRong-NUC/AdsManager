@@ -6,6 +6,38 @@ namespace LSFramework.Ads.Tracking.Firebase
 {
     public sealed partial class FirebaseEventSink
     {
+        private AdTrackingOptions _startupOptions; // Firebase 依赖检查期间动态读取游戏授权, 就绪或退出后解除引用.
+        private Dictionary<AdFormat, (Dictionary<string, object> Decision, Dictionary<string, object> Snapshot)>
+            _firstDecisions; // 每个全屏格式只占一个位置, 只保留已编码的首轮参数.
+
+        /// <summary>由托管运行时在首轮备货前启用等待, 直接创建的接收器仍按调用方指定的方式发送.</summary>
+        /// <param name="options">当前启动的采集配置, 暂存时检查原始授权.</param>
+        internal void WaitForFirebase(AdTrackingOptions options)
+        {
+            this._startupOptions = options;
+        }
+
+        /// <summary>首次就绪时按原始参数尝试投递一次, 退出时直接释放待发数据.</summary>
+        /// <param name="firebaseReady">依赖检查成功为 true, 退出或初始化中断为 false.</param>
+        internal void FinishStartup(bool firebaseReady)
+        {
+            // 先摘除待发集合. 平台调用可能同步触发状态更新, 不能重复提交同一轮.
+            var pending = this._firstDecisions;
+            this._firstDecisions = null;
+            this._startupOptions = null;
+            if (!firebaseReady || pending == null)
+                return;
+
+            // 仍经常规出口逐条复查 FirebaseReady 和 CanSend. 单条失败不阻断另一条或其他格式.
+            foreach (var pair in pending.Values)
+            {
+                if (pair.Decision == null)
+                    continue;
+                Send("ls_ad_decision", pair.Decision);
+                Send("ls_ad_snapshot", pair.Snapshot);
+            }
+        }
+
         /// <summary>把采用时的目标和选档前已知的标量映射到同一条决策记录.</summary>
         /// <param name="item">正式采用原始目标的事件.</param>
         private void TrackDecision(AdEvent item)
@@ -50,10 +82,28 @@ namespace LSFramework.Ads.Tracking.Firebase
             Add(row, "seconds_since_probe", summary?.SecondsSinceProbe);
             Add(row, "normal_shows_since_probe", summary?.NormalShowsSinceProbe);
             Add(row, "last_probe_result", summary?.LastProbeResult);
-            Send("ls_ad_decision", row);
+
+            // Firebase 晚于 MAX 时只接受每种格式的第一次正式选档. 未获授权也消耗该位置,
+            // 避免授权变化后把后续轮次误作首轮. 先登记位置再调用游戏委托, 防止同步重入.
+            var options = this._startupOptions;
+            if (options != null)
+            {
+                this._firstDecisions ??= new Dictionary<AdFormat, (Dictionary<string, object>, Dictionary<string, object>)>();
+                if (!this._firstDecisions.TryAdd(item.Format, default) || options.CanSend?.Invoke() != true)
+                    return;
+            }
+
+            // 当场编码两次库存观察和预测输入, 只保留标量. 授权回调若已触发就绪, 直接走正常出口.
+            var snapshot = FirebaseSnapshotEncoder.Encode(data);
+            if (this._firstDecisions != null)
+            {
+                this._firstDecisions[item.Format] = (row, snapshot);
+                return;
+            }
 
             // 两个点位沿用同一个完整决策标识. 后续库存反馈、退档和重试不会再次发送.
-            Send("ls_ad_snapshot", FirebaseSnapshotEncoder.Encode(data));
+            Send("ls_ad_decision", row);
+            Send("ls_ad_snapshot", snapshot);
         }
 
         /// <summary>按业务机会的当前状态附加已知字段, 保留原决策和实际库存两条来源.</summary>

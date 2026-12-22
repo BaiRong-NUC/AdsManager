@@ -9,7 +9,6 @@ using LSFramework.Ads.Lifecycle;
 using LSFramework.Ads.Platform.Max;
 using LSFramework.Ads.Storage.KeyValue;
 using LSFramework.Ads.Storage.Tracking;
-using LSFramework.Ads.Tracking;
 using LSFramework.Ads.Tracking.Firebase;
 using LSFramework.Ads.Utils.Logging;
 using LSFramework.Ads.Utils.Scheduling;
@@ -232,7 +231,7 @@ namespace LSFramework.Ads
                     timeoutScheduler,
                     store,
                     new MaxBannerPlatform(),
-                    adSink as IBannerRevenueSink,
+                    adSink,
                     FirebaseReporter.LogEvent);
 
                 // 先发布运行时再绑定游戏主动埋点, 回调发生时可读取本次初始化状态.
@@ -348,7 +347,7 @@ namespace LSFramework.Ads
                     null,
                     store,
                     new SimulatedBannerPlatform(),
-                    adSink as IBannerRevenueSink,
+                    adSink,
                     FirebaseReporter.LogEvent);
                 _runtime = runtime;
                 reporter.AttributionEvent = runtime.TrackAttributionEvent;

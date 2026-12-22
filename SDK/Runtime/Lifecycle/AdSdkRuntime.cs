@@ -5,6 +5,8 @@ using LSFramework.Ads.Platform.Contracts;
 using LSFramework.Ads.Flow;
 using LSFramework.Ads.Flow.Banner;
 using LSFramework.Ads.Tracking;
+using LSFramework.Ads.Tracking.Events;
+using LSFramework.Ads.Tracking.Firebase;
 using LSFramework.Ads.Platform.Attribution;
 using LSFramework.Ads.Platform.Firebase;
 using LSFramework.Ads.Platform.Max;
@@ -20,6 +22,7 @@ namespace LSFramework.Ads.Lifecycle
         private readonly AdFlow _flow; // 本次运行创建的广告流程, 在 MAX 就绪前仅用于记录启动中的拒绝.
         private readonly IDisposable _platform; // 可选的全屏平台资源, 退出时随运行时一起释放.
         private readonly FirebaseBootstrap _firebase; // Firebase 依赖检查、基础配置与 Remote Config.
+        private readonly FirebaseEventSink _firebaseEvents; // 仅默认出口在本次运行内暂存已获授权的首轮决策.
         private readonly AttributionBootstrap _attribution; // 归因初始化、首次归因去重与属性映射.
         private readonly MaxSdkLifecycle _max; // MAX 初始化或复用与环境快照.
         private readonly IFrameScheduler _frameScheduler; // 推进 +0/+5/+10 和就绪后 +5 帧步骤.
@@ -53,7 +56,7 @@ namespace LSFramework.Ads.Lifecycle
         /// <param name="timeoutScheduler">可选的超时调度器, 用于依赖检查、Remote Config 和 MAX 超时.</param>
         /// <param name="keyValueStore">首次版本等本地键值的存储.</param>
         /// <param name="bannerPlatform">独立 Banner 视图的底层实现.</param>
-        /// <param name="bannerSink">当前选定的唯一 Banner 收益出口.</param>
+        /// <param name="adSink">本次运行唯一的广告出口, 可同时接收 Banner 收入.</param>
         /// <param name="attributionEventLogger">可选的 Firebase 事件写入方法, 用于 ls_adjust_callback.</param>
         internal AdSdkRuntime(
             AdsConfig config,
@@ -66,7 +69,7 @@ namespace LSFramework.Ads.Lifecycle
             IScheduler timeoutScheduler,
             IAdKeyValueStore keyValueStore,
             IBannerPlatform bannerPlatform,
-            IBannerRevenueSink bannerSink,
+            IAdEventSink adSink,
             Action<string, IReadOnlyDictionary<string, object>> attributionEventLogger = null)
         {
             if (config == null)
@@ -86,6 +89,13 @@ namespace LSFramework.Ads.Lifecycle
             this._platform = platform;
             this._frameScheduler = frameScheduler;
             this._onStateChanged = config.OnStateChanged;
+
+            // 自定义接收器独立决定投递时机. 只有 SDK 自建的 Firebase 出口等待本次初始化通知.
+            if (config.Tracking.Sink == null)
+            {
+                this._firebaseEvents = adSink as FirebaseEventSink;
+                this._firebaseEvents?.WaitForFirebase(config.Tracking);
+            }
 
             // 克隆平台配置, 初始化开始后宿主再改原对象不会影响本次状态机.
             var firebaseConfig = config.Firebase?.Clone() ?? new FirebaseConfig();
@@ -116,7 +126,7 @@ namespace LSFramework.Ads.Lifecycle
             if (banner != null && !string.IsNullOrWhiteSpace(banner.AdUnitId))
             {
                 if (banner.IsValid)
-                    Banner = new BannerFlow(banner, bannerPlatform, bannerSink);
+                    Banner = new BannerFlow(banner, bannerPlatform, adSink as IBannerRevenueSink);
                 else
                     AdsLog.Warn($"Banner 位置、尺寸或颜色无效, id={banner.AdUnitId}, 仅停用 Banner.");
             }
@@ -311,7 +321,16 @@ namespace LSFramework.Ads.Lifecycle
             if (StatesEqual(this._state, next))
                 return;
 
+            // 先发布就绪状态供发送入口复查, 再交付已冻结的首轮决策. 后续 Remote Config 通知不能重复投递.
+            var firebaseBecameReady = next.FirebaseReady && !this._state.FirebaseReady;
             this._state = next;
+            if (firebaseBecameReady)
+            {
+                this._firebaseEvents?.FinishStartup(true);
+                if (this._disposed)
+                    return;
+            }
+
             var callback = this._onStateChanged;
             if (callback == null)
                 return;
@@ -357,6 +376,7 @@ namespace LSFramework.Ads.Lifecycle
             this._attribution.Changed -= this.OnAttributionChanged;
             this._max.Changed -= this.OnMaxChanged;
             this._activeFlow = null;
+            this._firebaseEvents?.FinishStartup(false);
 
             DisposeSafely(this._frameScheduler, "帧调度器");
             DisposeSafely(this._firebase, "Firebase 初始化");

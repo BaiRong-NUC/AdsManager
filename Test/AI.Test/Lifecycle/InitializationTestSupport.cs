@@ -156,6 +156,9 @@ namespace LSFramework.Ads.Tests.AI.Test.Lifecycle
         /// <summary>记录首轮预加载请求的离线平台.</summary>
         internal LifecycleRecordingLoader Loader { get; } = new LifecycleRecordingLoader();
 
+        /// <summary>与启动流程共用的采集器, 可按原顺序模拟就绪前的后续事件.</summary>
+        internal AdTracker Tracker { get; } // 默认出口和自定义出口分别沿用真实组装规则.
+
         /// <summary>首次版本与后续去重共用的内存键值存储.</summary>
         internal MemoryKeyValueStore Store { get; } // 运行期使用的本地键值存储.
 
@@ -195,12 +198,19 @@ namespace LSFramework.Ads.Tests.AI.Test.Lifecycle
                 };
             }
 
+            // 与公开入口一样先绑定接收器, 通过本次运行时的实际状态判断是否允许发送.
+            var output = AdTrackingFactory.CreateOutput(
+                config, this.Firebase, this.Attribution, this.Store, () => this.Runtime?.State ?? AdSdkState.Empty, out _);
+            this.Tracker = output == null ? new AdTracker() : new AdTracker(config.Tracking.UtcNow, output);
+
             // 使用真实 AdFlow 与合并配置, 让首轮预加载时序和正式入口保持一致.
             var flow = new AdFlow(
                 config.BuildFlowConfig(),
                 this.Loader,
                 new LifecycleRecordingPresenter(),
-                (_, _) => false);
+                (_, _) => false,
+                config.Model,
+                tracker: this.Tracker);
             this.Runtime = new AdSdkRuntime(
                 config,
                 flow,
@@ -212,7 +222,7 @@ namespace LSFramework.Ads.Tests.AI.Test.Lifecycle
                 this.Timeouts,
                 this.Store,
                 this.Banner,
-                config.Tracking.Sink as IBannerRevenueSink,
+                output,
                 (name, parameters) => this._attributionEvents.Add((name, parameters)));
         }
 
