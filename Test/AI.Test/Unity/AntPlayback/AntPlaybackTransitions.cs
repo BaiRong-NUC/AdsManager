@@ -21,7 +21,16 @@ public sealed partial class AntPlacementPlayback
         var remaining = TreetopService.GetRemaining();
         Require(TreetopService.Progress == 0 && remaining.TotalHours > 47 && remaining.TotalHours <= 48,
             "三日活动重置或剩余时间不符");
-        var activity = UiHub.Show<TreetopView>();
+        // 从大厅顶栏实际绑定的活动入口点击. 图标、按钮或监听器漏配时, 直接调用 Show 会掩盖问题.
+        var entrance = Read<HomeActivityIcon>(UiHub.Get<HomeView>(), "treetopIcon");
+        Require(entrance != null && entrance.name == "TreetopIcon", "大厅缺少爬塔入口");
+        var image = entrance.GetComponent<Image>();
+        Require(image != null && image.isActiveAndEnabled && image.sprite != null && image.raycastTarget,
+            "爬塔图标未绑定图片或无法接收点击");
+        await Capture("TreetopEntrance");
+        Click(entrance.GetComponent<Button>());
+        await Until(UiHub.IsShown<TreetopView>, "从首页图标打开爬塔活动");
+        var activity = UiHub.Get<TreetopView>();
         await Wait(0.8f);
         await Capture("Treetop");
         Require(activity.IsShown && activity.NodeCount > 0 && activity.TreeCount > 0, "爬塔面板未完成构建");
@@ -30,7 +39,7 @@ public sealed partial class AntPlacementPlayback
         Require(PlaybackPlatform.Shows == before && LevelProgress.ResolveDataLevel(800) == 800 &&
             LevelProgress.ResolveDataLevel(801) == 81 && LevelProgress.ResolveDataLevel(1520) == 800 &&
             LevelProgress.ResolveDataLevel(1521) == 81, "主线数据关循环范围错误");
-        Debug.Log("ANT_PLAY activity PASS 3-day cycle and level loop");
+        Debug.Log($"ANT_PLAY activity PASS entrance={image.sprite.name}, 3-day cycle and level loop");
     }
 
     /// <summary>通过游戏的关卡加载入口创建实际场景, 每次使用一个新对局.</summary>
