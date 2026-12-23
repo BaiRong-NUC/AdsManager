@@ -84,7 +84,9 @@
       <p>手机开启 USB 调试并授权电脑后, 刷新设备. 搜索包名并选择游戏, 点击「开始监控」. 工具会等候游戏启动, 已运行的游戏会从当前进程开始时回读.</p>
       <p>重启应用会重新打开当前游戏. 切换游戏前, 先停止并保存当前会话.</p>
       <h3>查看完整记录</h3>
-      <p>开发包默认开启 JSONL. 安卓观测包可用 <code>build-release.ps1 -LocalFiles</code> 构建, 同时记录本地事件与广告点位调用. 游戏也可在 <code>AdsManager.Init(config)</code> 前设置 <code>config.Tracking.LocalFiles = true;</code>.</p>
+      <p>在 Tool/AdsMonitor 目录运行 <code>.\build-release.ps1 -LocalFiles -Install</code> 打包并安装观测包. 已经打好包时使用 <code>.\install-aab.ps1 -LocalFiles</code>. 单独执行 <code>.\install-aab.ps1</code> 默认选择正式包.</p>
+      <p>默认保留进度. 测试全新存档时可在安装命令末尾加 <code>-ClearData</code>, 成功后会清除该游戏的本地进度、设置和广告记录.</p>
+      <p>手动打开游戏后查看会话中的本地明细状态. 开发包默认启用 JSONL, 游戏在 <code>AdsManager.Init(config)</code> 前显式设置的 <code>config.Tracking.LocalFiles</code> 优先生效.</p>
       <p>选择包名右侧的归档按钮可读取设备保留的分卷. 也可以从 <code>Android/data/&lt;包名&gt;/files/AdsTracking/</code> 取出文件离线导入.</p>
       <h3>离线复盘</h3>
       <p>点击「导入日志」选择 SDK 分卷和同一次运行的 Logcat, 或观测台导出的完整 JSON. 纯文本可以单独导入. 通过「逐条复盘」播放、拖动进度或跳到下一处异常.</p>

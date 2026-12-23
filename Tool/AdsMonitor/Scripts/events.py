@@ -251,6 +251,22 @@ def log_record(line: str) -> Row:
     }
 
 
+def local_file_status(logs: list[Row]) -> str:
+    """从本轮 logs 倒查 SDK 采用的明细开关或写入异常, 旧包缺少明确配置时保持未知."""
+    # 同一进程可能重新初始化, 只采信最新一次明确反馈. 历史分卷存在与当前开关相互独立.
+    for entry in reversed(logs):
+        if entry["tag"] != "AdsManager":
+            continue
+        message = entry["line"]
+        if "创建本地采集器失败," in message or "事件记录不完整, dropped=" in message:
+            return "failed"
+        if message.endswith("本地明细, Tracking.LocalFiles=False."):
+            return "disabled"
+        if message.endswith("本地明细, Tracking.LocalFiles=True."):
+            return "enabled"
+    return "unknown"
+
+
 def _banner_status(logs: list[Row]) -> Row:
     """按 logs 顺序跟踪视图的显隐和最近加载结果, 返回可回查的状态及证据行号."""
     state: Row = {"name": "Banner", "status": "未观测", "tone": "quiet", "index": None}

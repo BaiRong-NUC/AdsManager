@@ -83,7 +83,10 @@ function sessionLine() {
   if (meta && tab !== 'history') {
     const app = meta.package || meta.label || '本地记录';
     const version = meta.version ? `v${meta.version}${meta.code ? ' (' + meta.code + ')' : ''}` : '';
-    const parts = [app, version, meta.model, meta.pid ? 'PID ' + meta.pid : '', time(meta.first ?? meta.created, true)].filter(Boolean);
+    // 同包名和版本可以来自不同构建, 优先展示本次 SDK 实际写入或明确报告的状态.
+    const states = {enabled: '本地明细已开启', disabled: '本地明细已关闭', failed: '本地明细记录异常'};
+    const local = view.events.length ? '已读取本地明细' : states[view.localFiles];
+    const parts = [app, version, meta.model, meta.pid ? 'PID ' + meta.pid : '', time(meta.first ?? meta.created, true), local].filter(Boolean);
     content = `<div class="session-info">${icon('clock', 15)}${parts.map(item => `<span title="${esc(item)}">${esc(item)}</span>`).join('')}
       ${view.test ? pill('测试流量', 'violet') : ''}</div>`;
     if (!meta.closed && meta.id !== status.id && !follow) content += pill('上次观测中断', 'warn');
@@ -240,7 +243,7 @@ function showApps(query = '') {
   if (status.active || busy) return;
   const results = apps.map((item, index) => ({...item, index})).filter(item => item.package.toLowerCase().includes(query.toLowerCase()));
   $('appList').innerHTML = results.map(item => `<button type="button" role="option" data-app="${item.index}">
-    <span>${esc(item.package)}</span>${item.has_data ? pill('有 SDK 记录', 'ok') : ''}</button>`).join('') ||
+    <span>${esc(item.package)}</span>${item.has_data ? pill('有明细目录', 'quiet') : ''}</button>`).join('') ||
     '<span class="hint">未找到匹配应用, 可直接填写完整包名.</span>';
   focusIndex = -1;
   $('appList').hidden = false;

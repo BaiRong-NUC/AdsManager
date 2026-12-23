@@ -110,6 +110,7 @@ flowchart TD
     Next -->|复用实际 19 项输入和三次展示| Tracking
     Flow -->|预测前与采用时的库存| Tracking
     Tracking -->|可选调试明细| Local[Storage · JSONL v1]
+    Factory[Lifecycle · AdTrackingFactory] -->|启动时记录实际 Tracking.LocalFiles| Receipt
     Tracking --> Remote{配置 Tracking.Sink？}
     Remote -->|否| Mapping[FirebaseEventSink]
     Remote -->|是| Custom[自定义接收器]
@@ -121,8 +122,8 @@ flowchart TD
     Reporter -->|就绪且允许时提交| Native[Platform/Firebase · FirebasePlatform]
     Native -->|校验后的标量字段| Firebase[Firebase Analytics]
     Native -.调用正常返回.-> Reporter
-    Reporter -->|默认广告出口且开启 LocalFiles 时记录点位名及关联键| Receipt[AdsLog · 客户端调用记录]
-    Receipt -->|客户端日志| Monitor[AdsMonitor · 埋点核对]
+    Reporter -->|默认广告出口且开启 LocalFiles 时记录点位名及关联键| Receipt[AdsLog · 客户端日志]
+    Receipt -->|明细开关和点位调用记录| Monitor[AdsMonitor · 选档与埋点核对]
     Local -->|本地事件| Monitor
     Firebase -->|配置导出后| BQ[BigQuery]
     BQ -->|按运行返回七个点位| Join[Training · 按决策 ID 关联]

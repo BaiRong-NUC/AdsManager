@@ -403,10 +403,9 @@ class Monitor:
             self.current.append([], [line for line, _ in pending], invalid)
             self.state = "watching"
             self.updated = int(time.time() * 1000)
-            if self.current.rows:
+            # 已有证据时由会话页展示实际明细状态. 旧包缺少开关日志时不能持续给出十秒倒计时.
+            if self.current.rows or self.current.lines:
                 self.note = ""
-            elif self.current.lines:
-                self.note = "已收到进程日志. SDK 明细通常在 10 秒内写入, 仅日志模式可查看平台回调. 完整核对需开启 Tracking.LocalFiles."
             else:
                 self.note = "已连接进程, 等待游戏产生 SDK 事件."
 

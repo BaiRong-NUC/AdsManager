@@ -107,6 +107,8 @@ flowchart TD
 
 ## 快照订阅与本地 JSONL v1
 
+`AdTrackingFactory.Create` 在初始化时通过 `AdsLog.Info` 记录本轮实际采用的 `Tracking.LocalFiles=True/False`。该值包含构建默认值和宿主显式设置的最终结果。观测台分别显示开关状态、创建或写入失败以及实际读到的分卷，完整选档只使用本次运行的 `DecisionSelected`。[构建与排查](../Tools/AdsMonitor.md#直接查看选档决策)
+
 `AdTracker` 根据接收器声明绑定 [AdSampleCapture](../../SDK/Runtime/Flow/Sampling/AdSampleCapture.cs)。默认策略出口通过 `ICompactSnapshotSink` 订阅预测前输入及两次库存观察。[FirebaseSnapshotEncoder](../../SDK/Runtime/Tracking/Firebase/FirebaseSnapshotEncoder.cs) 在正式选档时提取最多 24 个标量。底价回调仅供本地 JSONL 或自定义 `IAdDecisionSnapshotSink` 的完整明细使用。两类订阅同时启用时共享一次采样，只有普通接收器或统计时跳过候选遍历。[本地文件写入](Storage.md)
 
 本地调试文件 `AdEvent.SchemaVersion` 为整数 `1`，每个内部事件一行。

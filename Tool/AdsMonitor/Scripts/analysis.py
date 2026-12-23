@@ -17,6 +17,7 @@ from events import (
     enum_name,
     expected_points,
     fields,
+    local_file_status,
     log_record,
     number,
     platform_status,
@@ -285,7 +286,7 @@ def _revenue_points(logs: list[Row], feedback: dict[str, list[int]]) -> list[Row
 
 
 def _diagnose(rows: list[Row], logs: list[Row], loads: list[Row], shows: list[Row], decisions: list[Row],
-              metrics: Row, points: list[Row], invalid: int, discarded: int, duplicates: int) -> list[Row]:
+              metrics: Row, points: list[Row], invalid: int, discarded: int, duplicates: int, local_files: str) -> list[Row]:
     """按单次运行的原始记录、聚合结果与读取质量给出可定位的检查项, 区分业务失败和关联错误."""
     checks = []
 
@@ -294,7 +295,14 @@ def _diagnose(rows: list[Row], logs: list[Row], loads: list[Row], shows: list[Ro
         checks.append({"title": title, "detail": detail, "tone": state, "tab": tab})
 
     if not rows:
-        add("本地明细", "当前只有日志, 完整决策需要 AdsTracking 分卷.", "quiet", "logs")
+        # 同一版本的两种构建可以互相覆盖. 初始化反馈和真正落盘的事件分别核对.
+        details = {
+            "disabled": "SDK 已关闭本地明细. 查看决策请安装带 -LocalFiles 的观测包.",
+            "enabled": "SDK 已开启本地明细, 尚未读到本轮 AdsTracking 分卷.",
+            "failed": "SDK 报告本地明细记录失败, 请查看客户端日志.",
+            "unknown": "当前只有日志, 完整决策需要 AdsTracking 分卷.",
+        }
+        add("本地明细", details[local_files], "bad" if local_files == "failed" else "quiet", "logs")
         callbacks = Counter(entry["callback"] for entry in logs)
         if callbacks["load_failed"] or callbacks["retry"]:
             add("加载反馈", f"{callbacks['load_failed']} 条失败 · {callbacks['retry']} 条重试安排", "warn", "logs")
@@ -348,7 +356,8 @@ def _diagnose(rows: list[Row], logs: list[Row], loads: list[Row], shows: list[Ro
         if difference:
             add("点位核对差异", "、".join(difference), "warn", "points")
 
-    if any("事件记录不完整, dropped=" in line["line"] or "事件投递失败, sink=" in line["line"] for line in logs):
+    if any("事件投递失败, sink=" in line["line"] or
+           (rows and "事件记录不完整, dropped=" in line["line"]) for line in logs):
         add("采集异常", "SDK 报告明细丢弃或接收器投递失败.", "bad", "logs")
     # 按原生错误含义列出次数, 其他 E/F 日志单列. 每条只计入一项, 原始级别和索引均保留.
     errors = Counter(line["maxIssue"] for line in logs if line["level"] in ("E", "F"))
@@ -389,7 +398,8 @@ def analyze(rows: list[Row], lines: list[str], invalid: int = 0, duplicates: int
     feedback = _feedback(logs)
     points = _point_summary(ordered, logs, feedback)
     revenue_points = _revenue_points(logs, feedback)
-    checks = _diagnose(ordered, logs, loads, shows, decisions, metrics, points, invalid, discarded, duplicates)
+    local_files = local_file_status(logs)
+    checks = _diagnose(ordered, logs, loads, shows, decisions, metrics, points, invalid, discarded, duplicates, local_files)
 
     # 动态构建实际出现过的格式, 单格式游戏无需提供其他格式的配置.
     by_format: dict[str, Row] = {}
@@ -406,7 +416,7 @@ def analyze(rows: list[Row], lines: list[str], invalid: int = 0, duplicates: int
     return {"metrics": metrics, "formats": by_format, "decisions": decisions, "loads": loads,
             "callbacks": Counter(line["callback"] for line in logs if line["callback"]),
             "feedback": feedback, "revenuePoints": revenue_points,
-            "shows": shows, "points": points, "checks": checks, "platforms": platform_status(logs),
+            "shows": shows, "points": points, "checks": checks, "platforms": platform_status(logs), "localFiles": local_files,
             "receipts": receipts, "events": ordered, "logs": logs, "invalid": invalid, "duplicates": duplicates,
             "test": any(fields(r["Data"].get("Adopted")).get("IsTest") is True for r in ordered),
             "banner": len(revenue_points[0]["logs"])}

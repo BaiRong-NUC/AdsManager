@@ -294,13 +294,14 @@ function itemsFor(mode, view, history) {
   return view[mode === 'points' ? 'decisions' : mode].slice().reverse();
 }
 
-/** 检查 item 是否符合当前 mode 和筛选条件 state. */
-function matches(mode, item, state) {
+/** 检查 item 是否符合当前 mode 和筛选条件 state. query 为已规范化的关键字或短标识匹配规则. */
+function matches(mode, item, state, query) {
   if (state.format && item.format !== state.format) return false;
-  if (state.query) {
-    const search = state.query.trim().toLowerCase();
+  if (query) {
     const words = feedbackLabels[item.raw?.feedback] || labels[item.raw?.EventType] || reasons[item.reason || item.reject];
-    if (!(JSON.stringify(item) + (words || '')).toLowerCase().includes(search)) return false;
+    const text = (JSON.stringify(item) + (words || '')).toLowerCase();
+    const found = typeof query === 'string' ? text.includes(query) : query.test(text);
+    if (!found) return false;
   }
   const filter = state.status;
   if (!filter) return true;
@@ -389,7 +390,10 @@ function renderTable(mode, items) {
 export function listContent(tab, view, history, state) {
   const mode = listMode(tab, view, state);
   const all = itemsFor(mode, view, history);
-  const filtered = all.filter(item => matches(mode, item, state));
+  // D3 等短标识只匹配完整编号, 避免 D30 或同一批会话的随机前缀包含 d3 时命中整页.
+  const search = (state.query || '').trim().toLowerCase();
+  const query = /^[dlers][0-9]{1,19}$/.test(search) ? new RegExp('\\b' + search + '\\b') : search;
+  const filtered = all.filter(item => matches(mode, item, state, query));
   const last = Math.max(1, Math.ceil(filtered.length / pageSize));
   state.page = Math.max(1, Math.min(last, state.page));
   const start = (state.page - 1) * pageSize;
@@ -398,13 +402,18 @@ export function listContent(tab, view, history, state) {
     if (mode === 'decisions' && !all.length) {
       // 选档摘要可能先于异步 JSONL 到达. 仅陈述已观测的记录, 不将平台加载结果当成选档依据.
       if (view.events.length) return empty('已收到 SDK 明细', '这份记录里尚未出现正式选档事件 DecisionSelected.');
-      if (view.receipts?.ls_ad_decision) {
-        return empty('已收到选档调用记录', '详细的模型输入和库存要从 AdsTracking 分卷读取. 首批事件通常在 10 秒内写入.');
+      if (view.localFiles === 'failed') {
+        return empty('本地明细记录异常', '在「事件与日志」中查看本地采集器或写入失败的原因.');
       }
-      if (!view.meta?.closed) {
-        return empty('等待 SDK 写入决策', '首批明细通常在 MAX 就绪后约 10 秒写入. 若一直只有日志, 请核对手机安装的是带 LocalFiles 的观测包.');
+      if (view.localFiles === 'disabled') {
+        return empty('本次启动已关闭本地明细', 'SDK 报告 Tracking.LocalFiles=False. 在仓库根目录运行 .\\Tool\\AdsMonitor\\install-aab.ps1 -LocalFiles 安装观测包, 并检查游戏是否显式关闭了本地明细.');
       }
-      return empty('当前会话只有日志', '这份归档缺少选档明细. 后续测试可用 build-release.ps1 -LocalFiles -Install 构建并安装观测包.');
+      if (view.localFiles === 'enabled' || view.receipts?.ls_ad_decision) {
+        const hint = view.meta?.closed ? '归档中缺少 AdsTracking 分卷, 可尝试读取设备记录.' :
+          '首批事件通常在 MAX 就绪后约 10 秒写入. 超时请检查 AdsTracking 分卷及设备读取权限.';
+        return empty(view.receipts?.ls_ad_decision ? '已收到选档调用记录' : '已开启明细, 尚未读到分卷', hint);
+      }
+      return empty('当前会话只有日志', '无法从日志确认明细开关. 单独执行 install-aab.ps1 默认安装正式包, 请在仓库根目录用 .\\Tool\\AdsMonitor\\install-aab.ps1 -LocalFiles 选择观测包.');
     }
     if (!view?.events.length && ['points', 'events'].includes(mode)) {
       return empty('缺少 SDK 本地明细', '当前会话仅有日志. 开启 Tracking.LocalFiles 后可核对决策、库存和展示 ID.');

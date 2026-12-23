@@ -107,8 +107,10 @@ namespace LSFramework.Ads.Lifecycle
                 sinks.Add(statistics);
             }
 
-            // 完整事件明细有独立的文件开关.
-            if (options.LocalFiles)
+            // 记录本次初始化实际采用的开关. 同版本的正式包和观测包可以覆盖安装, 宿主也可以覆盖构建默认值.
+            var localFiles = options.LocalFiles;
+            AdsLog.Info($"本地明细, Tracking.LocalFiles={localFiles}.");
+            if (localFiles)
             {
                 try
                 {

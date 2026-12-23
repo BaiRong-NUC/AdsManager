@@ -302,6 +302,38 @@ class LocalArchiveTests(unittest.TestCase):
 class AnalysisTests(unittest.TestCase):
     """验证 SDK 七点位和展示收益的本地统计约定."""
 
+    def test_local_files_diagnosis_uses_runtime_evidence(self) -> None:
+        """同版本正式包和观测包使用运行时配置区分, 旧包的 MAX 回调或普通日志不能代替实际开关."""
+        # 旧包只有 MAX 就绪和收益, 明细开关未知. 无关组件打印的命令也不能充当 SDK 证据.
+        ready = "I Unity : [AdsManager] [MaxSdkLifecycle.cs:140] MAX SDK 已就绪, country=US."
+        instruction = "I Unity : [AdsManager] 调试请设置 Tracking.LocalFiles=True."
+        legacy = analysis.analyze([], [ready, instruction])
+        self.assertEqual("unknown", legacy["localFiles"])
+        self.assertFalse(legacy["decisions"])
+
+        # 正式包明确关闭时给出安装观测包的入口, 同进程重新初始化后采用最后一次实际配置.
+        source = "I Unity : [AdsManager] [AdTrackingFactory.cs:112] 本地明细, Tracking.LocalFiles="
+        disabled = source + "False."
+        enabled = source + "True."
+        release = analysis.analyze([], [disabled, ready])
+        self.assertEqual("disabled", release["localFiles"])
+        self.assertIn("已关闭", release["checks"][0]["detail"])
+        monitor_view = analysis.analyze([], [disabled, enabled, ready])
+        self.assertEqual("enabled", monitor_view["localFiles"])
+        self.assertFalse(monitor_view["decisions"])
+
+        # 已启用的记录仍然可能创建或写入失败. 真正收到分卷以后, 按原始决策显示, 保留异常线索.
+        create_error = "W Unity : [AdsManager] 创建本地采集器失败, 继续初始化广告."
+        write_error = "W Unity : [AdsManager] 事件记录不完整, dropped=2, 写入失败, directory=AdsTracking."
+        for error in (create_error, write_error):
+            failed = analysis.analyze([], [enabled, error])
+            self.assertEqual("failed", failed["localFiles"])
+            self.assertEqual("bad", failed["checks"][0]["tone"])
+        rows = [event(1, "DecisionSelected", DecisionId=f"{FIRST}-D3", fmt="INTER")]
+        recovered = analysis.analyze(rows, [enabled, write_error])
+        self.assertEqual(1, len(recovered["decisions"]))
+        self.assertTrue(any(item["title"] == "采集异常" for item in recovered["checks"]))
+
     def test_log_feedback_is_not_a_client_receipt(self) -> None:
         """全屏平台回调和主线程反馈错时到达, 同格式同阶段只统计一次, 未见投递记录时调用数保持未知."""
         # MAX 先发出展示和收益, Unity 主线程后续原样转发. 另一个格式只有 AdsManager 回调.
