@@ -17,7 +17,7 @@ Ant `feature/ant-ads-sdk-test` 合入 `android` 主线后，使用本地 SDK 根
 | 如何启用预测？ | 配置有效梯度后 SDK 自动读取内置 `ecpm-v1`，双格式共享模型并独立取历史。可用 `config.Model` 覆盖 | [接入预测](SDK/README.md#接入预测) · [模型验证](Docs/Layers/Decision.md#模型验证与开销) |
 | 广告没准备好怎么办？ | 不阻塞游戏等待加载；本次请求结束后由游戏恢复界面 | [Flow](Docs/Layers/Flow.md) |
 | 现在会上报哪些数据？ | SDK 默认自动上报选档、决策快照、加载请求、加载结果、展示机会、展示失败和收益七个点位。游戏业务点位按需调用 `FirebaseReporter.LogEvent` | [广告埋点流程图](Docs/Analyzes/广告埋点对接.md) |
-| 如何观察手机上的广告？ | 从 `Tool/AdsMonitor/start.ps1` 启动，按游戏包名查看回调、决策和客户端调用记录 | [观测台使用说明](Docs/Tools/AdsMonitor.md) |
+| 如何观察手机上的广告？ | 在仓库根目录运行 `.\Tool\AdsMonitor\build-release.ps1 -LocalFiles -Install`，再运行 `.\Tool\AdsMonitor\start.ps1` 查看决策 | [打包和安装](Docs/Tools/AdsMonitor.md#构建与安装-android-release) · [清数据安装](Docs/Tools/AdsMonitor.md#清数据安装) |
 | 能恢复上次收益吗？ | 本地统计存档 v1 按格式恢复最近三次确认展示、待结算关联与最近十笔已结算价格 | [Storage](Docs/Layers/Storage.md) |
 | 如何取得训练数据？ | 训练端直接查询 Firebase 导出的 BigQuery 事件，按 `decision_id` 生成一轮一行的 Parquet。本地 JSONL 供调试 | [SDK 接入](SDK/README.md#决策快照与本地调试) · [训练读取](Training/README.md) |
 

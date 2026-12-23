@@ -1,22 +1,68 @@
 # AdsManager SDK 观测台
 
-在 [Tool/AdsMonitor](../../Tool/AdsMonitor/) 打开 PowerShell，按需运行下面的命令。Windows PowerShell 5.1 和 PowerShell 7 均可使用。也可以右键选择「使用 PowerShell 运行」执行默认操作。根目录只放 PowerShell 入口，Python 服务位于 [Scripts](../../Tool/AdsMonitor/Scripts/)，网页资源位于 [Web](../../Tool/AdsMonitor/Web/)，Android 构建辅助代码位于 [Android](../../Tool/AdsMonitor/Android/)。
-
-| 操作 | 当前目录中的命令 |
-| --- | --- |
-| 启动 [SDK 观测台](../../Tool/AdsMonitor/start.ps1) | `.\start.ps1` |
-| [构建正式签名的 Android AAB](../../Tool/AdsMonitor/build-release.ps1) | `.\build-release.ps1` |
-| 构建记录本地明细的 Android 观测包 | `.\build-release.ps1 -LocalFiles` |
-| [安装本工程最新的正式 AAB](../../Tool/AdsMonitor/install-aab.ps1) | `.\install-aab.ps1` |
-| 一次完成构建、校验和安装 | `.\build-release.ps1 -Install` |
+以下命令在 AdsManager 仓库根目录执行，支持 Windows PowerShell 5.1 和 PowerShell 7。如果已进入 `Tool\AdsMonitor`，将命令前缀 `.\Tool\AdsMonitor\` 换成 `.\` 即可。[打包脚本](../../Tool/AdsMonitor/build-release.ps1) · [安装脚本](../../Tool/AdsMonitor/install-aab.ps1) · [观测台入口](../../Tool/AdsMonitor/start.ps1)
 
 启动观测台会打开 [本机页面](http://127.0.0.1:18766/)。启动脚本优先使用项目里的 `TMP/EcpmEnv`，其次查找系统 Python 3.10 及以上版本。`-NoBrowser` 可只启动服务，`-Archive` 可指定其他归档目录。
 
+工具根目录只放 PowerShell 入口，Python 服务位于 [Scripts](../../Tool/AdsMonitor/Scripts/)，网页资源位于 [Web](../../Tool/AdsMonitor/Web/)，Android 构建辅助代码位于 [Android](../../Tool/AdsMonitor/Android/)。
+
 ## 构建与安装 Android Release
 
-要核对决策、实际加载和 Firebase 客户端调用，可执行 `.\build-release.ps1 -LocalFiles -Install`。Android 观测包沿用游戏的正式签名和平台环境，文件名带 `_Monitor_`。这次 Player 编译通过 `ADS_MANAGER_LOCAL_FILES` 默认开启 SDK 的本地记录，游戏显式设置 `Tracking.LocalFiles` 时优先使用游戏配置。该开关仅作用于本次编译。
+### 在仓库根目录打包、安装并查看选档
 
-普通 `.\build-release.ps1` 生成 `_Release_` 文件。直接执行 `.\install-aab.ps1` 只自动查找 `_Release_` 文件。已生成的观测包使用 `.\install-aab.ps1 -Aab '完整的观测包路径'` 安装。
+手机开启 USB 调试并授权电脑。下面的命令会保留现有游戏进度。
+
+```powershell
+Set-Location -LiteralPath 'D:\C#\AdsManager'
+
+# 生成正式签名的观测包, 验证通过后将本次生成的文件覆盖安装到手机.
+.\Tool\AdsMonitor\build-release.ps1 -LocalFiles -Install
+
+# 启动本机观测台.
+.\Tool\AdsMonitor\start.ps1
+```
+
+打开[本机页面](http://127.0.0.1:18766/)，选择手机及 `com.pixel.ants.colony`，点击「开始监控」，然后手动打开游戏。进入「选档决策」，在 MAX 就绪后等待首批事件写入，通常约 10 秒。点击一条决策可查看「预测前输入」和候选库存。
+
+**如果刚才只用了 `-LocalFiles` 打包**，已有的观测包可以直接安装。以下命令只选 `_Monitor_`，缺少对应包时会提示重新构建。
+
+```powershell
+.\Tool\AdsMonitor\install-aab.ps1 -LocalFiles
+```
+
+| 在仓库根目录执行 | 构建或选择的文件 | 手机上的操作 |
+| --- | --- | --- |
+| `.\Tool\AdsMonitor\build-release.ps1` | 新建 `_Release_` | 仅打包 |
+| `.\Tool\AdsMonitor\build-release.ps1 -LocalFiles` | 新建 `_Monitor_` | 仅打包 |
+| `.\Tool\AdsMonitor\build-release.ps1 -Install` | 新建 `_Release_` | 安装本轮产物，保留进度 |
+| `.\Tool\AdsMonitor\build-release.ps1 -LocalFiles -Install` | 新建 `_Monitor_` | 安装本轮产物，保留进度 |
+| `.\Tool\AdsMonitor\install-aab.ps1` | 最新 `_Release_` | 覆盖安装，保留进度 |
+| `.\Tool\AdsMonitor\install-aab.ps1 -LocalFiles` | 最新 `_Monitor_` | 覆盖安装，保留进度 |
+
+`-Install` 控制构建完成后是否安装。`-LocalFiles` 在打包时为本次 Player 编译增加 `ADS_MANAGER_LOCAL_FILES`，默认启用 AdsTracking 分卷和广告点位客户端调用日志。游戏在初始化前显式设置的 `Tracking.LocalFiles` 优先。观测包使用正式签名和原有平台环境。正式包默认关闭调试明细，仍按游戏配置进行模型预测、历史统计和远程上报。
+
+**正式包和观测包可以共用包名和版本号。** 例如打包得到 `_Monitor_3.3.1_331_…`，随后单独执行 `install-aab.ps1`，脚本会选择 `_Release_3.3.1_331_…`。安装前看输出的完整文件名。对于带 Unity 构建 ID 的包，安装完成后脚本会从设备基础 APK 读回 `build-guid`，与本轮 AAB 比对。
+
+### 清数据安装
+
+**`-ClearData` 会清除所选设备当前用户的游戏进度、偏好设置、广告历史和本地分卷。** 如需保留本次观测，先点击「停止并保存」。安装时先执行覆盖安装，再核对包名、版本号和可用的 Unity 构建 ID，全部通过后才清数据。签名冲突、降级或安装失败会中止操作。若清理失败，脚本会明确提示安装已经完成。
+
+从仓库根目录按需选择下面一条命令。
+
+```powershell
+# 重新打包, 安装观测包并清空本地数据.
+.\Tool\AdsMonitor\build-release.ps1 -LocalFiles -Install -ClearData
+
+# 复用已有观测包, 安装并清空本地数据.
+.\Tool\AdsMonitor\install-aab.ps1 -LocalFiles -ClearData
+
+# 复用已有正式包, 安装并清空本地数据.
+.\Tool\AdsMonitor\install-aab.ps1 -ClearData
+```
+
+构建脚本的 `-ClearData` 要与 `-Install` 同用。安装脚本的 `-NoInstall` 只生成拆分 APK，和 `-ClearData` 互斥。可用 `.\Tool\AdsMonitor\install-aab.ps1 -LocalFiles -ClearData -WhatIf` 预览文件、设备和清理范围。`-CleanInstall` 是 `-ClearData` 的别名。
+
+### 指定工程、签名、文件和设备
 
 默认游戏工程为 `D:\Unity\UnityCode\Ant\Ant`。可使用 `-ProjectPath` 指定其他 Unity 游戏，或在当前 PowerShell 设置 `$env:ADS_MONITOR_PROJECT` 供两个脚本共用。编辑器版本取自 `ProjectSettings/ProjectVersion.txt`。请安装对应版本的 Android Build Support、SDK、NDK 和 OpenJDK。脚本支持通过 `-UnityEditor` 或 `UNITY_EDITOR_PATH` 指定 `Unity.exe`。
 
@@ -24,14 +70,17 @@
 
 签名来自游戏的 `BuildConfig/AndroidSigning.json`，也可以通过 `-SigningConfig` 指定本机配置。字段为 `keystorePath`、`keystorePassword`、`keyAlias`、`keyAliasPassword`。密钥库相对路径以游戏根目录为准。Ant 模板中以“你的”开头的别名使用同一密钥库在 PlayerSettings 里的别名，模板中的独立密钥口令沿用库口令。若两者不同，请提供完整的本地签名配置。
 
-产物通过 bundletool、JDK 签名和清单校验后写入 `Builds/Android/`。`-OutputDir` 可更改输出目录。安装时可用 `-Aab` 直接指定文件，或在构建时加 `-Install` 安装当前产物。脚本自动选择唯一在线设备，多台设备时可输入编号或指定 `-Device`。Android 按覆盖安装规则检查签名和版本，安装后脚本核对设备包名与版本号。要在手机上开始测试，请手动打开游戏。
+产物通过 bundletool、JDK 签名和清单校验后写入 `Builds/Android/`。`-OutputDir` 可更改输出目录。自定义目录或需要安装某个历史构建时，用 `-Aab` 直接指定文件，和自动选择的 `-LocalFiles` 二选一。脚本自动选择唯一在线设备，多台设备时可输入编号或指定 `-Device`。
 
 ```powershell
 # 指定另一个项目, 构建完成后安装到选中的设备.
-.\build-release.ps1 -ProjectPath 'D:\Unity\OtherGame' -Install -Device 'emulator-5554'
+.\Tool\AdsMonitor\build-release.ps1 -ProjectPath 'D:\Unity\OtherGame' -Install -Device 'emulator-5554'
+
+# 指定已有 AAB 的完整文件路径, 安装并保留当前数据.
+.\Tool\AdsMonitor\install-aab.ps1 -Aab 'D:\Builds\my-monitor.aab' -Device 'emulator-5554'
 
 # 为已连接手机生成拆分 APK 集合, 保留在游戏的 Build/AdsMonitorApks 下供检查.
-.\install-aab.ps1 -Aab 'D:\Builds\game-release.aab' -NoInstall
+.\Tool\AdsMonitor\install-aab.ps1 -Aab 'D:\Builds\game-release.aab' -NoInstall
 ```
 
 ## 在手机上测试任意接入 AdsManager 的游戏
@@ -48,7 +97,14 @@
 
 启动服务后可打开[本机选档决策](http://127.0.0.1:18766/?page=decisions)。开始监控后再进入游戏。MAX 就绪后第 5 帧开始首轮选档，收到 `DecisionSelected` 后页面自动显示。指定 `?page=decisions&session=<归档编号>` 可直接回看本地历史，归档编号是 `Log/AdsMonitor/` 下的目录名。回放和实时会话各自显示独立数据。
 
-普通包和观测包可以使用相同的版本号。若只收到平台日志，请核对实际安装的是 `_Monitor_` 产物，或已由游戏显式开启 `Tracking.LocalFiles`。旧版纯日志中缺少决策时的输入和候选库存，无法根据已加载的广告单元补出完整决策。
+在「事件与日志 → 客户端日志」搜索 `Tracking.LocalFiles`。新版 SDK 在初始化时记录本轮实际配置。旧版纯日志里缺少决策时的输入和候选库存，历史分卷按原会话单独保存。
+
+| 观测证据 | 如何排查 |
+| --- | --- |
+| `Tracking.LocalFiles=False` | 核对实际安装的文件名。用 `.\Tool\AdsMonitor\install-aab.ps1 -LocalFiles` 安装已有观测包，并检查游戏初始化前是否显式关闭了开关 |
+| `Tracking.LocalFiles=True` | MAX 就绪后等待首批写入。超时检查本次进程是否生成了 `AdsTracking/ads-*.jsonl`，以及 ADB 是否可读 |
+| 客户端报告创建采集器或写入失败 | 点击「运行概览 → 本地明细」核对异常、可用空间和目录权限 |
+| 旧版无开关记录 | 用上述安装命令明确选择观测包，再开新会话。保留自上次安装的目录和旧分卷只能说明之前有过明细 |
 
 Ant 的 Android 插屏配置了 Base 和十档梯度。首次启动缺少同格式已结算价格时，`NoHistory` 会选择 Base。收到有效实收并正常关闭插屏后，下一轮可使用同格式末价进行预测。激励只配 Base，`NoPriceBands` 表示该格式跳过价格选档。预测 eCPM 为模型输出，参考 eCPM 为实际用于查档的价格，回退时可以只有参考价。
 
@@ -72,7 +128,7 @@ Ant 的 Android 插屏配置了 Base 和十档梯度。首次启动缺少同格�
 - 「运行概览」对照各格式的发单、成功、展示和结算数量。加载成功率只使用有明确结果的请求。全屏实收只累计有对应确认展示且收益 ID 唯一的有效 `RevenuePaid`。eCPM 使用已结算展示作分母，包含真实零价。待结算、缺少原展示、重复以及未归属收益单独提示。
 - 「选档决策」的详情显示当时的预测输入和候选库存。只有实际采集到的字段才有值。档位 1 显示为 Base，其他档位沿用接入游戏的编号。当前选择看 `DecisionId`，实际库存来源看 `LoadDecisionId`。
 - 「加载记录」按完整 `LoadId` 关联结果和渠道响应。「展示与收益」按 `ShowId` 查看拦截、展示、奖励和迟到收益。点击记录可查看错误码、原始事件与关联 ID。
-- 例如首轮激励选档 `D1`、加载 `L2`，插屏选档 `D3`、加载 `L4`。`D`、`L`、`S`、`R` 分别代表决策、加载、展示和收益，共用本次运行的递增编号。`L4` 对应第 4 个业务标识，档位看「实际档」列。详情保留带会话前缀的完整 ID。
+- 例如首轮激励选档 `D1`、加载 `L2`，插屏选档 `D3`、加载 `L4`。`D`、`L`、`S`、`R` 分别代表决策、加载、展示和收益，共用本次运行的递增编号。`L4` 对应第 4 个业务标识，档位看「实际档」列。可按 `D3`、`L4` 等短编号精确搜索，详情保留带会话前缀的完整 ID。
 - 「埋点核对」上表按[全屏广告的七个点位](../Analyzes/广告埋点对接.md)列出关联证据。点击点位可以回看时间、来源和关联键。「已配对」表示 ID 和次数都匹配，「次数一致」表示只有计数证据，「仅见回调」表示目前只有平台或 SDK 反馈。横杠表示该列缺少证据或不适用。
 - 「相关回调」优先使用同一格式、同一阶段的 MAX Unity 回调，缺失时使用 AdsManager 反馈。例如激励已展示有一条显示回调，该次机会还可能有请求、提交和关闭等多条 `ls_ad_opportunity` 调用。两列次数分别展示。
 - 「本地可触发」根据 AdsTracking 分卷中的事件计算。「客户端调用」读取 `[AdsManager]` 的明确 `event=...` 记录或设备已有的 `FA / Logging event (FE)`。相同调用同时出现在两端时优先使用 SDK 记录，缺少关联键时只核对次数。授权、初始化、日志轮转与自定义 `Tracking.Sink` 会影响可见范围。远程入库需在分析平台核实。
@@ -117,4 +173,5 @@ SDK 编辑器和 Unity Development Build 默认开启本地分卷。其他测试
 
 ```powershell
 .\TMP\EcpmEnv\Scripts\python.exe -B -X utf8 -W error -m unittest discover -s Test/AI.Test/AdsMonitor
+.\Test\AI.Test\AdsMonitor\Test-InstallAab.ps1
 ```
