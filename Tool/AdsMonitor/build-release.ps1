@@ -16,12 +16,16 @@ AAB 输出目录, 默认使用游戏的 Builds/Android.
 为本次观测包默认开启 AdsTracking 分卷与广告点位调用日志, 使用独立文件名前缀.
 .PARAMETER Install
 构建完成并校验通过后, 直接安装本轮生成的 AAB.
+.PARAMETER ClearData
+与 Install 一起使用. 安装和校验成功后清除当前 Android 用户的目标应用数据, 包括进度、设置和本地广告记录.
 .PARAMETER Device
 与 Install 配合使用的 ADB 设备序列号, 一台已授权设备时会自动选择.
 .OUTPUTS
 校验通过的 AAB 文件路径. Unity 日志保存在工程的 Builds/Logs.
 .EXAMPLE
 .\build-release.ps1 -Install
+.EXAMPLE
+.\build-release.ps1 -LocalFiles -Install -ClearData
 #>
 [CmdletBinding()]
 param(
@@ -32,7 +36,8 @@ param(
     [string]$GradleHome,
     [switch]$Install,
     [string]$Device,
-    [switch]$LocalFiles
+    [switch]$LocalFiles,
+    [Alias('CleanInstall')] [switch]$ClearData
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/Android/Common.ps1"
@@ -114,6 +119,7 @@ function Copy-AdsUnityDependencySet {
 
 # 正式签名、构建工具或源工程缺失时在同步前终止.
 if ($Device -and !$Install) { throw '指定 -Device 时请同时使用 -Install.' }
+if ($ClearData -and !$Install) { throw '清除应用数据需要同时指定 -Install -ClearData.' }
 $context = Get-AdsAndroidProject $ProjectPath $UnityEditor $SigningConfig
 Test-AdsReleaseSigning $context
 $source = $context.Root
@@ -214,8 +220,10 @@ try {
     } finally {
         $process.Dispose()
     }
+    # 同版本的两种构建使用不同的本地明细默认值, 先核对 Unity 收到的参数再发布对应文件名.
+    $buildMarker = '^\[AdsMonitor\] AAB OK, scenes=\d+, localFiles=' + $LocalFiles.IsPresent + ','
     if ($resultCode -ne 0 -or !(Test-Path -LiteralPath $pending -PathType Leaf) -or
-        !(Select-String -LiteralPath $log -SimpleMatch '[AdsMonitor] AAB OK' -Quiet)) {
+        !(Select-String -LiteralPath $log -Pattern $buildMarker -Quiet)) {
         throw "Unity 构建失败, 退出码 $resultCode. 请查看 $log"
     }
 
@@ -233,13 +241,26 @@ try {
         if (Test-Path -LiteralPath $partial -PathType Leaf) { Remove-Item -LiteralPath $partial -Force }
     }
     Remove-Item -LiteralPath $pending -Force
-    Write-Information "构建成功 $outputFile" -InformationAction Continue
+    Write-Information "构建成功 $variant, LocalFiles=$($LocalFiles.IsPresent). $outputFile" -InformationAction Continue
 } finally {
     $lease.Dispose()
 }
 
 # 合并执行时固定传递本轮刚验证的路径, 不通过目录排序猜测产物.
 if ($Install) {
-    & "$PSScriptRoot/install-aab.ps1" -ProjectPath $source -UnityEditor $context.Editor -SigningConfig $context.SigningConfig -Aab $outputFile -Device $Device
+    $installOptions = @{
+        ProjectPath = $source
+        UnityEditor = $context.Editor
+        SigningConfig = $context.SigningConfig
+        Aab = $outputFile
+        Device = $Device
+        ClearData = $ClearData.IsPresent
+    }
+    & "$PSScriptRoot/install-aab.ps1" @installOptions
+} elseif ($LocalFiles) {
+    # 分步安装时让用户可以直接复制本轮产物的命令, 兼容自定义输出目录中的空格和单引号.
+    $installScript = (Join-Path $PSScriptRoot 'install-aab.ps1').Replace("'", "''")
+    $quotedBundle = $outputFile.Replace("'", "''")
+    Write-Information "仅完成打包. 安装本次观测包请在 PowerShell 执行 & '$installScript' -Aab '$quotedBundle'" -InformationAction Continue
 }
 Write-Output $outputFile

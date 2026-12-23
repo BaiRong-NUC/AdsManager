@@ -6,6 +6,10 @@
 Unity 游戏工程. 与 build-release.ps1 使用相同的默认工程和 ADS_MONITOR_PROJECT 设置.
 .PARAMETER Aab
 指定的 AAB 文件. 默认从游戏 Builds/Android 选取本工具为该包生成的最新正式产物.
+.PARAMETER LocalFiles
+只从同一工程中选取最新的 _Monitor_ 观测包. 直接指定 -Aab 时由指定路径决定构建类型.
+.PARAMETER ClearData
+在安装、包名、版本和构建核对成功后, 清除当前设备用户的目标应用数据. 默认覆盖安装并保留进度.
 .PARAMETER Device
 在线设备的 ADB 序列号. 单台自动选择, 多台时提示选择.
 .PARAMETER UnityEditor
@@ -18,6 +22,8 @@ Unity 游戏工程. 与 build-release.ps1 使用相同的默认工程和 ADS_MON
 正常安装后返回包名、版本号和设备标识. NoInstall 返回已验证的 .apks 文件位置.
 .EXAMPLE
 .\install-aab.ps1 -Device emulator-5554
+.EXAMPLE
+.\install-aab.ps1 -LocalFiles -ClearData
 #>
 [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'Low')]
 param(
@@ -26,7 +32,9 @@ param(
     [string]$Device,
     [string]$UnityEditor,
     [string]$SigningConfig,
-    [switch]$NoInstall
+    [switch]$NoInstall,
+    [switch]$LocalFiles,
+    [Alias('CleanInstall')] [switch]$ClearData
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/Android/Common.ps1"
@@ -107,6 +115,70 @@ function Get-AdsInstalledVersion {
 
 <#
 .SYNOPSIS
+从 Unity 的 AAB 或 APK 读取构建标识. 同包名同版本的观测包和正式包也有各自的标识.
+.PARAMETER File
+待安装的 AAB 或从手机读取的基础 APK 路径.
+.OUTPUTS
+Unity 的 32 位十六进制构建标识. 旧工程没有该字段时返回空值.
+#>
+function Get-AdsUnityBuildId {
+    param([string]$File)
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $zip = [IO.Compression.ZipFile]::OpenRead($File)
+    try {
+        # Android App Bundle 将应用内容放在 base 模块, 安装后的基础 APK 直接从 assets 读取.
+        $entry = $zip.GetEntry('base/assets/bin/Data/boot.config')
+        if (!$entry) { $entry = $zip.GetEntry('assets/bin/Data/boot.config') }
+        if (!$entry) { return $null }
+        $reader = [IO.StreamReader]::new($entry.Open())
+        try {
+            if ($reader.ReadToEnd() -match '(?m)^build-guid=([a-f0-9]{32})\s*$') { return $Matches[1] }
+        } finally {
+            $reader.Dispose()
+        }
+    } finally {
+        $zip.Dispose()
+    }
+}
+
+<#
+.SYNOPSIS
+从选定用户安装的基础 APK 反查 Unity 构建标识, 避免覆盖安装后只按版本号判断.
+.PARAMETER Adb
+本机 adb 可执行文件位置.
+.PARAMETER Serial
+本轮安装已经选定的设备序列号.
+.PARAMETER Package
+从签名 AAB 清单读取并与工程核对的包名.
+.OUTPUTS
+设备安装的 Unity 构建标识. 读取失败时抛出异常或返回空值, 阻止后续清数据.
+#>
+function Get-AdsInstalledBuildId {
+    param([string]$Adb, [string]$Serial, [string]$Package)
+    $paths = Invoke-AdsAndroidCommand $Adb @('-s', $Serial, 'shell', 'pm', 'path', '--user', 'current', $Package) '查询设备安装路径'
+    if ($paths -notmatch '(?m)^package:(/[A-Za-z0-9_./=~+-]+/base[.]apk)\s*$') {
+        throw "无法定位已安装的 $Package 基础 APK."
+    }
+    $baseApk = $Matches[1]
+    # 新版 Android 可直接读取很小的 boot.config. 旧设备缺少 unzip 时才取回基础 APK.
+    try {
+        $read = @('-s', $Serial, 'shell', 'unzip', '-p', $baseApk, 'assets/bin/Data/boot.config')
+        $boot = Invoke-AdsAndroidCommand $Adb $read '读取设备 Unity 构建标识'
+        if ($boot -match '(?m)^build-guid=([a-f0-9]{32})\s*$') { return $Matches[1] }
+    } catch {
+        Write-Verbose "无法在设备直接读取 boot.config, 改为从基础 APK 核对. $_"
+    }
+    $copy = [IO.Path]::GetTempFileName()
+    try {
+        $null = Invoke-AdsAndroidCommand $Adb @('-s', $Serial, 'pull', $baseApk, $copy) '读取基础 APK'
+        return Get-AdsUnityBuildId $copy
+    } finally {
+        [IO.File]::Delete($copy)
+    }
+}
+
+<#
+.SYNOPSIS
 为指定设备生成 APK 集合, 让 bundletool 从短期私有文件读取口令, 命令行只含路径.
 .PARAMETER Context
 当前 Unity 工程及其正式签名文件位置.
@@ -146,14 +218,25 @@ function New-AdsDeviceArchive {
     }
 }
 
-# 使用最新的同包正式产物. 用户指定路径时仍校验包名与签名, 明确排除其他游戏和中间产物.
+# 在访问手机和签名配置前拒绝互斥选项, 清数据只能跟随一次实际安装.
+if ($ClearData -and $NoInstall) { throw '-ClearData 需要实际安装, 请移除 -NoInstall.' }
+if ($LocalFiles -and $Aab) { throw '请用 -LocalFiles 自动选择观测包, 或单独用 -Aab 指定文件.' }
 $context = Get-AdsAndroidProject $ProjectPath $UnityEditor $SigningConfig
 Test-AdsReleaseSigning $context
 if (!$Aab) {
     $buildDirectory = Join-Path $context.Root 'Builds/Android'
-    $latest = Get-ChildItem -LiteralPath $buildDirectory -File -Filter "$($context.Package)_Release_*.aab" -ErrorAction SilentlyContinue |
-        Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
-    if (!$latest) { throw '当前游戏还没有正式 AAB. 请先运行 build-release.ps1, 或使用 -Aab 指定文件.' }
+    # 两类 AAB 经常共用版本号. 显式选观测包时禁止回退到正式包, 默认仍按正式包安装.
+    $variant = if ($LocalFiles) { 'Monitor' } else { 'Release' }
+    $files = Get-ChildItem -LiteralPath $buildDirectory -File -Filter "$($context.Package)_*.aab" -ErrorAction SilentlyContinue |
+        Sort-Object LastWriteTimeUtc -Descending
+    $latest = $files | Where-Object Name -Like "$($context.Package)_$($variant)_*.aab" | Select-Object -First 1
+    if (!$latest) {
+        if ($LocalFiles) { throw '当前游戏缺少观测包. 请先运行 build-release.ps1 -LocalFiles.' }
+        throw '当前游戏缺少正式包. 请运行 build-release.ps1, 或用 install-aab.ps1 -LocalFiles 选择已有观测包.'
+    }
+    if (!$LocalFiles -and ($files | Where-Object { $_.Name -like '*_Monitor_*' -and $_.LastWriteTimeUtc -gt $latest.LastWriteTimeUtc })) {
+        Write-Warning '发现较新的观测包. 本次默认安装正式包, 查看决策请使用 install-aab.ps1 -LocalFiles.'
+    }
     $Aab = $latest.FullName
 }
 $Aab = Resolve-AdsLocalPath $Aab
@@ -162,11 +245,17 @@ $adb = Find-AdsAndroidBridge $context.Player
 $serial = Select-AdsInstallDevice $adb $Device
 Write-Information "[1/3] $serial  $Aab" -InformationAction Continue
 $bundle = Get-AdsReleaseBundle $context $Aab
+$buildId = Get-AdsUnityBuildId $Aab
+if ($buildId) { Write-Information "目标 Unity 构建 ID $buildId" -InformationAction Continue }
 $installed = Get-AdsInstalledVersion $adb $serial $bundle.Package
 if (!$NoInstall -and $null -ne $installed -and $installed -gt $bundle.Code) {
     throw "手机上已有更高版本 $installed, 当前 AAB 为 $($bundle.Code). 请构建较新的版本."
 }
 $operation = if ($NoInstall) { '生成并校验拆分 APK 集合' } else { '生成拆分 APK 并安装' }
+if ($ClearData) {
+    $operation += ', 成功后清除当前用户的应用数据'
+    Write-Warning "将清除 $serial 上 $($bundle.Package) 的进度、设置、广告历史和本地明细."
+}
 if (!$PSCmdlet.ShouldProcess("$serial $($bundle.Package) $($bundle.Code)", $operation)) { return }
 
 # 每轮产生独立的 APKS, 只将本轮设备和签名对应的文件传给安装命令.
@@ -181,7 +270,6 @@ try {
     Write-Information "[2/3] 为 $serial 生成 $($bundle.Package) $($bundle.Version) ($($bundle.Code)) 的拆分 APK." -InformationAction Continue
     $build = $tool + @('build-apks', "--bundle=$Aab", "--output=$archive", '--connected-device') + $destination
     New-AdsDeviceArchive $context $build -Confirm:$false
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
     $zip = [IO.Compression.ZipFile]::OpenRead($archive)
     try {
         $apks = @($zip.Entries | Where-Object { $_.FullName -like '*.apk' -and $_.Length -gt 0 })
@@ -196,14 +284,33 @@ try {
         return
     }
 
-    # 使用标准升级安装, 由 Android 核对原签名. 仅在包名和版本号都能从设备反查时报告成功.
+    # 使用标准升级安装, 由 Android 核对原签名. 同版本的两种包还需比对 Unity 构建标识.
     Write-Information "[3/3] 正在安装 $($apks.Count) 个 APK 并核实设备版本…" -InformationAction Continue
     $install = $tool + @('install-apks', "--apks=$archive", '--timeout-millis=180000') + $destination
     $null = Invoke-AdsAndroidCommand $context.Java $install 'Android 安装'
     $actual = Get-AdsInstalledVersion $adb $serial $bundle.Package
     if ($actual -ne $bundle.Code) { throw "安装后包名或版本号核对失败, 预期 $($bundle.Package) $($bundle.Code)." }
+    if ($buildId) {
+        $installedId = Get-AdsInstalledBuildId $adb $serial $bundle.Package
+        if ($installedId -ne $buildId) { throw "安装后 Unity 构建 ID 不匹配, 预期 $buildId, 设备 $installedId." }
+    }
+
+    # 先完成安装及回读, 避免签名冲突、降级或断线导致旧存档提前丢失. pm clear 偶尔返回退出码 0 和 Failed.
+    if ($ClearData) {
+        $clear = @('-s', $serial, 'shell', 'pm', 'clear', '--user', 'current', $bundle.Package)
+        [string]$reply = Invoke-AdsAndroidCommand $adb $clear '安装已完成, 清除应用数据'
+        if ($reply.Trim() -cne 'Success') { throw "已安装 $($bundle.Package), 清除数据未成功. $reply" }
+        Write-Information '已清除当前用户的应用数据, 下次启动将重新初始化.' -InformationAction Continue
+    }
     Write-Information "安装成功 $($bundle.Package) $($bundle.Version) ($actual) → $serial" -InformationAction Continue
-    [pscustomobject]@{ Package = $bundle.Package; Version = $bundle.Version; VersionCode = $actual; Device = $serial }
+    [pscustomobject]@{
+        Package = $bundle.Package
+        Version = $bundle.Version
+        VersionCode = $actual
+        Device = $serial
+        BuildId = $buildId
+        DataCleared = $ClearData.IsPresent
+    }
 } finally {
     if (!$retain -and (Test-Path -LiteralPath $archive -PathType Leaf)) { Remove-Item -LiteralPath $archive -Force }
 }
