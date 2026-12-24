@@ -4,7 +4,7 @@ Unity 广告管理器。游戏提供单元、策略和对局信息，SDK 负责 
 
 [上报点位与本地数据](Docs/Analyzes/广告埋点对接.md) · [文档导航与代码分层](Docs/Analyzes/广告SDK代码分层.md) · [Unity 接入](SDK/README.md#初始化与展示) · [训练与推理特征](Docs/Analyzes/PixelAntsColony-数据维度对齐.md) · [上探任务表](Docs/Analyzes/插屏主动上探V1任务表.md)
 
-Ant `feature/ant-ads-sdk-test` 合入 `android` 主线后，使用本地 SDK 根包完成启动、4 处插屏、9 处激励和 Banner 接入。Android、iOS 两个 Unity 目标和 Android 隔离真机均已通过 13 处版位回放。[接入总图与验收表](Docs/Analyzes/Ant接入新广告SDK第二阶段方案.md) · [逐页结果与候选包](Docs/Analyzes/Ant接入新广告SDK第二阶段方案.md#94-版位回放与-android-候选包)
+Ant `feature/ant-ads-sdk-test` 已合入 `android` 的 3.5.0 更新。4 处插屏、10 处激励和 Banner 共用本地 SDK 根包。新版回放覆盖补生命、五日奖励轮换、扣命重开和关页后的礼包交付。[接入总图与验收表](Docs/Analyzes/Ant接入新广告SDK第二阶段方案.md) · [3.5.0 回放结果](Docs/Analyzes/Ant接入新广告SDK第二阶段方案.md#95-生命补给与礼包回放)
 
 ## 现在能做什么
 
@@ -79,7 +79,7 @@ $unityEditor = 'D:/Unity/UnityEditor/6000.3.30f1/Editor/Unity.exe'
 ./Tool/AI.Scripts/Test-AntAds.ps1 -AntProject $antProject -UnityEditor $unityEditor -BuildTarget iOS
 ```
 
-在任一命令末尾追加 `-PlayPlacements`，导入通过后将从 `LoadingScene` 进入 Play Mode，使用实际游戏页面、广告服务和本地模拟平台验证选档、回调、发奖、去广告权益与跳转。每轮结果写入该次独立工程的 `Play.log`，成功时输出 `ANT_PLAY PASS pages=13`。
+在任一命令末尾追加 `-PlayPlacements`，导入通过后将从 `LoadingScene` 进入 Play Mode，使用实际游戏页面、广告服务和本地模拟平台验证选档、回调、发奖、去广告权益与跳转。每轮结果写入该次独立工程的 `Play.log`，成功时输出 `ANT_PLAY PASS pages=14`。
 
 Android 使用 `-DeviceApk` 可在回放通过后额外生成独立包 `com.pixel.ants.colony.placementqa`。脚本核对成品包名、联网权限和广告 ID 权限后输出 APK 路径，安装启动后会在设备上自动回放。需要复用已有 Gradle 缓存时传入 `-GradleHome`。
 

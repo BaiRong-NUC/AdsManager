@@ -167,7 +167,7 @@ flowchart TD
 
 游戏的单元、梯度、AB、购买和奖励策略见 [Ant 方案](Ant接入新广告SDK第二阶段方案.md)。公开 API 和调用方命名空间见 [SDK 接入](../../SDK/README.md#公开类型迁移)。
 
-Ant 的 `AntAdsService` 负责插屏间隔和页面回调，`IAPService` 同步旧标记与钱包去广告权益，页面在收到激励结果后复核发奖资格。验收脚本在独立 Unity 工程中保留 `AdsManagerBackend`、Flow、库存和事件映射，用本地平台注入加载、展示、收益和商店交付。[版位回放](Ant接入新广告SDK第二阶段方案.md#94-版位回放与-android-候选包)
+Ant 的 `AntAdsService` 负责插屏间隔和页面回调，`IAPService` 同步旧标记与钱包去广告权益。`LifeView` 提交补给广告时清空对局上下文，收到 `Rewarded` 后由 `LifeService` 先结算自然恢复，再返回实际补充条数。验收脚本在独立 Unity 工程中保留 `AdsManagerBackend`、Flow、库存和事件映射，用本地平台注入加载、展示、收益和商店交付。[版位回放](Ant接入新广告SDK第二阶段方案.md#95-生命补给与礼包回放)
 
 ## 常规轮的兜底展示
 

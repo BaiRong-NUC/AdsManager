@@ -1,6 +1,6 @@
 # Ant 接入新广告 SDK 第二阶段方案（13.9.9–13.9.13）
 
-**2026-12-22，Ant `feature/ant-ads-sdk-test` 已合入 `android` 主线 `806a3ad7` 并完成 13.9.12、13.9.13。** 正式游戏使用唯一的 `AdsManagerBackend`。Android 与 iOS 编辑器目标、三星 SM-S9010 隔离包均跑通 13 处版位。真实平台接收与投放进度见[任务表](插屏主动上探V1任务表.md#139-ant-接入与首测准备)。
+**2026-12-24，Ant `feature/ant-ads-sdk-test` 已合入 `android` 主线 `2dc6ba0a`，版本 3.5.0（350）。** 正式游戏使用唯一的 `AdsManagerBackend`。本次新增的 `Life` 版位与原有 13 处入口共用全屏服务。[3.5.0 回放记录](#95-生命补给与礼包回放) · [真实平台接收与投放进度](插屏主动上探V1任务表.md#139-ant-接入与首测准备)
 
 [接入总图](#1-从游戏到平台) · [依赖核对](#2-依赖核对) · [模块职责](#3-模块职责) · [初始化时序](#4-1399-游戏初始化) · [页面清单](#8-13913-业务页面迁移) · [验收记录](#9-验收记录)
 
@@ -156,8 +156,8 @@ MAX Consent Flow 依据项目隐私配置处理 Google UMP 和 iOS ATT，结果�
 | --- | --- | --- | --- |
 | Android 插屏 | `f5633c43d560e0a1` | Base 加 P5 至 P95 十档，9 个分界 | 使用 `ecpm-v1`。仅对 `US` 确认上探条件，其他国家仍可常规选档 |
 | iOS 插屏 | `05a0a6a4f2ca34e2` | 单 Base，分界留空 | 直接加载 Base，关闭上探 |
-| Android 激励 | `7dd0cd2be7eeefea` | 单 Base，分界留空 | 9 处入口共用，关闭上探 |
-| iOS 激励 | `360d1a88c977eff6` | 单 Base，分界留空 | 9 处入口共用，关闭上探 |
+| Android 激励 | `7dd0cd2be7eeefea` | 单 Base，分界留空 | 10 处入口共用，关闭上探 |
+| iOS 激励 | `360d1a88c977eff6` | 单 Base，分界留空 | 10 处入口共用，关闭上探 |
 | Banner | Android `b5c66d3ad8929676`；iOS `24ef94982ba1d703` | 各端独立单元 | `BannerConfig` 和 `BannerFlow` 管理，独立于全屏会话 |
 
 - [Android 单元表](AppLovin-MAX-广告变现策略总结.md#美国插屏单元表)来自既有业务配置。初始化时仅在存在有效梯度、需要内置模型时读取模型文件。Android 插屏具备梯度，iOS 当前全屏配置只用 Base。验收脚本会在两个编辑器目标单独检查模型资源，游戏实际推理按配置执行。
@@ -328,6 +328,8 @@ flowchart TD
 | `Revive` | `revive` |
 | `Speed` | `speed` |
 | `Coin` | `coin` |
+| `Life` | `life`，普通生命，`ls_reward_ad.num` 为实际增加的条数 |
+| `InfiniteLife` | `infinitelife`，无限生命，`ls_reward_ad.num` 按分钟记录，钱包按秒保存 |
 | `Slot` | `slot` |
 | `ExtraSlot` | `extraslot` |
 | `Shuffle` | `shuffle` |
@@ -343,7 +345,12 @@ flowchart TD
 ```mermaid
 flowchart TD
     Tap[页面点击] --> Kind{插屏还是激励}
-    Kind -->|插屏| Check{"业务条件、间隔及<br/>去广告权益允许吗"}
+    Kind -->|结算或免费复活页重开| Check{"业务条件、间隔及<br/>去广告权益允许吗"}
+    Kind -->|暂停或常规失败重开| Retry{扣命与活动挽留结果}
+    Retry -->|取消| Back[返回原页]
+    Retry -->|生命耗尽| Empty[回厅打开补给页]
+    Retry -->|可继续| Check
+    Empty -->|主动点击补生命| Reward
     Check -->|否| Closed[继续结算或重开]
     Check -->|是| Preview{有可用库存吗}
     Preview -->|是| Prompt["提示 0.7 秒<br/>复核去广告权益"]
@@ -389,7 +396,7 @@ flowchart TD
 | `LoseView.StartRetryFlow` | `Restart_Passive` | 当前失败局快照 | 去广告、`ProgressPercent > 0.01`、AB `ShouldShowInterstitialOnDeathRetry`，结束后关闭面板、记录点击并重载，失败或跳过也要进入原流程 |
 | `FreeReviveView.OnClickRetry` | `Restart_Passive` | 当前失败局快照 | 条件同上，结束后执行原 `RetryAsync(reportClick)`，不复活、不发奖 |
 
-### 8.2 激励 9 处
+### 8.2 激励 10 处
 
 | 页面与入口 | 版位 | `reward_type` | 对局上下文 | 原有前置与回调要点 |
 | --- | --- | --- | --- | --- |
@@ -402,12 +409,13 @@ flowchart TD
 | `DailyRewardView.OnClickAd(index)` | `Daily_Rewards_{index}` | 按实际奖励映射 | 无活跃对局，传空上下文 | 仅 `Rewarded` 走 `CompleteAdClaim()`，内部再次 `TryClaimAd(index)` 保证幂等，关闭和失败复位忙碌，失败提示 |
 | `DailyChallengeView.StartUnlockAdThenPlay` | `Daily_Challenge_Unlock` | 暂沿用 `coin` | 无活跃对局，传空上下文 | 仅 `Rewarded` 再次调用 `TryUnlockDayByAd()`，成功后启动每日挑战，失败和关闭复位 `_busy` 并刷新按钮，失败提示。成功后才创建每日局上下文 |
 | `FreeSlotOffer.TryClaimViaRewardedAd` | `Booster` | `extraslot` | 当前局快照 | 仅 `Rewarded` 走 `FinishRewardedClaim()`，再由 `ClaimNow()` 校验并发放扩展槽，关闭和失败复位 `_busy`，失败提示 |
+| `LifeView.OnClickAd` | `Life` | `life` | 大厅补给，`inGame: false` | 先结算自然恢复，再补 1 条，上限 5 条。满命自动关闭，未满保留弹窗。提前关闭、失败、重复通知和自然回满均不会额外入账 |
 
 ### 8.3 页面验收重点
 
 页面在提交前锁定按钮，成功、关闭或失败都会恢复操作。`DailyRewardService.TryClaim*`、`DailyChallengeService.TryUnlockDayByAd` 和 `FreeSlotOffer.ClaimNow` 在奖励确认后重查资格。展示服务负责作用域和计时，页面保留发奖数量、业务埋点及原本的跳转规则。SDK 不可用时，插屏继续原业务，激励只执行失败分支。
 
-`IAPService` 在游戏启动时核对 `RemoveAD` 和钱包 `NoAds`。任一侧有永久权益就恢复另一侧，跳过礼包金币和道具的重复发放。去广告弹窗与商店共用在途状态，关闭弹窗后仍由服务接收购买结果。失败恢复购买入口，成功后同时关闭插屏与 Banner，玩家仍可主动看激励。[逐页验收结果](#94-版位回放与-android-候选包)
+`IAPService` 在游戏启动时核对 `RemoveAD` 和钱包 `NoAds`。任一侧有永久权益就恢复另一侧，跳过礼包内容。去广告弹窗与商店共用在途状态，关闭弹窗后仍由服务接收购买结果。失败按商品标识恢复入口，成功后关闭插屏与 Banner，玩家仍可主动看激励。[逐页验收结果](#95-生命补给与礼包回放)
 
 ## 9. 验收记录
 
@@ -419,7 +427,7 @@ flowchart TD
 | 13.9.10 采集与归因 | Firebase、Remote Config、Adjust、通关去重、Taichi 累计、业务公共入口 | 本地平台逐笔收入与达标事件已对齐，待补归因回调、通关去重和远程实验组合 |
 | 13.9.11 对局与特征 | 当局展示上下文、8 项模型输入和 UTC 活动台账，Ant 提交 `50b2a551` | Android 与 iOS 目标隔离导入、宿主回放和条件编译通过。三星真机确认设备品牌、系统主版本和系统语言 |
 | 13.9.12 展示接入 | 单一生产适配器、间隔、提示、结束回调、全屏互斥和 Banner | 通过两端 Play Mode 假梯度及 Android 真机本地平台回放，覆盖同步、异步、重复通知和在途购买 |
-| 13.9.13 业务回调 | 4 处插屏与 9 处激励，HUD、购买权益和游戏时长已改用新入口 | 通过 13 处版位的逐页回放，包含主线与每日跳转、奖励状态和本地购买恢复 |
+| 13.9.13 业务回调 | 4 处插屏与 10 处激励，HUD、购买权益和游戏时长共用新入口 | 3.5.0 两个编辑器目标回放 14 处版位。3.3.1 的 13 处真机回放记录见下文 |
 
 第三阶段 13.9.14–13.9.18 继续核对七点位、点击与关闭以及 Firebase、Adjust、Taichi 归属。第四阶段 13.9.19–13.9.24 涵盖策略远程配置、首测范围、MAX 后台底价、隔离真机和发布验收。
 
@@ -462,6 +470,8 @@ flowchart TD
 
 ### 9.4 版位回放与 Android 候选包
 
+本节记录 2026-12-22 的 3.3.1（331）验收，3.5.0（350）见[生命补给与礼包回放](#95-生命补给与礼包回放)。
+
 Ant `590f5d7b` 合入主线 15 个提交，后续 `0070cf06`、`e2da4cdd`、`88a49bc8` 分别处理插屏与 Banner、去广告权益、奖励与页面跳转。正式配置先核对 Android 11 个插屏单元及 9 个分界、iOS 单 Base 和双端激励单 Base。回放只在隔离工程替换平台，并为两种格式设置相同的 Base、低档、高档和一条测试分界。
 
 | 场景 | 2026-12-22 验收结果 |
@@ -477,4 +487,20 @@ Ant `590f5d7b` 合入主线 15 个提交，后续 `0070cf06`、`e2da4cdd`、`88a
 
 SM-S9010 使用独立包 `com.pixel.ants.colony.placementqa`，移除网络权限，平台回调和商店交付来自本地。Android 正式候选包 `com.pixel.ants.colony` 版本 `3.3.1 (331)` 已通过签名、清单和结构验证，`LocalFiles=false`。正式包保留原生适配器，检查 IL2CPP 元数据未发现回放入口与假单元。
 
-本轮 10% 指 Google Play 分阶段发布比例，由发布人在控制台设置。上传前需确认版本码 331 可用、MAX 美国插屏实际底价顺序及各平台接收口径。真实 MAX 填充、商店交易和远程入库需用对应平台记录核对。[验收命令](../../README.md#ant-独立导入验收)
+10% 指 Google Play 分阶段发布比例，由发布人在控制台设置。上传前需确认当前版本码可用、MAX 美国插屏实际底价顺序及各平台接收口径。真实 MAX 填充、商店交易和远程入库需用对应平台记录核对。[验收命令](../../README.md#ant-独立导入验收)
+
+### 9.5 生命补给与礼包回放
+
+2026-12-24，测试分支通过 `3a61b16a`、`862215bc`、`1478d1d2` 同步 `android` 从 `806a3ad7` 到 `2dc6ba0a` 的 47 个提交。Unity 6000.3.30f1 先按生产依赖导入 Android 与 iOS 工程，再在隔离副本使用可控时钟、模拟平台、商店和本地接收器。
+
+| 验收场景 | 3.5.0（350）检查内容 |
+| --- | --- |
+| 大厅与资源 | 检查 55 个 UI 预制体的脚本绑定，点击爬塔、去广告、设置和反馈按钮。资料页、编辑页与大厅按旧编号核对 7 种头像框。无限生命期间同时显示生命底图和无限标记。 |
+| 补命和重开 | 普通生命每 20 分钟恢复 1 条。激励失败、提前关闭、重复奖励、观看期间自然回满和金币不足分别核对实际余额。取消重开保留进度，确认后扣命，无限生命免扣。最后一条耗尽时回厅补给，`Life` 机会记录清空上一局的 `level_id`、`unit_id`、`flag`。 |
+| 每日奖励 | 顶部首份按两天轮换 50 金币与 15 分钟无限生命。冷却期间广告领取 5 分钟倍速。连续五天各领取 4 格，按实际奖品核对金币、时长、四种道具及 `reward_type`。 |
+| 购买 | `no_ads_bundle` 发放 1000 金币、4 种道具各 1 份、30 分钟倍速、120 分钟无限生命及永久权益。`no_ads` 只恢复永久权益。模拟商店关页、失败重试、其他商品迟到失败和延迟成功，核对 `small_bundle` 与 `limited_bundle` 独立到账。 |
+| 本地对账 | 每个目标覆盖 14 处版位、121 次全屏提交，其中主动模拟 38 次展示失败。85 组决策与快照、126 笔请求与结果按完整 ID 匹配。450 行机会状态对应展示过程中的多个阶段。80 笔全屏收入与 1 笔 Banner 收入逐笔核对，累计阈值事件 40 次。 |
+
+每端将 2 份 JSONL 分卷与同一轮 `Play.log` 导入观测台，得到 994 条事件和 1318 条日志。6 组插屏、79 组激励决策均匹配快照，坏行和重复事件均为 0。Android 完整 JSON 报告重新导入后仍为 85 组。回放主动注入 1 次加载无填充和 38 次展示失败，另有 3 次仅校验展示与关闭，观测台将其标为待结算。
+
+使用 `-PlayPlacements` 重跑页面回放。使用 `-LocalFiles` 构建手机观测包后，可在选档决策页查看 JSONL 明细。3.5.0 的 Android 观测包已通过正式签名、清单、ARM64 和 IL2CPP 入口校验。正式发布包使用默认构建参数。[回放命令](../../README.md#ant-独立导入验收) · [构建与安装](../Tools/AdsMonitor.md#构建与安装-android-release)
