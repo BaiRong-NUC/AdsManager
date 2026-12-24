@@ -50,6 +50,17 @@ export function pill(label, tone = 'quiet') {
 }
 
 export const formats = { INTER: '插屏', REWARDED: '激励', APPOPEN: '开屏', BANNER: '横幅' };
+// 列表和详情共享原生诊断文案. 保留厂商日志原始级别, 便于对照设备输出.
+export const maxIssues = {
+  postback_queue_missing: {
+    title: 'MAX 未找到历史回传队列文件',
+    detail: '首次启动或清除数据后可能出现. MAX 从空队列继续处理回传. 若同一轮反复出现, 请检查文件读写错误. 广告加载结果请查看后续回调.',
+  },
+  vungle_inline_required: {
+    title: 'Vungle 自适应 Banner 缺少 Inline 版位',
+    detail: '当前 Vungle 版位不支持自适应尺寸, 适配器已回退到固定尺寸. 请在 MAX 的 Liftoff Monetize 配置中核对映射的 Inline Placement ID.',
+  },
+};
 // 仅表示日志中实际出现的反馈. MAX 的 RevenuePaid 在取到收入出口证据之前只作为平台回调展示.
 export const feedbackLabels = {
   loaded: '加载成功', load_failed: '加载失败', retry: '安排重试', expired: '库存失效',

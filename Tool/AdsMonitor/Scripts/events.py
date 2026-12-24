@@ -102,6 +102,10 @@ MAX_INIT_KEY = re.compile(r"(\[AppLovinSdkInitializationConfiguration\] Initiali
 MAX_REWARDED_INTER = re.compile(r"\[AppLovinSdk\]\s+Unknown ad format:\s*REWARDED_INTER\s*$")
 MAX_RESUBSCRIBE = re.compile(r"\[AppLovinCommunicator\] Attempting to re-subscribe subscriber "
                              r"\(\d+\) to topic \(max_revenue_events\)\s*$")
+# 仅识别原生组件的完整诊断. 文件为空、解析失败和写入失败有各自的错误, 不能归入首次缺少缓存.
+MAX_POSTBACK_MISSING = re.compile(r"\[PersistentPostbackQueueSaveTask\]\s+Postbacks queue file does not exist\.\s*$")
+MAX_VUNGLE_INLINE = re.compile(r"\[VungleMediationAdapter\]\s+Please use a Vungle inline placement ID "
+                               r"in order to use Vungle adaptive ads\s*$")
 # MAX Unity 9.7.1 的插屏回调既有 OnInterstitialLoadedEvent, 也有 OnInterstitialAdRevenuePaidEvent.
 MAX_CALLBACK = re.compile(
     r"\[AppLovin MAX\] Invoking event: On(Interstitial|Rewarded|AppOpen|Banner)(?:Ad)?"
@@ -218,18 +222,25 @@ def log_record(line: str) -> Row:
         identified = len(sessions) == 1 or (native[1] == "ad_impression" and args.get("ad_format") == "BANNER")
         if (native[1] in POINTS and identified) or native[1] in SUPPLEMENTAL_REVENUE:
             name = native[1]
-    # 原生格式解析和收益主题订阅均是独立诊断. 只认 MAX 明确的原文, 不充当加载或收益回调.
+    # 仅原生 MAX 的 E 级原文参与分类. 保留日志与级别, 诊断本身不产生广告回调或收入.
     max_issue = ""
     if not sdk and tag == "AppLovinSdk" and level == "E":
         if MAX_REWARDED_INTER.search(line):
             max_issue = "REWARDED_INTER"
         elif MAX_RESUBSCRIBE.search(line):
             max_issue = "max_revenue_events"
+        elif MAX_POSTBACK_MISSING.search(line):
+            max_issue = "postback_queue_missing"
+        elif MAX_VUNGLE_INLINE.search(line):
+            max_issue = "vungle_inline_required"
 
     # 显隐指令、平台回调、AdsManager 业务反馈和 Firebase 调用分别保留. 单纯启动刷新不能确认为展示.
     ad_format = "BANNER" if callback.startswith("banner_") else args.get("ad_format", args.get("format", "")).upper()
     max_event = ""
     if not sdk and tag == "AppLovinSdk":
+        # 自适应版位配置只影响 Vungle 的 Banner 尺寸, 当前 MAX 广告单元的成败仍由回调决定.
+        if max_issue == "vungle_inline_required":
+            ad_format = "BANNER"
         action = MAX_BANNER_ACTION.search(line) or MAX_BANNER_REFRESH.search(line)
         if action:
             ad_format = "BANNER"

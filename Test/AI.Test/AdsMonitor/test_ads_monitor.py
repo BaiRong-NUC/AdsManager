@@ -140,6 +140,49 @@ class LocalArchiveTests(unittest.TestCase):
         self.assertFalse(view["receipts"])
         self.assertEqual(("网络错误", 10), (platforms["Banner"]["status"], platforms["Banner"]["index"]))
 
+    def test_max_postback_cache_and_vungle_placement(self) -> None:
+        """用同一进程的启动、加载与渠道反馈验证原生日志去向和证据索引."""
+        # 首次启动缺少回传文件, 其后 MAX 就绪且 Banner 加载成功. 后来的渠道尺寸提示不能覆盖实际加载结果.
+        queue = "1798117576.525 17599 18079 E AppLovinSdk: [PersistentPostbackQueueSaveTask] Postbacks queue file does not exist."
+        placement = ("1798117680.094 17599 17599 E AppLovinSdk: [VungleMediationAdapter] "
+                     "Please use a Vungle inline placement ID in order to use Vungle adaptive ads")
+        lines = [queue, "I Unity : [AdsManager] MAX SDK 已就绪, country=US.",
+                 "I Unity : [AdsManager] MAX Banner 加载成功, id=bn.", placement]
+        archive = sessions.import_records(self.root, [{"name": "native.log", "content": "\n".join(lines)}], {})[0]
+        view = self.observer.snapshot(archive["id"])
+        checks = {item["title"]: item for item in view["checks"]}
+
+        # 首条索引为 0 也可以直接回查. 归档重开及纯日志导出保留两个 E, 同一错误只解释一次.
+        self.assertEqual(("quiet", 0), (checks["MAX 回传队列"]["tone"], checks["MAX 回传队列"]["log"]))
+        self.assertEqual(("warn", 3), (checks["Vungle 自适应 Banner"]["tone"], checks["Vungle 自适应 Banner"]["log"]))
+        self.assertNotIn("SDK 错误日志", checks)
+        self.assertNotIn("其他错误日志", checks)
+        self.assertEqual([queue, placement], [row["line"] for row in view["logs"] if row["level"] == "E"])
+        self.assertEqual(lines, monitor.export_file(view, "logs")[0].decode().splitlines())
+        self.assertEqual("BANNER", view["logs"][3]["format"])
+        self.assertEqual("已加载", view["platforms"][-1]["status"])
+        self.assertEqual({"banner_loaded": 1}, view["callbacks"])
+        self.assertFalse(view["receipts"])
+        self.assertFalse(view["loads"])
+
+    def test_max_postback_repeated_and_unrelated_errors(self) -> None:
+        """相似文本、写入异常和重复缺失的处理不同, 其他来源的错误保留原级别."""
+        # 模拟原生文件缺失两次, 夹入真实写入错误、不同组件、级别和游戏转述, 最后一个诊断指向第二次缺失.
+        prefix = "E AppLovinSdk: [PersistentPostbackQueueSaveTask] "
+        missing = prefix + "Postbacks queue file does not exist."
+        lines = [missing, prefix + "Failed to save postbacks queue file.", prefix + "Postbacks queue file has no content.",
+                 missing.replace("E AppLovinSdk:", "E Unity : [AdsManager]"), missing.replace("Task]", "TaskOther]"),
+                 missing.replace("E AppLovinSdk:", "F AppLovinSdk:"), missing + " Permission denied", missing]
+        view = analysis.analyze([], lines)
+        checks = {item["title"]: item for item in view["checks"]}
+
+        # 多次缺失需要复核. 文件为空、无权限等其余错误仍计入异常, 不能伪造有广告加载或回调.
+        self.assertEqual(("warn", 7), (checks["MAX 回传队列"]["tone"], checks["MAX 回传队列"]["log"]))
+        self.assertIn("2 次", checks["MAX 回传队列"]["detail"])
+        self.assertEqual("bad", checks["其他错误日志"]["tone"])
+        self.assertIn("6 条", checks["其他错误日志"]["detail"])
+        self.assertFalse(view["feedback"])
+
     def test_banner_network_diagnostic_and_recovery(self) -> None:
         """单独呈现 Banner 网络故障, 后续成功时状态和点击目标都切换到最新回调."""
         # 模拟新版适配器提供的脱敏原因. 失败之后排队本身不代表恢复.

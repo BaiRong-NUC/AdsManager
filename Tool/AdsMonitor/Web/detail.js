@@ -1,4 +1,4 @@
-import { escapeHtml as esc, eventLabel, feedbackLabels, formatBadge, formats, icon, labels, num, reasons, shortId, tier, time, usd } from './icons.js';
+import { escapeHtml as esc, eventLabel, feedbackLabels, formatBadge, formats, icon, labels, maxIssues, num, reasons, shortId, tier, time, usd } from './icons.js';
 
 const drawer = document.querySelector('#drawer');
 const root = document.querySelector('#detail');
@@ -203,8 +203,11 @@ export function inspect(view, index, logMode = false) {
   if (logMode) {
     const entry = session.logs[index];
     if (!entry) return;
-    document.querySelector('#detailTitle').textContent = entry.name || '客户端日志';
+    // 原生诊断给出原因与核对位置, 下方仍展示这条日志本身及其原始级别.
+    const issue = maxIssues[entry.maxIssue];
+    document.querySelector('#detailTitle').textContent = issue?.title || entry.name || '客户端日志';
     root.innerHTML = values([['来源', entry.tag], ['时间', time(entry.time, true)], ['级别', entry.level], ['广告格式', entry.format]])
+      + (issue ? `<p class="notice">${esc(issue.detail)}</p>` : '')
       + idRow('决策 ID', entry.decision) + idRow('加载 ID', entry.load) + idRow('展示 ID', entry.show) + `<pre>${esc(entry.line)}</pre>`;
     root.scrollTop = 0;
     const match = session.events.findIndex(row => entry.event === row.EventId || (entry.show && entry.show === row.Data.ShowId)

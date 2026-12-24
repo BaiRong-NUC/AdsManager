@@ -1,4 +1,4 @@
-import { escapeHtml as esc, eventLabel, feedbackLabels, formatBadge, formats, icon, labels, num, pill, reasons, shortId, tier, time, usd } from './icons.js';
+import { escapeHtml as esc, eventLabel, feedbackLabels, formatBadge, formats, icon, labels, maxIssues, num, pill, reasons, shortId, tier, time, usd } from './icons.js';
 
 export const pages = {
   overview: ['运行概览', 'grid'], decisions: ['选档决策', 'layers'], loads: ['加载记录', 'cloud'],
@@ -133,7 +133,7 @@ function health(checks) {
   const status = concerns ? pill(`${concerns} 项需关注`, 'warn') :
     (checks.some(r => r.tone === 'quiet') ? pill('部分待核对') : pill('检查通过', 'ok'));
   return `<div class="block-head"><h2>运行检查</h2>${status}</div><div class="checks">${checks.map(item =>
-    `<button class="check" data-go="${item.tab}"><span class="signal ${item.tone}">
+    `<button class="check" ${Number.isInteger(item.log) ? `data-log="${item.log}"` : `data-go="${esc(item.tab)}"`}><span class="signal ${item.tone}">
       ${icon(item.tone === 'ok' ? 'check' : item.tone === 'quiet' ? 'clock' : 'warn', 14)}</span>
       <b>${esc(item.title)}</b><span class="check-detail" title="${esc(item.detail)}">${esc(item.detail)}</span>${icon('right', 14)}</button>`).join('')}</div>`;
 }
@@ -298,7 +298,8 @@ function itemsFor(mode, view, history) {
 function matches(mode, item, state, query) {
   if (state.format && item.format !== state.format) return false;
   if (query) {
-    const words = feedbackLabels[item.raw?.feedback] || labels[item.raw?.EventType] || reasons[item.reason || item.reject];
+    const words = maxIssues[item.raw?.maxIssue]?.title || feedbackLabels[item.raw?.feedback] ||
+      labels[item.raw?.EventType] || reasons[item.reason || item.reject];
     const text = (JSON.stringify(item) + (words || '')).toLowerCase();
     const found = typeof query === 'string' ? text.includes(query) : query.test(text);
     if (!found) return false;
@@ -325,6 +326,8 @@ function matches(mode, item, state, query) {
 
 /** 将原生日志 raw 译成可定位的摘要, 保留原始级别, 点击可阅读原文. count 为概览折叠的连续次数. */
 function logSummary(raw, count) {
+  const issue = maxIssues[raw.maxIssue];
+  if (issue) return issue.title;
   if (raw.maxIssue === 'REWARDED_INTER') {
     return 'MAX 无法解析 REWARDED_INTER' + (count > 1 ? ` · 连续 ${num(count)} 条` : '');
   }

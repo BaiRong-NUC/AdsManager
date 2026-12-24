@@ -290,9 +290,13 @@ def _diagnose(rows: list[Row], logs: list[Row], loads: list[Row], shows: list[Ro
     """按单次运行的原始记录、聚合结果与读取质量给出可定位的检查项, 区分业务失败和关联错误."""
     checks = []
 
-    def add(title: str, detail: str, state: str, tab: str) -> None:
-        """添加标题 title、说明 detail、级别 state 和目标页面 tab 到本次检查结果."""
-        checks.append({"title": title, "detail": detail, "tone": state, "tab": tab})
+    def add(title: str, detail: str, state: str, tab: str, issue: str = "") -> None:
+        """添加标题 title、说明 detail、级别 state 和目标页面 tab, 指定 issue 时定位对应的原生日志."""
+        check: Row = {"title": title, "detail": detail, "tone": state, "tab": tab}
+        # 使用与详情页相同的本次会话日志序号. 同类记录有多条时, 点击检查项先查看最近一条.
+        if issue:
+            check["log"] = next((i for i in reversed(range(len(logs))) if logs[i]["maxIssue"] == issue), None)
+        checks.append(check)
 
     if not rows:
         # 同一版本的两种构建可以互相覆盖. 初始化反馈和真正落盘的事件分别核对.
@@ -365,6 +369,17 @@ def _diagnose(rows: list[Row], logs: list[Row], loads: list[Row], shows: list[Ro
         add("MAX 格式解析", f"REWARDED_INTER · {errors['REWARDED_INTER']} 条, 加载结果以回调为准.", "warn", "logs")
     if errors["max_revenue_events"]:
         add("MAX 收益订阅", f"max_revenue_events · {errors['max_revenue_events']} 次重复订阅.", "warn", "logs")
+    # MAX 13.7.1 读取历史回传队列时, 文件不存在会返回空列表. 首次缺失单列说明, 同一轮多次缺失提示排查.
+    missing_queue = errors["postback_queue_missing"]
+    if missing_queue == 1:
+        add("MAX 回传队列", "未找到历史缓存文件, MAX 从空队列继续.", "quiet", "logs", "postback_queue_missing")
+    elif missing_queue > 1:
+        add("MAX 回传队列", f"本轮 {missing_queue} 次缺少缓存文件, 请检查清理记录和文件读写错误.",
+            "warn", "logs", "postback_queue_missing")
+    # Vungle 7.8.1.0 在版位类型不匹配时回退到固定尺寸. 不把这一条渠道提示计为整次加载失败.
+    if errors["vungle_inline_required"]:
+        add("Vungle 自适应 Banner", f"{errors['vungle_inline_required']} 次回退到固定尺寸, 请核对 Inline 版位.",
+            "warn", "logs", "vungle_inline_required")
     if errors[""]:
         title = "其他错误日志" if len(errors) > 1 else "SDK 错误日志"
         add(title, f"观察到 {errors['']} 条错误, 可查看原始调用信息.", "bad", "logs")
