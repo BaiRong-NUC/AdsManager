@@ -21,9 +21,12 @@ public sealed partial class AntPlacementPlayback
     /// <summary>核对原生启动路径恢复本地权益, 再为各个展示场景准备未购买的测试玩家.</summary>
     private static void VerifyRestoredEntitlement()
     {
+        // 启动器恢复旧钱包以后, 先查永久权益和活动秒数, 再单独撤销去广告以测试付费前行为.
+        _step = "冷启动恢复钱包";
         var wallet = WalletService.Instance;
         Require(AntAdsService.HasRemoveAds && !IAPService.CanBuyRemoveAds && wallet.Get(CurrencyType.NoAds) == 1 &&
             PlayerPrefs.GetInt("RemoveAD") == 1 && !PlaybackPlatform.BannerVisible, "冷启动未恢复永久权益");
+        Require(wallet.Get(CurrencyType.InfiniteLife) == 900, "冷启动丢失旧钱包的无限生命秒数");
         wallet.Set(CurrencyType.NoAds, 0);
         PlayerPrefs.DeleteKey("RemoveAD");
         Game.Save.Flush();
@@ -49,7 +52,10 @@ public sealed partial class AntPlacementPlayback
         _step = "去广告购买";
         Require(_products != null && _products.Contains(IAPService.RemoveAdsProductId) &&
             _products.Contains(IAPService.RemoveAdsBundleProductId), "去广告商品未注册");
-        RemoveAdsView.Open();
+        // 经由主页去广告图案发起购买, 复核结算重返大厅后也只打开购买面板.
+        var artwork = RemoveAdsEntry().GetComponentInChildren<Spine.Unity.SkeletonGraphic>();
+        Click(artwork.GetComponentInParent<Button>());
+        Require(UiHub.IsShown<RemoveAdsView>() && !UiHub.IsShown<TreetopView>(), "去广告图标误开其他活动");
         await Wait(0.5f);
         var view = UiHub.Get<RemoveAdsView>();
         var normal = Read<Button>(view, "purchaseButton");

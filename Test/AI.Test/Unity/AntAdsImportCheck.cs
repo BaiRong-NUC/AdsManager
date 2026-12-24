@@ -16,6 +16,7 @@ public static class AntAdsImportCheck
         // 只调用副本中编译的真实宿主与记录后端, 在启动平台前检查业务配置.
         AntHostCheck.Execute();
         ValidateDependencies();
+        ValidateUiScripts();
 
         // 同步后读取实际脚本宏, 并保留所有无关的自定义符号.
         AntGame.Editor.SdkPresenceDefines.SyncDefinesMenu();
@@ -78,6 +79,35 @@ public static class AntAdsImportCheck
 #endif
         AssetDatabase.SaveAssets();
         Debug.Log("QA139 " + EditorUserBuildSettings.activeBuildTarget + " import PASS");
+    }
+
+    /// <summary>核对 Ant 界面预制体上的脚本绑定, 捕获重建脚本 GUID 后只有打包时才报告的丢失引用.</summary>
+    private static void ValidateUiScripts()
+    {
+        // 由 Unity 解析预制体和嵌套组件, 包含当前关卡未打开的页面及暂时隐藏的子节点.
+        const string directory = "Assets/AntGame/Resources/UI";
+        var files = AssetDatabase.FindAssets("t:Prefab", new[] { directory });
+        if (files.Length == 0)
+            throw new DirectoryNotFoundException("找不到 Ant 界面预制体 " + directory);
+
+        // 旧地图当前处于隐藏状态, 单独核对关卡节点根脚本. 仅检查悬空组件无法发现组件被整个移除的情况.
+        var nodePrefab = AssetDatabase.LoadAssetAtPath<GameObject>(directory + "/LevelNode.prefab");
+        if (nodePrefab == null || !nodePrefab.TryGetComponent<AntGame.UI.HomeLevelNode>(out _))
+            throw new InvalidDataException("LevelNode 缺少 HomeLevelNode 脚本.");
+
+        foreach (var guid in files)
+        {
+            var path = AssetDatabase.GUIDToAssetPath(guid);
+            var root = AssetDatabase.LoadAssetAtPath<GameObject>(path);
+            if (root == null)
+                throw new InvalidDataException("无法读取界面预制体 " + path);
+            foreach (var node in root.GetComponentsInChildren<Transform>(true))
+            {
+                if (GameObjectUtility.GetMonoBehavioursWithMissingScriptCount(node.gameObject) > 0)
+                    throw new InvalidDataException($"界面节点缺少脚本, path={path}, node={node.name}.");
+            }
+        }
+        Debug.Log($"QA139 Ant UI scripts PASS prefabs={files.Length}");
     }
 
     /// <summary>使用 Unity 实际注册的包与编译结果核对版本和来源, 防止旧程序集掩盖缺失的依赖.</summary>

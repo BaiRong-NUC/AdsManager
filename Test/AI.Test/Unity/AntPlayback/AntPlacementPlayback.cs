@@ -51,19 +51,25 @@ public sealed partial class AntPlacementPlayback : MonoBehaviour
     {
         if (!IsIsolated())
             return;
-        PlayerPrefs.SetString("nf_current_level", "42");
+        // 头像入口在通关指定关卡后才显示. 用已解锁的老玩家测试新首页, 关内回放仍按各自的关号加载.
+        var unlockedLevel = PlayerProfileService.AvatarUnlockClearedLevel + 1;
+        PlayerPrefs.SetString("nf_current_level", unlockedLevel.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        PlayerPrefs.SetInt("profile_frame_index", 4);
+        PlayerPrefs.DeleteKey("home_avatar_unlock_played");
         PlayerPrefs.SetInt("dailyChallengeGuideShown", 1);
         PlayerPrefs.SetInt("dailyChallengeUnlockAnimShown", 1);
         PlayerPrefs.DeleteKey(DailyChallengeService.PrefsKey);
         PlayerPrefs.DeleteKey("daily_reward_period");
         PlayerPrefs.DeleteKey("ab_free_revive_shown");
-        // 两种安装分别只留下一个旧键. 必须经过真实的冷启动读档, 才能发现钱包漏读永久权益.
+        // 两种安装分别只留下一个去广告旧键. 同时保留一笔 15 分钟的无限生命, 覆盖旧整型和 Game.Save 字符串两种存档.
 #if UNITY_IOS
         PlayerPrefs.SetInt("RemoveAD", 1);
         PlayerPrefs.DeleteKey("wallet_20");
+        PlayerPrefs.SetInt("wallet_102", 900);
 #else
         PlayerPrefs.DeleteKey("RemoveAD");
         PlayerPrefs.SetString("wallet_20", "1");
+        PlayerPrefs.SetString("wallet_102", "900");
 #endif
         PlayerPrefs.DeleteKey("ant_speedup_free_unlocked");
         PlayerPrefs.DeleteKey("ant_speedup_free_claimed");
@@ -117,12 +123,14 @@ public sealed partial class AntPlacementPlayback : MonoBehaviour
                 "离线平台未全部就绪");
             VerifyRestoredEntitlement();
             await VerifyService();
+            await VerifyHomeBindings();
             await VerifyActivity();
             await VerifyDaily();
             await VerifyGameplay();
             await VerifyRetries();
             await VerifySettlement();
             await VerifyPurchases();
+            VerifyActivityBalance();
 
             // 结束时也要检查所有异步任务都已经交回全屏权和转场状态.
             await Until(() => !Busy() && !GameSession.IsBusy && !SceneTransitionOverlay.IsPlaying, "最终界面释放");

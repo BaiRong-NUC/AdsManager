@@ -1,6 +1,7 @@
 #if UNITY_5_3_OR_NEWER
 using System.Linq;
 using AntGame;
+using AntGame.Localization;
 using AntGame.LiveOps.Treetop;
 using AntGame.Sdk.Ads;
 using AntGame.UI;
@@ -13,6 +14,63 @@ using UnityEngine.UI;
 
 public sealed partial class AntPlacementPlayback
 {
+    /// <summary>从设置页进出反馈弹窗, 核对头像框重命名后大厅、资料页和编辑页的老存档索引.</summary>
+    /// <returns>反馈与设置页关闭、重新显示大厅后的任务.</returns>
+    private static async Awaitable VerifyHomeBindings()
+    {
+        // 打开反馈面板再关闭. 实际执行按钮绑定及返回流程, 反馈内容保持空白.
+        _step = "大厅反馈入口";
+        var home = UiHub.Get<HomeView>();
+        Click(Read<Button>(home, "settingButton"));
+        await Until(UiHub.IsShown<SettingView>, "打开设置");
+        var settings = UiHub.Get<SettingView>();
+        await Wait(0.5f);
+        Click(Read<Button>(settings, "btnFeedback"));
+        await Until(UiHub.IsShown<FeedbackView>, "从设置进入反馈");
+        var feedback = UiHub.Get<FeedbackView>();
+        await Wait(0.5f);
+        Require(Read<TMPro.TMP_InputField>(feedback, "messageInput") != null, "反馈输入框丢失");
+        Click(Read<Button>(feedback, "btnClose"));
+        await Until(() => !feedback.IsShown, "关闭反馈");
+        Click(Read<Button>(settings, "btnClose"));
+        await Until(() => !settings.IsShown && UiHub.IsShown<HomeView>(), "设置返回大厅");
+
+        // 头像编辑页尚未创建时, 大厅与资料页依赖资源地址. 创建后改读预制体列表, 两条路径必须按旧编号映射同一颜色.
+        _step = "旧存档头像框";
+        var names = new[] { "purple", "blue", "pink", "orange", "green", "yellow", "gold" };
+        for (var i = 0; i < names.Length; i++)
+        {
+            var frame = AvatarView.GetFrameSprite(i);
+            Require(frame != null && frame.name == "frame_avatar_" + names[i], "头像框地址或编号错误 " + i);
+        }
+        // 只在首次解锁动画确实结束后点击, 不能通过直接打开资料页掩盖首页按钮被拦截的情况.
+        var avatar = Read<Button>(home, "avatarButton");
+        var tag = Read<HomeAvatarTagDrag>(home, "avatarTagDrag");
+        await Until(() => avatar.isActiveAndEnabled && !tag.IsEntering && home.CanPlayAvatarUnlock, "头像解锁入场");
+        Click(avatar);
+        await Until(UiHub.IsShown<ProfileView>, "进入个人资料");
+        var profile = UiHub.Get<ProfileView>();
+        await Wait(0.5f);
+        var expected = AvatarView.GetFrameSprite(PlayerProfileService.FrameIndex);
+        Require(Read<Image>(home, "avatarFrame").sprite == expected && Read<Image>(profile, "avatarFrame").sprite == expected,
+            "大厅与资料页头像框不一致");
+        Click(Read<Button>(profile, "btnAvatar"));
+        await Until(UiHub.IsShown<AvatarView>, "进入头像编辑");
+        var edit = UiHub.Get<AvatarView>();
+        await Wait(0.5f);
+        var frames = Read<Sprite[]>(edit, "frameSprites");
+        Require(frames.Length == names.Length, "头像框数量变化");
+        for (var i = 0; i < names.Length; i++)
+            Require(frames[i] != null && frames[i].name == "frame_avatar_" + names[i], "头像编辑页编号错误 " + i);
+
+        // 只关闭页面, 不保存头像或提交反馈. 退出后再检查活动按钮.
+        Click(Read<Button>(edit, "btnClose"));
+        await Until(() => !edit.IsShown, "关闭头像编辑");
+        Click(Read<Button>(profile, "btnClose"));
+        await Until(() => !profile.IsShown && home.IsShown, "个人资料返回大厅");
+        Debug.Log("ANT_PLAY home PASS FeedbackView and 7 avatar frames");
+    }
+
     /// <summary>核对主线合入后的爬塔周期、活动页进退和循环数据关边界.</summary>
     /// <returns>关闭活动页并确认未额外触发广告的任务.</returns>
     private static async Awaitable VerifyActivity()
@@ -21,14 +79,20 @@ public sealed partial class AntPlacementPlayback
         var remaining = TreetopService.GetRemaining();
         Require(TreetopService.Progress == 0 && remaining.TotalHours > 47 && remaining.TotalHours <= 48,
             "三日活动重置或剩余时间不符");
-        // 从大厅顶栏实际绑定的活动入口点击. 图标、按钮或监听器漏配时, 直接调用 Show 会掩盖问题.
-        var entrance = Read<HomeActivityIcon>(UiHub.Get<HomeView>(), "treetopIcon");
-        Require(entrance != null && entrance.name == "TreetopIcon", "大厅缺少爬塔入口");
-        var image = entrance.GetComponent<Image>();
-        Require(image != null && image.isActiveAndEnabled && image.sprite != null && image.raycastTarget,
-            "爬塔图标未绑定图片或无法接收点击");
+
+        // 主线将顶栏单图换成了侧栏按钮, 图片和动画在子节点. 从页面实际绑定的按钮检查点击目标.
+        _step = "首页爬塔入口";
+        var home = UiHub.Get<HomeView>();
+        var entrance = Read<HomeActivityIcon>(home, "treetopIcon");
+        Require(entrance != null, "大厅缺少爬塔入口");
+        var button = entrance.GetComponent<Button>();
+        var image = button.targetGraphic as Image;
+        Require(image != null && image.isActiveAndEnabled && image.sprite != null && image.raycastTarget &&
+            image.GetComponentInParent<Button>() == button, "爬塔底图未绑定到活动按钮");
+        var art = entrance.GetComponentInChildren<Spine.Unity.SkeletonGraphic>();
+        Require(art != null && art.skeletonDataAsset != null && art.Skeleton != null, "爬塔入口动画未加载");
         await Capture("TreetopEntrance");
-        Click(entrance.GetComponent<Button>());
+        Click(button);
         await Until(UiHub.IsShown<TreetopView>, "从首页图标打开爬塔活动");
         var activity = UiHub.Get<TreetopView>();
         await Wait(0.8f);
@@ -36,10 +100,56 @@ public sealed partial class AntPlacementPlayback
         Require(activity.IsShown && activity.NodeCount > 0 && activity.TreeCount > 0, "爬塔面板未完成构建");
         Click(Read<Button>(activity, "_closeButton"));
         await Until(() => !activity.IsShown, "关闭爬塔活动");
+
+        // 右侧去广告入口原先复制了爬塔的父按钮. 点击底板时必须进入购买页, 不得触发另一侧的活动.
+        _step = "首页去广告底板";
+        var offer = RemoveAdsEntry();
+        var label = offer.GetComponentInChildren<LocalizedText>();
+        var animation = offer.GetComponentInChildren<Spine.Unity.SkeletonGraphic>();
+        Require(label != null && label.Key == "SHOP_NO_ADS" &&
+            label.GetComponent<TMPro.TMP_Text>().text == AntLocalization.Get(label.Key), "去广告入口文案未正确本地化");
+        Require(animation != null && animation.Skeleton != null && animation.GetComponentInParent<Button>() == offer &&
+            label.GetComponentInParent<Button>() == offer && offer.targetGraphic != null && offer.targetGraphic.raycastTarget &&
+            offer.targetGraphic.GetComponentInParent<Button>() == offer,
+            "去广告图案、标题和底板必须指向同一个按钮");
+        Click(offer);
+        Require(UiHub.IsShown<RemoveAdsView>() && !UiHub.IsShown<TreetopView>(), "去广告底板误开爬塔或没有打开购买页");
+        await Wait(0.5f);
+        Click(Read<Button>(UiHub.Get<RemoveAdsView>(), "closeButton"));
+        await Until(() => !UiHub.IsShown<RemoveAdsView>(), "关闭去广告面板");
+
+        // 两个入口都只负责页面导航. 关卡循环仍使用主线的当前数据范围.
         Require(PlaybackPlatform.Shows == before && LevelProgress.ResolveDataLevel(800) == 800 &&
             LevelProgress.ResolveDataLevel(801) == 81 && LevelProgress.ResolveDataLevel(1520) == 800 &&
             LevelProgress.ResolveDataLevel(1521) == 81, "主线数据关循环范围错误");
-        Debug.Log($"ANT_PLAY activity PASS entrance={image.sprite.name}, 3-day cycle and level loop");
+        Debug.Log($"ANT_PLAY activity PASS entrance={art.skeletonDataAsset.name}, remove ads, 3-day cycle and level loop");
+    }
+
+    /// <summary>从当前大厅定位去广告图标, 重复按钮或丢失入口都应使回放失败.</summary>
+    /// <returns>当前唯一可见的去广告入口按钮.</returns>
+    private static Button RemoveAdsEntry() => UiHub.Get<HomeView>().GetComponentsInChildren<Button>()
+        .Single(item => item.name == "RemoveADIcon");
+
+    /// <summary>补完首次含无限生命的爬塔档位, 核对活动分钟换算和已购去广告权益各自独立.</summary>
+    private static void VerifyActivityBalance()
+    {
+        // 前面的真实关卡结算已累积进度, 用主线自身的下一档奖励配置核对本次余额增量.
+        _step = "爬塔无限生命结算";
+        var wallet = WalletService.Instance;
+        var before = wallet.Get(CurrencyType.InfiniteLife);
+        var stage = TreetopService.Config.stages.First(item => item.rewards.ContainsKey("life"));
+        var wins = stage.progress - TreetopService.Progress;
+        Require(wins > 0, "首次生命奖励已在前置场景提前领取");
+        for (var offset = 0; offset < wins; offset++)
+            Require(TreetopService.TryProgressOnMainWin(GameSession.CurrentLevel + offset), "活动未能推进到生命奖励档位");
+
+        // 与旧档的秒数相加, 校验实际落盘值和去广告权益, 防止下次冷启动只剩后来发放的一笔.
+        GameKit.Framework.Game.Save.Flush();
+        var expected = before + stage.rewards["life"] * 60;
+        Require(wallet.Get(CurrencyType.InfiniteLife) == expected &&
+            int.TryParse(PlayerPrefs.GetString("wallet_102"), out var saved) && saved == expected &&
+            AntAdsService.HasRemoveAds && wallet.Get(CurrencyType.NoAds) == 1, "生命奖励未入账或去广告权益被覆盖");
+        Debug.Log($"ANT_PLAY balance PASS before={before}, after={expected}, noAds=1");
     }
 
     /// <summary>通过游戏的关卡加载入口创建实际场景, 每次使用一个新对局.</summary>
@@ -254,8 +364,10 @@ public sealed partial class AntPlacementPlayback
         Require(!PlaybackPlatform.BannerVisible && Read<int>(panel, "_clearedLevel") == 801 &&
             GameSession.CurrentLevel == 802 && LevelRunAnalytics.NearlyLevelId == "801" && LevelDataLoader.LastLoadSucceeded,
             "循环关的结算、业务关号或 Banner 错误");
-        Require(Read<Transform>(panel, "_treetopRoot").gameObject.activeInHierarchy && TreetopService.Progress == 1,
-            "爬塔进度或结算展示异常");
+        var treetop = Read<Transform>(panel, "_treetopRoot");
+        Require(treetop.gameObject.activeInHierarchy && TreetopService.Progress == 1, "爬塔进度或结算展示异常");
+        var chest = treetop.Find("Node (1)/Box").GetComponent<Image>();
+        Require(chest.isActiveAndEnabled && chest.sprite != null, "结算页爬塔宝箱图片丢失");
         await Interstitial(Read<Button>(panel, "_rewardButton"), "GameWin", true);
         await Until(() => !GameSession.IsBusy && UiHub.IsShown<HomeView>() && !SceneTransitionOverlay.IsPlaying, "领取返回大厅");
         Require(!SceneTransitionOverlay.HasHeldCover && !panel.IsShown, "结算遮挡未撤销");

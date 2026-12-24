@@ -19,7 +19,11 @@ public sealed partial class AntPlacementPlayback
     /// <returns>每日关结算和主页恢复结束后的任务.</returns>
     private static async Awaitable VerifyDaily()
     {
-        var rewards = UiHub.Show<DailyRewardView>();
+        // 新版首页把奖励入口移到了去广告入口旁. 经由实际按钮确认移动后仍到达每日奖励页.
+        var entrance = Read<HomeActivityIcon>(UiHub.Get<HomeView>(), "dailyRewardIcon");
+        Click(entrance.GetComponent<Button>());
+        await Until(UiHub.IsShown<DailyRewardView>, "首页打开每日奖励");
+        var rewards = UiHub.Get<DailyRewardView>();
         await Wait(0.6f);
         var top = Read<Button>(Read<object>(rewards, "_free"), "UnlockButton");
         var wallet = WalletService.Instance;
