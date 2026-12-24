@@ -104,6 +104,33 @@ public sealed partial class AntPlacementPlayback
         Require(panel.IsShown && LifeService.Lives == 4 && (string)reward["type"] == "life" &&
             reward["num"].ToString() == "1", "补给广告未按实际收到的生命记账");
 
+        // 顶栏与正文各有一个倒计时. 从 3 条补到 4 条后同时检查两个位置, 不能让预制体占位值掩盖失败.
+        var top = panel.transform.Find("Content/TopBar/LifeBar");
+        var amount = top.Find("LifeNum").GetComponent<TMPro.TMP_Text>();
+        var timer = top.Find("TimeTxt").GetComponent<TMPro.TMP_Text>();
+        Require(amount.text == "4" && Read<TMPro.TMP_Text>(panel, "healthText").text == amount.text,
+            "补命后顶栏与正文生命数不一致, 顶栏=" + amount.text);
+        LifeTime += 3;
+        await Wait(0.1f);
+        Require(timer.text == LifeService.FormatHomeTime() && Read<TMPro.TMP_Text>(panel, "timeText").text == timer.text,
+            "补给页两个倒计时未随自然恢复同步");
+        Require(CoinBarAlert.FindCoinBar(panel.transform) != null &&
+            Read<TMPro.TMP_Text>(panel, "coinText").text == wallet.Get(CurrencyType.Coins).ToString("N0"),
+            "补给页金币余额或余额不足提示目标丢失");
+
+        // 模拟礼包在停留期间到账, 顶栏临时切换到无限生命. 期间点击不能消耗金币或提交更多广告.
+        var infiniteSign = top.Find("Infinite").gameObject;
+        var beforeGrant = PlaybackPlatform.Shows;
+        wallet.Add(CurrencyType.InfiniteLife, 60);
+        await Until(() => infiniteSign.activeInHierarchy && !amount.gameObject.activeSelf, "补给页显示无限生命");
+        ad.onClick.Invoke();
+        coin.onClick.Invoke();
+        Require(timer.text == LifeService.FormatClock(60) && PlaybackPlatform.Shows == beforeGrant &&
+            wallet.Get(CurrencyType.Coins) == LifeService.CoinRefillCost, "无限生命标志、倒计时或补给限制失效");
+        LifeTime += 60;
+        await Until(() => !infiniteSign.activeSelf && amount.gameObject.activeInHierarchy && amount.text == "4",
+            "补给页恢复普通生命");
+
         // 第二条广告播放时自然回满. 到达的成功回调只关闭页面, 不得多算一条广告奖励.
         var count = Count("ls_reward_ad");
         Click(ad);

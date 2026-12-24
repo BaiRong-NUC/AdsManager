@@ -140,7 +140,7 @@ public sealed partial class AntPlacementPlayback : MonoBehaviour
             await VerifyRetries();
             await VerifySettlement();
             await VerifyPurchases();
-            VerifyActivityBalance();
+            await VerifyActivityBalance();
 
             // 结束时也要检查所有异步任务都已经交回全屏权和转场状态.
             await Until(() => !Busy() && !GameSession.IsBusy && !SceneTransitionOverlay.IsPlaying, "最终界面释放");

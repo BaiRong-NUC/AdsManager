@@ -91,6 +91,9 @@ public sealed partial class AntPlacementPlayback
             image.GetComponentInParent<Button>() == button, "爬塔底图未绑定到活动按钮");
         var art = entrance.GetComponentInChildren<Spine.Unity.SkeletonGraphic>();
         Require(art != null && art.skeletonDataAsset != null && art.Skeleton != null, "爬塔入口动画未加载");
+        var title = entrance.GetComponentInChildren<LocalizedText>();
+        Require(title != null && title.Key == "HOME_TREETOP" &&
+            title.GetComponent<TMPro.TMP_Text>().text == AntLocalization.Get(title.Key), "爬塔标题未绑定当前语言");
         await Capture("TreetopEntrance");
         Click(button);
         await Until(UiHub.IsShown<TreetopView>, "从首页图标打开爬塔活动");
@@ -98,15 +101,23 @@ public sealed partial class AntPlacementPlayback
         await Wait(0.8f);
         await Capture("Treetop");
         Require(activity.IsShown && activity.NodeCount > 0 && activity.TreeCount > 0, "爬塔面板未完成构建");
+
+        // 弹窗打开后表针应按真实时间转动. 关闭时动画必须停止并回到初始角度, 以便下一次打开.
+        var needle = activity.transform.Find("Content/Top/Time/Icon/Point");
+        Require(needle != null && needle.gameObject.activeInHierarchy, "爬塔倒计时指针丢失");
+        var initial = needle.localRotation;
+        await Wait(0.3f);
+        Require(Quaternion.Angle(initial, needle.localRotation) > 1f, "爬塔倒计时指针没有转动");
         Click(Read<Button>(activity, "_closeButton"));
         await Until(() => !activity.IsShown, "关闭爬塔活动");
+        Require(Quaternion.Angle(needle.localRotation, Quaternion.identity) < 0.1f, "爬塔关闭后指针没有复位");
 
         // 右侧去广告入口原先复制了爬塔的父按钮. 点击底板时必须进入购买页, 不得触发另一侧的活动.
         _step = "首页去广告底板";
         var offer = RemoveAdsEntry();
         var label = offer.GetComponentInChildren<LocalizedText>();
         var animation = offer.GetComponentInChildren<Spine.Unity.SkeletonGraphic>();
-        Require(label != null && label.Key == "SHOP_NO_ADS" &&
+        Require(label != null && label.Key == "REMOVE_ADS" &&
             label.GetComponent<TMPro.TMP_Text>().text == AntLocalization.Get(label.Key), "去广告入口文案未正确本地化");
         Require(animation != null && animation.Skeleton != null && animation.GetComponentInParent<Button>() == offer &&
             label.GetComponentInParent<Button>() == offer && offer.targetGraphic != null && offer.targetGraphic.raycastTarget &&
@@ -130,8 +141,9 @@ public sealed partial class AntPlacementPlayback
     private static Button RemoveAdsEntry() => UiHub.Get<HomeView>().GetComponentsInChildren<Button>()
         .Single(item => item.name == "RemoveADIcon");
 
-    /// <summary>补完首次含无限生命的爬塔档位, 核对活动分钟换算和已购去广告权益各自独立.</summary>
-    private static void VerifyActivityBalance()
+    /// <summary>补完首次含无限生命的爬塔档位, 核对活动分钟换算、去广告权益和已领宝箱表现.</summary>
+    /// <returns>重新打开活动并核对已领及未领宝箱后的任务.</returns>
+    private static async Awaitable VerifyActivityBalance()
     {
         // 前面的真实关卡结算已累积进度, 用主线自身的下一档奖励配置核对本次余额增量.
         _step = "爬塔无限生命结算";
@@ -149,7 +161,26 @@ public sealed partial class AntPlacementPlayback
         Require(wallet.Get(CurrencyType.InfiniteLife) == expected &&
             int.TryParse(PlayerPrefs.GetString("wallet_102"), out var saved) && saved == expected &&
             AntAdsService.HasRemoveAds && wallet.Get(CurrencyType.NoAds) == 1, "生命奖励未入账或去广告权益被覆盖");
-        Debug.Log($"ANT_PLAY balance PASS before={before}, after={expected}, noAds=1");
+        // 从真实首页再次打开活动, 已领节点显示一套特效. 刷新进度后应复用原特效, 不遮挡宝箱点击.
+        var entrance = Read<HomeActivityIcon>(UiHub.Get<HomeView>(), "treetopIcon");
+        Click(entrance.GetComponent<Button>());
+        await Until(UiHub.IsShown<TreetopView>, "奖励后重开爬塔");
+        var activity = UiHub.Get<TreetopView>();
+        await Wait(0.6f);
+        var nodes = activity.GetComponentsInChildren<TreetopNode>();
+        Require(nodes.Length == activity.NodeCount && nodes.Any(node => TreetopService.IsStageClaimed(node.StageIndex)),
+            "爬塔奖励后未能定位已领宝箱");
+        foreach (var node in nodes)
+        {
+            node.RefreshProgress();
+            var glows = node.GetComponentsInChildren<Image>().Where(image => image.name == "ChestOpenGlow").ToArray();
+            var claimed = TreetopService.IsStageClaimed(node.StageIndex);
+            Require(glows.Length == (claimed ? 1 : 0) && glows.All(image => image.sprite != null && !image.raycastTarget),
+                "宝箱开启动画与领取状态不匹配 " + node.StageIndex);
+        }
+        Click(Read<Button>(activity, "_closeButton"));
+        await Until(() => !activity.IsShown, "已领宝箱展示后关闭爬塔");
+        Debug.Log($"ANT_PLAY balance PASS before={before}, after={expected}, noAds=1, chest effects={nodes.Length}");
     }
 
     /// <summary>通过游戏的关卡加载入口创建实际场景, 每次使用一个新对局.</summary>
