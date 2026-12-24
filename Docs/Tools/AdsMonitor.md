@@ -149,6 +149,8 @@ Ant 的 Android 插屏配置了 Base 和十档梯度。首次启动缺少同格�
 | --- | --- |
 | MAX 格式解析 | Android MAX 13.7.1 的 `MaxAdFormat.formatFromString` 会将 `REWARDED_INTER` 记为未知格式。最近日志合并连续的同类记录，点击可查看最后一条。完整日志、复盘和导出保留每条记录的原始时间与级别。插屏和激励加载结果以各自回调为准 |
 | MAX 收益订阅 | `AppLovinCommunicator` 对 `max_revenue_events` 的重复订阅提示单独计数。Android MAX 13.7.1 对同一主题和订阅者复用已有记录。重复计收需另查同一展示的 `revenue_id`、`ad_unique_id` 及标准收益调用次数 |
+| MAX 回传队列 | `PersistentPostbackQueueSaveTask` 提示 `Postbacks queue file does not exist.` 时，Android MAX 13.7.1 读取不到历史缓存 `persistent_postback_cache.json`，随后从空队列继续。首次启动、清数据后可能出现。单次缺失显示为说明，同一会话反复缺失时提示复核。空文件、写入失败等其他错误仍保留。点击检查项可定位原始 E 级记录。 |
+| Vungle 自适应 Banner | `VungleMediationAdapter` 提示需要 Inline Placement ID 时，7.8.1.0 适配器将本次 Vungle 请求回退到固定尺寸。请核对 MAX 中该 Banner 对应的 Liftoff Monetize 网络映射，使用 Vungle 后台的 Inline 版位 ID。整个广告单元的加载结果以 MAX 回调为准。 |
 | Banner 显隐 | `MaxUnityAdManager` 的 `Showing BANNER` 和 `Hiding BANNER` 更新状态条，点击可回到该行。启动或停止刷新、隐藏后的加载及收益回调保留最后一次明确的显隐状态 |
 | Banner 收益 | 缺少视图和加载记录时，原生收益回调显示「已见收益回调」，Banner 的 `ad_impression` 客户端记录显示「已见实收记录」。迟到的收入保留原有隐藏或加载故障状态 |
 | Banner 刷新 | `AutoRefreshOnShow` 默认开启，AdsManager 调用 MAX 启停自动刷新，刷新时间由 MAX 控制。加载耗时、预加载、隐藏和恢复都会影响成功回调间隔。网络故障后的 2、4、8 秒为有限重试等待时间 |
