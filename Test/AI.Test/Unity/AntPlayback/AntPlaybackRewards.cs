@@ -15,27 +15,51 @@ using UnityEngine.UI;
 
 public sealed partial class AntPlacementPlayback
 {
-    /// <summary>点击顶部及四个连续奖励, 再从日历解锁历史关卡, 完成每日关并返回此前的日历.</summary>
-    /// <returns>每日关结算和主页恢复结束后的任务.</returns>
-    private static async Awaitable VerifyDaily()
+    /// <summary>独立列出 3.5.0 五日轮换的实际钱包类型、增量及展示用途, 用于检查页面真实交付.</summary>
+    /// <param name="day">轮换日, 从 0 开始.</param>
+    /// <param name="index">按解锁顺序排列的奖励格.</param>
+    /// <returns>钱包种类、入账量和激励用途. 时间型奖励以秒入账.</returns>
+    private static (CurrencyType Type, int Amount, string Reward) DailyPrize(int day, int index)
     {
-        // 新版首页把奖励入口移到了去广告入口旁. 经由实际按钮确认移动后仍到达每日奖励页.
+        return (day, index) switch
+        {
+            (_, 0) => (CurrencyType.Coins, 100, "coin"),
+            (_, 1) => (CurrencyType.Coins, 150, "coin"),
+            (0 or 2, 2) => (CurrencyType.Coins, 200, "coin"),
+            (1 or 3, 2) => (CurrencyType.InfiniteLife, 15 * 60, "infinitelife"),
+            (4, 2) or (0, 3) => (CurrencyType.FastSpeed, 10 * 60, "speed"),
+            (1, 3) => (CurrencyType.AddSlot, 1, "slot"),
+            (2, 3) => (CurrencyType.Shuffle, 1, "shuffle"),
+            (3, 3) => (CurrencyType.Propeller, 1, "pickup"),
+            (4, 3) => (CurrencyType.VacuumCleaner, 1, "magic"),
+            _ => throw new InvalidOperationException($"未知每日轮换日或奖励格 {day}/{index}")
+        };
+    }
+
+    /// <summary>以真实按钮领取当天免费奖励和冷却中的倍速, 再按顺序验证四个广告格.</summary>
+    /// <param name="day">本轮回放从第一天开始的天数.</param>
+    /// <returns>当天所有奖励交付且关闭面板后的任务.</returns>
+    private static async Awaitable VerifyDailyPrizes(int day)
+    {
+        // 通过新的本地日期让服务自己重置. 两日和五日轮换周期各自计算, 不能从旧预制体字段反推奖品.
         var entrance = Read<HomeActivityIcon>(UiHub.Get<HomeView>(), "dailyRewardIcon");
         Click(entrance.GetComponent<Button>());
         await Until(UiHub.IsShown<DailyRewardView>, "首页打开每日奖励");
         var rewards = UiHub.Get<DailyRewardView>();
         await Wait(0.6f);
+        Require(DailyRewardService.TopCycleIndex == day % 2 && DailyRewardService.AdCycleIndex == day &&
+            DailyRewardService.TopClaimedCount == 0 && DailyRewardService.ClaimedAdCount == 0, "每日奖励跨日未重置");
         var top = Read<Button>(Read<object>(rewards, "_free"), "UnlockButton");
         var wallet = WalletService.Instance;
-        var coins = wallet.Get(CurrencyType.Coins);
+        var free = day % 2 == 0 ? CurrencyType.Coins : CurrencyType.InfiniteLife;
+        var balance = wallet.Get(free);
         Click(top);
-        Require(wallet.Get(CurrencyType.Coins) == coins + Read<DailyRewardView.RewardSpec>(rewards, "freeReward").coinAmount &&
-            DailyRewardService.CanClaimTopAd(), "首次免费奖励没有切换到广告领取");
+        Require(wallet.Get(free) == balance + (day % 2 == 0 ? 50 : 15 * 60) && DailyRewardService.CanClaimTopAd(),
+            "首次免费奖励未准确交付或未切换到广告领取");
         await Wait(0.5f);
 
-        // 冷却中的第二轮顶部奖励按预制体分钟数换成秒, 每次失败后仍可在本页重试.
+        // 冷却中的第二轮是五分钟倍速. 失败或提前关闭保持可领, 重入不能关掉原页或重复提交.
         var before = FastSpeedService.RemainingSeconds;
-        var seconds = Read<DailyRewardView.RewardSpec>(rewards, "freeSpeedReward").fastSpeedMinutes * 60;
         await VerifyReward(() => Click(top), () => Read<bool>(rewards, "_busy"), "Daily_Rewards_top_ad", "speed", false,
             () => Require(DailyRewardService.CanClaimTopAd() && FastSpeedService.RemainingSeconds == before,
                 "顶部广告提前解锁或给予加速"), () =>
@@ -44,33 +68,48 @@ public sealed partial class AntPlacementPlayback
                 top.onClick.Invoke();
                 Require(rewards.IsShown, "广告期间关闭了每日奖励");
             });
-        Require(DailyRewardService.IsTopCompleted && FastSpeedService.RemainingSeconds == before + seconds,
+        Require(DailyRewardService.IsTopCompleted && FastSpeedService.RemainingSeconds == before + 5 * 60,
             "顶部奖励未准确发放");
-        Pass("DailyRewardView.Top");
 
-        // 逐格使用真实配置, 校验发奖数额、下一格解锁、已领按钮禁用和进度动画.
+        // 逐格验证奖励种类、数量、下一格解锁和进度动画. 只在成功领取后计入业务发奖事件.
         var slots = Read<IList>(rewards, "_ads");
-        var specs = Read<DailyRewardView.RewardSpec[]>(rewards, "adRewards");
-        Require(slots.Count == DailyRewardService.AdRewardCount && slots.Count == specs.Length, "每日奖励格数与配置不符");
-        for (var i = 0; i < slots.Count; i++)
+        Require(slots.Count == DailyRewardService.AdRewardCount, "每日奖励格数与配置不符");
+        for (var index = 0; index < slots.Count; index++)
         {
-            var index = i;
-            var button = Read<Button>(slots[index], "UnlockButton");
-            var spec = specs[index];
-            var type = spec.isFastSpeed ? CurrencyType.FastSpeed : CurrencyType.Coins;
-            var amount = spec.isFastSpeed ? spec.fastSpeedMinutes * 60 : spec.coinAmount;
-            var initial = wallet.Get(type);
-            await VerifyReward(() => Click(button), () => Read<bool>(rewards, "_busy"), "Daily_Rewards_" + index,
-                spec.isFastSpeed ? "speed" : "coin", false,
-                () => Require(wallet.Get(type) == initial && DailyRewardService.IsAdUnlocked(index), "奖励格提前发奖"));
+            var slot = index;
+            var button = Read<Button>(slots[slot], "UnlockButton");
+            var prize = DailyPrize(day, slot);
+            var initial = wallet.Get(prize.Type);
+            await VerifyReward(() => Click(button), () => Read<bool>(rewards, "_busy"), "Daily_Rewards_" + slot,
+                prize.Reward, false, () => Require(wallet.Get(prize.Type) == initial && DailyRewardService.IsAdUnlocked(slot),
+                    "奖励格提前发奖"));
             await Wait(0.65f);
-            Require(wallet.Get(type) == initial + amount && DailyRewardService.ClaimedAdCount == index + 1 &&
-                !button.interactable && !DailyRewardService.TryClaimAd(index), "重复领取或进度错误 " + index);
+            var recorded = PlaybackPlatform.Events.Last(row => row.Name == "ls_reward_ad").Fields;
+            var quantity = prize.Type is CurrencyType.FastSpeed or CurrencyType.InfiniteLife ? prize.Amount / 60 : prize.Amount;
+            Require((string)recorded["type"] == prize.Reward && int.TryParse(recorded["num"].ToString(), out var count) &&
+                count == quantity &&
+                wallet.Get(prize.Type) == initial + prize.Amount && DailyRewardService.ClaimedAdCount == slot + 1 &&
+                !button.interactable && !DailyRewardService.TryClaimAd(slot), $"奖励或进度错误 {day}/{slot}");
         }
         Require(Mathf.Approximately(DailyRewardService.Progress01, 1f), "四格奖励进度未走满");
-        Pass("DailyRewardView.Chain");
         Click(Read<Button>(rewards, "closeButton"));
         await Until(() => !rewards.IsShown, "关闭每日奖励");
+        Debug.Log($"ANT_PLAY daily PASS day={day}");
+    }
+
+    /// <summary>跑完完整轮换, 再从日历解锁历史关卡, 完成每日关并返回此前的日历.</summary>
+    /// <returns>每日关结算和主页恢复结束后的任务.</returns>
+    private static async Awaitable VerifyDaily()
+    {
+        // 每次走同一个真实入口, 按版位统计覆盖次数, 不把五天重复领取记成额外版位.
+        for (var day = 0; day < 5; day++)
+        {
+            await VerifyDailyPrizes(day);
+            RewardDay = RewardDay.AddDays(1);
+        }
+        Pass("DailyRewardView.Top");
+        Pass("DailyRewardView.Chain");
+        var wallet = WalletService.Instance;
 
         // 选择真实日历中的历史日. 月初需先翻到上个月, 成功回调前不允许进入游戏.
         var calendar = UiHub.Show<DailyChallengeView>();

@@ -9,7 +9,7 @@
 .PARAMETER BuildTarget
 需要实际导入的平台. Android 还会执行 EDM4U 并核对 Gradle, iOS 只校验编辑器导入和依赖声明.
 .PARAMETER PlayPlacements
-正式配置核对通过后在同一独立副本执行跨平台假梯度与 13 处实际页面回放.
+正式配置核对通过后在同一独立副本执行跨平台假梯度与 14 处实际页面回放.
 .PARAMETER DeviceApk
 额外生成独立包名、无联网权限的 Android 回放 APK. 只在 Android 目标上使用.
 .PARAMETER GradleHome
@@ -116,7 +116,7 @@ $code = ($gameFiles | ForEach-Object { [IO.File]::ReadAllText($_.FullName) }) -j
 $scene = Get-Content -LiteralPath "$source/Assets/AntGame/Scenes/LoadingScene.unity" -Raw
 if ($scene -match 'CommonSdkManager|AdjustCallback' -or $code -match 'LegacyMax|ApplovinSDKManager|RewardedAdsManager|InterstitialAdsManager|BannerAdsManager|AntAdsStartup' -or
     [regex]::Matches($code, 'AdsManager\.Init\(').Count -ne 1 -or
-    [regex]::Matches($code, 'AntAdsService\.Current\.ShowRewarded\(').Count -ne 9 -or
+    [regex]::Matches($code, 'AntAdsService\.Current\.ShowRewarded\(').Count -ne 10 -or
     [regex]::Matches($code, 'AntAdsService\.Current\.ShowInterstitial\(').Count -ne 4) {
     throw '旧启动链路仍存在或广告调用点未完整迁移.'
 }
@@ -167,7 +167,7 @@ foreach ($file in $files) {
     }
 }
 Select-String -LiteralPath $log -Pattern '^QA139 ' | ForEach-Object { $_.Line }
-Write-Output "PASS $BuildTarget, SDK sources=$($files.Count), UPM=7, SHA256=5, MAX=18, Ant=4+9."
+Write-Output "PASS $BuildTarget, SDK sources=$($files.Count), UPM=7, SHA256=5, MAX=18, Ant=4+10."
 
 # 原始插件、模型和游戏配置已经检查完毕, 到这一步才允许修改副本里的平台实现.
 if ($PlayPlacements -or $DeviceApk) {

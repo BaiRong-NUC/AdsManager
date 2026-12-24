@@ -18,13 +18,15 @@ using UnityEditor;
 using UnityEditor.SceneManagement;
 #endif
 
-/// <summary>隔离工程中的常驻回放器, 从 LoadingScene 启动, 用真实预制体和 SDK 验证 13 处版位.</summary>
+/// <summary>隔离工程中的常驻回放器, 从 LoadingScene 启动, 用真实预制体和 SDK 验证 14 处版位.</summary>
 public sealed partial class AntPlacementPlayback : MonoBehaviour
 {
     private const BindingFlags Members = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
     private static readonly HashSet<string> Passed = new HashSet<string>(); // 按页面入口区分同名版位.
     private static string _step; // 失败日志保留最后一次等待或点击的位置.
     private static string _failure; // 捕获协程和回调内被 Unity 隔离的异常.
+    public static int LifeTime { get; private set; } // 独立工程的生命时钟, 按秒推进自然恢复和离线消耗.
+    public static DateTime RewardDay { get; private set; } // 每日奖励独立的本地日期, 不修改系统时钟和关卡日期.
 
 #if UNITY_EDITOR
     /// <summary>从命令行启动独立编辑器副本, 进入 Play Mode 前检查隔离标记.</summary>
@@ -51,8 +53,8 @@ public sealed partial class AntPlacementPlayback : MonoBehaviour
     {
         if (!IsIsolated())
             return;
-        // 头像入口在通关指定关卡后才显示. 用已解锁的老玩家测试新首页, 关内回放仍按各自的关号加载.
-        var unlockedLevel = PlayerProfileService.AvatarUnlockClearedLevel + 1;
+        // 主线把头像解锁提前到通过第 1 关. 用同时解锁头像和每日挑战的玩家检查大厅, 各关仍按各自的关号加载.
+        var unlockedLevel = Math.Max(PlayerProfileService.AvatarUnlockClearedLevel + 1, DailyChallengeService.UnlockLevel);
         PlayerPrefs.SetString("nf_current_level", unlockedLevel.ToString(System.Globalization.CultureInfo.InvariantCulture));
         PlayerPrefs.SetInt("profile_frame_index", 4);
         PlayerPrefs.DeleteKey("home_avatar_unlock_played");
@@ -61,6 +63,13 @@ public sealed partial class AntPlacementPlayback : MonoBehaviour
         PlayerPrefs.DeleteKey(DailyChallengeService.PrefsKey);
         PlayerPrefs.DeleteKey("daily_reward_period");
         PlayerPrefs.DeleteKey("ab_free_revive_shown");
+
+        // 固定奖励日序号为 20000, 正好从两日和五日轮换的第一天开始. 清除上一轮遗留的生命计时.
+        RewardDay = new DateTime(1970, 1, 1, 23, 0, 0).AddDays(20000);
+        LifeTime = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        PlayerPrefs.DeleteKey("life_infinite_tick_unix");
+        PlayerPrefs.DeleteKey("life_next_regen_unix");
+        PlayerPrefs.SetString("wallet_2", "5");
         // 两种安装分别只留下一个去广告旧键. 同时保留一笔 15 分钟的无限生命, 覆盖旧整型和 Game.Save 字符串两种存档.
 #if UNITY_IOS
         PlayerPrefs.SetInt("RemoveAD", 1);
@@ -125,6 +134,7 @@ public sealed partial class AntPlacementPlayback : MonoBehaviour
             await VerifyService();
             await VerifyHomeBindings();
             await VerifyActivity();
+            await VerifyLife();
             await VerifyDaily();
             await VerifyGameplay();
             await VerifyRetries();
@@ -134,7 +144,7 @@ public sealed partial class AntPlacementPlayback : MonoBehaviour
 
             // 结束时也要检查所有异步任务都已经交回全屏权和转场状态.
             await Until(() => !Busy() && !GameSession.IsBusy && !SceneTransitionOverlay.IsPlaying, "最终界面释放");
-            Require(Passed.Count == 13 && PlaybackPlatform.Pending == null && !SceneTransitionOverlay.HasHeldCover,
+            Require(Passed.Count == 14 && PlaybackPlatform.Pending == null && !SceneTransitionOverlay.HasHeldCover,
                 "版位覆盖或转场状态不完整");
             await Until(() => Count("ls_ad_request") == Count("ls_ad_load"), "最后一轮补货结果");
             VerifyReceipts();

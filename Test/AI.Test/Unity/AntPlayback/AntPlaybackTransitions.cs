@@ -243,7 +243,11 @@ public sealed partial class AntPlacementPlayback
         await Until(AdsManager.IsInterstitialReady, "等待插屏 " + placement);
         var shows = PlaybackPlatform.Shows;
         await Capture(placement + "-" + button.name);
+        // 普通生命的暂停页和失败页先交接到扣命确认. 无限生命及免费复活直接走原来的流程.
+        var confirmLife = !win && !UiHub.IsShown<FreeReviveView>() && !LifeService.IsInfinite;
         Click(button);
+        if (confirmLife)
+            await RespondToLifeLoss(true);
         if (UiHub.IsShown<RetryView>() || RetryView.ShouldShowRetention(GameSession.CurrentLevel) && !win &&
             !UiHub.IsShown<FreeReviveView>() && !AntAdsService.Current.IsPresenting)
         {
@@ -305,7 +309,10 @@ public sealed partial class AntPlacementPlayback
     /// <returns>三次重载后均进入新局.</returns>
     private static async Awaitable VerifyRetries()
     {
-        // 先模拟上一关留下未到存档点的进度. 通过挽留页确认后再进入主动重开, 进度按新活动规则归零.
+        // 推进到每日奖励的无限生命到期, 给上局留下未到存档点的进度. 先取消确认, 再执行真实的重开.
+        LifeTime += LifeService.InfiniteSeconds;
+        LifeService.Tick();
+        Require(!LifeService.IsInfinite && LifeService.IsFull, "普通生命初始状态不正确");
         Require(TreetopService.TryProgressOnMainWin(41) && TreetopService.HasProgressAtRisk(), "未建立爬塔挽留场景");
         MakeProgress();
         var unit = LevelRunAnalytics.NearlyUnitId;
@@ -313,19 +320,35 @@ public sealed partial class AntPlacementPlayback
         Click(Read<Button>(UiHub.Get<InGameHud>(), "pauseButton"));
         await Until(() => UiHub.IsShown<PauseView>(), "暂停页");
         await Wait(0.5f);
-        await Interstitial(Read<Button>(UiHub.Get<PauseView>(), "retryButton"), "Restart_Active", false);
+        var retry = Read<Button>(UiHub.Get<PauseView>(), "retryButton");
+        var shows = PlaybackPlatform.Shows;
+        Click(retry);
+        await RespondToLifeLoss(false);
+        await Until(() => retry.IsInteractable() && !UiHub.IsShown<LifeLoseView>(), "取消扣命返回暂停页");
+        Require(LifeService.IsFull && PlaybackPlatform.Shows == shows && TreetopService.HasProgressAtRisk(),
+            "取消扣命仍播放插屏或损失进度");
+        await Interstitial(retry, "Restart_Active", false);
         await Reloaded(unit, LevelRunAnalytics.StartRestartActive, starts);
-        Require(TreetopService.IsAtCheckpoint() && !UiHub.IsShown<RetryView>(), "确认重开未退出挽留页或恢复爬塔存档点");
+        Require(LifeService.Lives == 4 && TreetopService.IsAtCheckpoint() && !UiHub.IsShown<RetryView>(),
+            "确认重开未正确扣命或恢复爬塔存档点");
         Pass("PauseView.Retry");
 
-        // 常规失败重开模拟平台拒绝, 仍应继续原来的重开流程.
+        // 使用一份临时无限生命. 常规失败重开模拟平台拒绝, 仍应继续重开, 并跳过扣命确认.
+        WalletService.Instance.Add(CurrencyType.InfiniteLife, 60);
+        LifeService.Tick();
         MakeProgress();
         unit = LevelRunAnalytics.NearlyUnitId;
         starts = Count("level_start");
         var lose = await Fail<LoseView>();
         await Interstitial(Read<Button>(lose, "_btnRetry"), "Restart_Passive", false, true);
         await Reloaded(unit, LevelRunAnalytics.StartRestartPassive, starts);
+        Require(LifeService.Lives == 4 && !UiHub.IsShown<LifeLoseView>(), "无限生命重开被扣命或留在确认页");
         Pass("LoseView.Retry");
+
+        // 剩最后一条生命时从失败页重开. 应回到大厅补给, 不经过插屏, 补给的广告也不属于刚才的失败局.
+        LifeTime += 60;
+        LifeService.Tick();
+        await VerifyEmptyRetry();
 
         // 单独调整本地实验的起始关以覆盖 L10, 正式默认 L13 下此页面只会跳过插屏.
         AbTestConfig.ApplyRemoteValues(10, "yes", freeReviveFlag: "yes");

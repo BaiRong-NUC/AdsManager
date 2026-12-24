@@ -45,6 +45,56 @@ public sealed partial class AntPlacementPlayback
         _purchase = id;
     }
 
+    /// <summary>从商店提交普通礼包与限时礼包, 验证关页后仍能按实际订单发奖.</summary>
+    /// <returns>支付失败可重试且两类礼包均已交付时结束.</returns>
+    private static async Awaitable VerifyShopDelivery()
+    {
+        var wallet = WalletService.Instance;
+        foreach (var id in new[] { "small_bundle", "limited_bundle" })
+        {
+            // 普通礼包的第一次支付在关页后失败. 同一按钮重新打开时应可重试, 且余额不变.
+            _step = "商店延迟交付 " + id;
+            var shop = UiHub.Show<ShopView>();
+            await Wait(0.7f);
+            var product = shop.GetComponentsInChildren<IAPProductButton>(true).Single(item => item.ProductId == id);
+            var button = Read<Button>(product, "_button");
+            var coins = wallet.Get(CurrencyType.Coins);
+            var speed = FastSpeedService.RemainingSeconds;
+            var life = LifeService.InfiniteSeconds;
+            if (id == "small_bundle")
+            {
+                Click(button);
+                UiHub.Hide<ShopView>();
+                Require(_purchase == id, "常规礼包未到达计费层");
+                _purchase = null;
+                BillingManager.Instance.OnPurchaseFailed(id);
+                UiHub.Hide<IapFailView>();
+                Require(!Read<bool>(product, "_subscribed") && wallet.Get(CurrencyType.Coins) == coins &&
+                    LifeService.InfiniteSeconds == life && FastSpeedService.RemainingSeconds == speed,
+                    "关页后失败仍在订阅或发放了奖励");
+                UiHub.Show<ShopView>();
+                await Wait(0.7f);
+            }
+
+            // 原订单仍在计费时, 另一个商品的迟到失败不能解除这笔购买. 再次点击也不能重复下单.
+            Click(button);
+            UiHub.Hide<ShopView>();
+            BillingManager.Instance.OnPurchaseFailed("coin_1000");
+            UiHub.Hide<IapFailView>();
+            product.Buy();
+            Require(_purchase == id && Read<bool>(product, "_awaitingDelivery"), "其他订单失败干扰了在途商品");
+            BillingManager.Instance.onReceivedPurchaseCallback(new[] { _purchase });
+            _purchase = null;
+
+            // 测试时使用真实商店预制体, 只替换商店付款出口. 发货必须按分钟换算, 并释放已经隐藏的订阅.
+            Require(!Read<bool>(product, "_subscribed") && wallet.Get(CurrencyType.Coins) == coins + product.CoinReward &&
+                LifeService.InfiniteSeconds == life + product.LifeMinutes * 60 &&
+                FastSpeedService.RemainingSeconds == speed + product.FastSpeedMinutes * 60 &&
+                AntAdsService.HasRemoveAds == (id == "limited_bundle"), "商店隐藏后交付错误 " + id);
+        }
+        Debug.Log("ANT_PLAY shop PASS hidden delivery and per-product failure");
+    }
+
     /// <summary>验证两种商品绑定、购买失败解锁、关页后发货、去广告权益和重启恢复.</summary>
     /// <returns>购买后跨关与用户主动选择的激励均已验证时结束.</returns>
     private static async Awaitable VerifyPurchases()
@@ -52,6 +102,12 @@ public sealed partial class AntPlacementPlayback
         _step = "去广告购买";
         Require(_products != null && _products.Contains(IAPService.RemoveAdsProductId) &&
             _products.Contains(IAPService.RemoveAdsBundleProductId), "去广告商品未注册");
+
+        // 先校验商店独立发货的礼包, 再为两款去广告商品恢复未购买状态, 不影响已经到账的时长和道具.
+        await VerifyShopDelivery();
+        WalletService.Instance.Set(CurrencyType.NoAds, 0);
+        PlayerPrefs.DeleteKey("RemoveAD");
+        Game.Save.Flush();
         // 经由主页去广告图案发起购买, 复核结算重返大厅后也只打开购买面板.
         var artwork = RemoveAdsEntry().GetComponentInChildren<Spine.Unity.SkeletonGraphic>();
         Click(artwork.GetComponentInParent<Button>());
@@ -64,6 +120,9 @@ public sealed partial class AntPlacementPlayback
         Click(normal);
         Require(_purchase == IAPService.RemoveAdsProductId && !normal.interactable && !bundle.interactable,
             "购买时未同时禁用两个按钮");
+        BillingManager.Instance.OnPurchaseFailed("small_bundle");
+        UiHub.Hide<IapFailView>();
+        Require(!normal.interactable && !bundle.interactable, "其他商品失败释放了去广告交易");
         _purchase = null;
         BillingManager.Instance.OnPurchaseFailed();
         Require(normal.interactable && bundle.interactable && !AntAdsService.HasRemoveAds, "购买失败未恢复原状态");
@@ -73,6 +132,8 @@ public sealed partial class AntPlacementPlayback
         // 发起礼包购买后先关页面. 计费层延迟交付仍要更新钱包和去广告状态.
         var wallet = WalletService.Instance;
         var before = wallet.Get(CurrencyType.Coins);
+        var speedBefore = FastSpeedService.RemainingSeconds;
+        var lifeBefore = LifeService.InfiniteSeconds;
         var types = new[] { BoosterType.AddSlot, BoosterType.Shuffle, BoosterType.Balloon, BoosterType.Vacuum };
         var counts = types.Select(BoosterInventory.GetCount).ToArray();
         Click(bundle);
@@ -86,6 +147,10 @@ public sealed partial class AntPlacementPlayback
             .Where(item => IAPService.IsRemoveAdsOffer(item.ProductId)).ToArray();
         Require(offers.Length == 2 && offers.All(item => !Read<Button>(item, "_button").interactable),
             "去广告交易未锁定商店的两个重复入口");
+        // 商店和独立去广告页使用同一个订单. 先对照真实预制体, 避免服务和测试同时沿用旧的礼包常量.
+        var product = offers.Single(item => item.ProductId == IAPService.RemoveAdsBundleProductId);
+        Require(product.CoinReward == 1000 && product.FastSpeedMinutes == 30 && product.LifeMinutes == 120,
+            "去广告礼包与 3.5.0 商店配置不一致");
         foreach (var item in offers)
             item.Buy();
         Require(_purchase == IAPService.RemoveAdsBundleProductId, "商店覆盖了仍在等待的原始订单");
@@ -94,7 +159,12 @@ public sealed partial class AntPlacementPlayback
         Require(offers.All(item => !Read<Button>(item, "_button").interactable), "购买成功后商店仍可重新购买");
         UiHub.Hide<ShopView>();
         Require(AntAdsService.HasRemoveAds && wallet.Get(CurrencyType.NoAds) == 1 &&
-            wallet.Get(CurrencyType.Coins) == before + IAPService.RemoveAdsBundleCoins, "关页后礼包发货错误");
+            wallet.Get(CurrencyType.Coins) == before + product.CoinReward &&
+            FastSpeedService.RemainingSeconds == speedBefore + product.FastSpeedMinutes * 60 &&
+            LifeService.InfiniteSeconds == lifeBefore + product.LifeMinutes * 60, "关页后礼包发货错误");
+        Require(int.TryParse(PlayerPrefs.GetString("wallet_102"), out var savedSeconds) &&
+            savedSeconds == LifeService.InfiniteSeconds && int.TryParse(PlayerPrefs.GetString("life_infinite_tick_unix"),
+                out var savedTime) && savedTime == LifeTime, "礼包交付时生命与倒计时没有同时保存");
         for (var i = 0; i < types.Length; i++)
             Require(BoosterInventory.GetCount(types[i]) == counts[i] + IAPService.RemoveAdsBundleBoosterCount, "礼包道具错误");
         RemoveAdsView.Open();
@@ -114,8 +184,9 @@ public sealed partial class AntPlacementPlayback
         Require(AntAdsService.HasRemoveAds && PlayerPrefs.GetInt("RemoveAD") == 1,
             "只有钱包权益的升级玩家未恢复去广告标记");
         BillingManager.Instance.onReceivedPurchaseCallback(new[] { IAPService.RemoveAdsProductId });
-        Require(wallet.Get(CurrencyType.NoAds) == 1 && wallet.Get(CurrencyType.Coins) == before + IAPService.RemoveAdsBundleCoins,
-            "恢复重复入账");
+        Require(wallet.Get(CurrencyType.NoAds) == 1 && wallet.Get(CurrencyType.Coins) == before + product.CoinReward &&
+            FastSpeedService.RemainingSeconds == speedBefore + product.FastSpeedMinutes * 60 &&
+            LifeService.InfiniteSeconds == lifeBefore + product.LifeMinutes * 60, "恢复重复入账");
 
         // 已购后新开高关卡, 复核 Banner、插屏和主动激励各自的权益边界.
         await Enter(42);

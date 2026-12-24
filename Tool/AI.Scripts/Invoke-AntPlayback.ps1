@@ -105,6 +105,10 @@ $billing = "$game/Assets/AntGame/Resources/BillingManager/BillingManager.cs"
 Set-PlaybackCall $billing 'iapManager.InitializePurchasing(allIds);' 'AntPlacementPlayback.RegisterProducts(allIds);'
 Set-PlaybackCall $billing 'iapManager.BuyProductID(productId);' 'AntPlacementPlayback.CapturePurchase(productId);'
 Set-PlaybackCall "$game/Assets/AntGame/Scripts/Sdk/NetworkLocalClock.cs" 'if (_syncing)' 'if (Application.companyName == "AntOffline" || _syncing)'
+
+# 只在独立副本控制生命计时和每日奖励日期. 保留正式的扣减、跨日重置和轮换算法, 避免运行日期或机器耗时影响断言.
+Set-PlaybackCall "$game/Assets/AntGame/Scripts/Core/Economy/LifeService.cs" '(int)DateTimeOffset.UtcNow.ToUnixTimeSeconds()' 'AntPlacementPlayback.LifeTime'
+Set-PlaybackCall "$game/Assets/AntGame/Scripts/Sdk/LiveOps/DailyRewardService.cs" 'DateTime.Now' 'AntPlacementPlayback.RewardDay'
 foreach ($file in (Get-ChildItem -LiteralPath $tests -Filter 'Ant*.cs' -File)) {
     Copy-Item -LiteralPath $file.FullName -Destination "$game/Assets" -Force
 }
@@ -143,7 +147,7 @@ try {
     $process.Dispose()
 }
 Select-String -LiteralPath $log -Pattern '^ANT_PLAY |ANT_PLAY FAIL|error CS' | ForEach-Object { $_.Line }
-if ($exitCode -ne 0 -or (!$DeviceApk -and !(Select-String -LiteralPath $log -SimpleMatch 'ANT_PLAY PASS pages=13' -Quiet))) {
+if ($exitCode -ne 0 -or (!$DeviceApk -and !(Select-String -LiteralPath $log -SimpleMatch 'ANT_PLAY PASS pages=14' -Quiet))) {
     throw "页面回放或独立构建失败, 见 $log."
 }
 if ($DeviceApk) {
